@@ -21,7 +21,7 @@ integer :: n_write_file = 0            ! used for indexing 'show write' files
 
 character(*) what
 character(200) file_name, fname
-character(400) python_script
+character(400) python_script, program_cmd
 character(100) result_id
 character(20) switch
 character(len(what)) what2
@@ -35,6 +35,7 @@ logical opened, err, doprint, err_out, valid
 what2 = what
 opened = .false.
 python_script = ''
+program_cmd = ''
 doprint = s%com%print_to_terminal
 err_out = .true.
 
@@ -56,6 +57,14 @@ do
     call tao_next_word(what2, python_script)
     if (python_script == '') then
       call out_io (s_error$, r_name, 'NO PYTHON SCRIPT NAME GIVEN AFTER "-python".')
+      return
+    endif
+    doprint = .false.
+
+  case ('-program')
+    call tao_next_word(what2, program_cmd)
+    if (program_cmd == '') then
+      call out_io (s_error$, r_name, 'NO COMMAND GIVEN AFTER "-program".')
       return
     endif
     doprint = .false.
@@ -91,6 +100,11 @@ do
   end select
 end do
 
+if (python_script /= '' .and. program_cmd /= '') then
+  call out_io (s_error$, r_name, 'THE "-python" AND "-program" SWITCHES CANNOT BOTH BE USED.')
+  return
+endif
+
 ! Get results.
 ! Result_id is for tao_show_this to show exactly what it did.
 ! This info can be helpful in tao_hook_show_cmd.
@@ -121,8 +135,11 @@ if (opened) then
   call out_io (s_blank$, r_name, '', 'Written to file: ' // file_name)
 endif
 
-! Run any python script after the file is closed so the script sees the complete file.
+! Run any python script or program after the file is closed so it sees the complete file.
 
-if (python_script /= '' .and. result_id /= 'ERROR') call tao_run_python_script (python_script, lines(1:nl))
+if (result_id /= 'ERROR') then
+  if (python_script /= '') call tao_run_python_script (python_script, lines(1:nl))
+  if (program_cmd /= '')   call tao_run_program (program_cmd, lines(1:nl))
+endif
 
 end subroutine
