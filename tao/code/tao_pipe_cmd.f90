@@ -53,7 +53,7 @@ use tao_interface, dummy => tao_pipe_cmd
 use location_encode_mod, only: location_encode
 use twiss_and_track_mod, only: twiss_and_track_at_s
 use wall3d_mod, only: calc_wall_radius, wall3d_d_radius
-use tao_command_mod, only: tao_next_switch, tao_cmd_split, tao_next_word, tao_run_python_script, tao_run_program
+use tao_command_mod, only: tao_next_switch, tao_cmd_split, tao_next_word
 use tao_command_names_mod, only: tao_pipe_cmd_names, tao_switches_for, tao_enum_value_names, no_enum_index$
 use tao_completion_mod, only: tao_complete
 use tao_init_data_mod, only: tao_point_d1_to_data
