@@ -116,11 +116,13 @@ endif
 
 call output_direct (set = out_dir_state)
 
-if (python_script /= '' .and. result_id /= 'ERROR') call tao_run_python_script (python_script, lines(1:nl))
-
 if (opened) then
   close (iu)
   call out_io (s_blank$, r_name, '', 'Written to file: ' // file_name)
 endif
+
+! Run any python script after the file is closed so the script sees the complete file.
+
+if (python_script /= '' .and. result_id /= 'ERROR') call tao_run_python_script (python_script, lines(1:nl))
 
 end subroutine

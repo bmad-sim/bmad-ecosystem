@@ -660,8 +660,8 @@ file.
 
 The \vn{-python} option runs the \vn{Python} script \vn{<script>} with the output of the \vn{pipe}
 command fed to the script's standard input. The output is not printed to the terminal. If
-\vn{-write} or \vn{-append} is also given, the output of the \vn{pipe} command (not the output of
-the script) is also written to the file. See the
+\vn{-write} or \vn{-append} is also given, both are done: The output of the \vn{pipe} command
+(not the output of the script) is first written to the file and then the script is run. See the
 \vn{show} command (\sref{s:show}) for more details. Example:
 \begin{example}
   pipe -python plot_beta.py lat_list -track_only 1@0>>*|model ele.s,ele.a.beta
@@ -2109,8 +2109,9 @@ computed), the error messages are reproduced in the file. If this behavior is no
 
 The \vn{-python} option runs the \vn{Python} script \vn{<script>} with the output of the \vn{show}
 command fed to the script's standard input. The output is not printed to the terminal (anything the
-script prints will be). If \vn{-write} or \vn{-append} is also given, the output of the \vn{show}
-command (not the output of the script) is also written to the file. The script is run using
+script prints will be). If \vn{-write} or \vn{-append} is also given, both are done: The output of the
+\vn{show} command (not the output of the script) is first written to the file and then the script
+is run. The script is run using
 \vn{python3}. Arguments may be passed to the script
 by enclosing the script name and arguments in quotes. Example:
 \begin{example}
