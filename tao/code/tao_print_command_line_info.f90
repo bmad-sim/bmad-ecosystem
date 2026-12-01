@@ -33,6 +33,7 @@ call out_io (s_blank$, r_name, [ &
         '  -init_file <file_name>               # Tao init file                                          ', &
         '  -lattice_file <file_name>            # Bmad lattice file                                      ', &
         '  -log_startup                         # Write startup debugging info                           ', &
+        '  -n_threads <n>                       # Number of OpenMP threads (overrides OMP_NUM_THREADS)   ', &
         '  -no_stopping                         # For debugging: Prevents Tao from exiting on errors     ', &
         '  -noinit                              # Do not use Tao init file.                              ', &
         '  -noplot                              # Do not open a plotting window                          ', &
