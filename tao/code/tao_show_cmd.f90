@@ -112,7 +112,11 @@ endif
 call output_direct (get = out_dir_state)
 if (opened .and. err_out) call output_direct (iu)  ! tell out_io to write to a file
 
-call tao_show_this (what2, result_id, lines, nl)  
+if (python_script /= '' .or. program_cmd /= '') then
+  call tao_show_this_capture (what2, result_id, lines, nl)
+else
+  call tao_show_this (what2, result_id, lines, nl)
+endif
 if (associated(tao_hook_show_cmd_ptr)) call tao_hook_show_cmd_ptr (what2, result_id, lines, nl)
 
 if (opened) call output_direct (iu)  ! tell out_io to write to a file

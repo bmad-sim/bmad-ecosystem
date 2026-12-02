@@ -7066,7 +7066,11 @@ case ('shape_set')
 
 case ('show')
 
-  call tao_show_this(trim(line), name, li, nl)
+  if (python_script /= '' .or. program_cmd /= '') then
+    call tao_show_this_capture (trim(line), name, li, nl)
+  else
+    call tao_show_this(trim(line), name, li, nl)
+  endif
 
 !------------------------------------------------------------------------------------------------
 !------------------------------------------------------------------------------------------------

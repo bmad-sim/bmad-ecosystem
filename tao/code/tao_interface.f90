@@ -947,6 +947,13 @@ subroutine tao_show_cmd (what)
   character(*) what
 end subroutine
 
+subroutine tao_show_this_capture (what, result_id, lines, nl)
+  implicit none
+  character(*) what, result_id
+  character(*), allocatable :: lines(:)
+  integer nl
+end subroutine
+
 subroutine tao_show_this (what, result_id, lines, nl)
   implicit none
   character(*) :: what

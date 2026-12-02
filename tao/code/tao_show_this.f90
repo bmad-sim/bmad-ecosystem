@@ -4707,7 +4707,11 @@ case ('spin')
       ctaylor(i) = ptc_nf%isf%x(i)
     enddo
 
-    call type_complex_taylors(ctaylor, out_type = 'SPIN')
+    call type_complex_taylors(ctaylor, lines = alloc_lines, n_lines = n, out_type = 'SPIN')
+    if (nl+n > size(lines)) call re_allocate(lines, nl+n, .false.)
+    do i = 1, n
+      nl=nl+1; lines(nl) = ' ' // alloc_lines(i)
+    enddo
     return
   endif
   
@@ -4723,7 +4727,11 @@ case ('spin')
     ptc_nf  => tao_branch%ptc_normal_form
     ctaylor1 = ptc_nf%spin_tune
 
-    call type_complex_taylors([ctaylor1], out_type = 'NONE')
+    call type_complex_taylors([ctaylor1], lines = alloc_lines, n_lines = n, out_type = 'NONE')
+    if (nl+n > size(lines)) call re_allocate(lines, nl+n, .false.)
+    do i = 1, n
+      nl=nl+1; lines(nl) = ' ' // alloc_lines(i)
+    enddo
     return   
   endif
 

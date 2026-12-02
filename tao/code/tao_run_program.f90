@@ -132,3 +132,82 @@ close (iu, status = 'DELETE')
 if (present(err)) err = err_flag
 
 end subroutine tao_run_program
+
+!----------------------------------------------------------------------
+!----------------------------------------------------------------------
+!----------------------------------------------------------------------
+!+
+! Subroutine tao_show_this_capture (what, result_id, lines, nl)
+!
+! Wrapper for tao_show_this that makes sure that all the output ends up in the lines(:) array.
+!
+! Some "show" subcommands (EG: "show variables -bmad", "show constraints", "show optimizer") print some
+! or all of their output directly using out_io instead of returning it in lines(:). Here the s_blank$ level
+! out_io output is diverted to a scratch file and then put in lines(:) ahead of what tao_show_this returned.
+! Warning and error messages are not diverted.
+!
+! Input:
+!   what      -- character(*): What to show.
+!
+! Output:
+!   result_id -- character(*): See tao_show_this.
+!   lines(:)  -- character(*), allocatable: Output lines.
+!   nl        -- integer: Number of lines.
+!-
+
+subroutine tao_show_this_capture (what, result_id, lines, nl)
+
+use tao_interface, dummy => tao_show_this_capture
+
+implicit none
+
+type (out_io_output_direct_struct) out_dir_state
+
+integer nl, n_cap, i, iu, ios
+
+character(*) what, result_id
+character(*), allocatable :: lines(:)
+character(*), parameter :: r_name = 'tao_show_this_capture'
+character(n_char_show) line
+
+!
+
+iu = lunget()
+open (iu, status = 'SCRATCH', recl = n_char_show, iostat = ios)
+if (ios /= 0) then
+  call out_io (s_error$, r_name, 'CANNOT OPEN SCRATCH FILE.')
+  call tao_show_this (what, result_id, lines, nl)
+  return
+endif
+
+call output_direct (get = out_dir_state)
+call output_direct (iu, print_and_capture = .false., min_level = s_blank$, max_level = s_blank$)
+call tao_show_this (what, result_id, lines, nl)
+call output_direct (set = out_dir_state)
+
+! Count the diverted lines and then put them in front of the returned lines.
+
+rewind (iu)
+n_cap = 0
+do
+  read (iu, '(a)', iostat = ios) line
+  if (ios /= 0) exit
+  n_cap = n_cap + 1
+enddo
+
+if (n_cap > 0) then
+  if (nl + n_cap > size(lines)) call re_allocate (lines, nl+n_cap, .false.)
+  do i = nl, 1, -1
+    lines(i+n_cap) = lines(i)
+  enddo
+
+  rewind (iu)
+  do i = 1, n_cap
+    read (iu, '(a)') lines(i)
+  enddo
+  nl = nl + n_cap
+endif
+
+close (iu)
+
+end subroutine tao_show_this_capture
