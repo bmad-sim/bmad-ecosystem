@@ -149,6 +149,16 @@ do
   case ('-log_startup')
     s%init%log_startup_arg = present_str
 
+  case ('-n_threads')
+    call get_next_arg (arg0, base, i_arg, n_arg)
+    if (error) return
+    if (.not. is_integer(base, s%init%n_threads_arg) .or. s%init%n_threads_arg < 1) then
+      call out_io (s_error$, r_name, 'BAD -n_threads VALUE (MUST BE A POSITIVE INTEGER): ' // base)
+      s%init%n_threads_arg = -1
+      error = .true.
+      return
+    endif
+
   case ('-no_stopping')
     s%init%no_stopping_arg = present_str
 
@@ -247,6 +257,7 @@ do
   case ('--init_file');                           s%init%init_file_arg = ''; s%init%init_file_arg_path = ''
   case ('--lattice_file');                        s%init%lattice_file_arg = ''
   case ('--log_startup');                         s%init%log_startup_arg = negated_str
+  case ('--n_threads');                           s%init%n_threads_arg = -1
   case ('--no_stopping');                         s%init%no_stopping_arg = negated_str
   case ('--noinit');                              s%init%noinit_arg = ''
   case ('--noplot');                              s%init%noplot_arg = negated_str

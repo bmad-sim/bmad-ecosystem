@@ -132,6 +132,14 @@ See section \sref{s:init.lat} for details.
 If there is a problem with starting \tao, \vn{-log_startup} can be used to create a log file of the
 initialization process.
 %
+\item[-n_threads <n>] \Newline
+Sets the number of OpenMP threads used for parallel calculations. This is an alternative to
+setting the \vn{OMP_NUM_THREADS} environment variable and takes precedence over it. This switch
+also overrides any setting of \vn{global%n_threads} (\sref{s:tao.global.struct}) in the \tao
+initialization file. The number of threads may be changed after startup with the command
+\vn{set global n_threads = <n>}. If \tao was not compiled with OpenMP, an error message is
+printed if \vn{<n>} is greater than 1.
+%
 \item[-no_stopping] \Newline
 For debugging purposes. Prevents \tao from stopping where there is a fatal error.
 %

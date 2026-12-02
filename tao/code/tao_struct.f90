@@ -841,6 +841,7 @@ type tao_init_struct
   character(12) :: noinit_arg = ''                   ! -noinit              command line argument
   character(12) :: nostartup_arg = ''                ! -nostartup           command line argument
   character(12) :: symbol_import_arg = ''            ! -symbol_import       command line argument
+  integer :: n_threads_arg = -1                      ! -n_threads           command line argument. -1 => not set.
   character(100) :: unique_name_suffix = ''
 end type
 

@@ -73,10 +73,12 @@ else
   call output_direct (-1, .false., s_blank$, s_success$) ! Do not print 
 endif
 
-! OpenMP info
+! OpenMP info. The -n_threads command line argument overrides OMP_NUM_THREADS.
 
+!$ if (s%init%n_threads_arg > 0) call omp_set_num_threads(s%init%n_threads_arg)
 !$ s%global%n_threads = omp_get_max_threads()
 !$ call out_io (s_important$, r_name, 'OpenMP active with number of threads: ' // int_str(s%global%n_threads))
+if (s%init%n_threads_arg > 0) call tao_set_openmp_n_threads(s%init%n_threads_arg) ! Error message if no OpenMP.
 
 ! Open the init file.
 ! If the init file name is *not* the default (that is, it has been set by
