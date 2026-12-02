@@ -807,6 +807,18 @@ subroutine tao_run_cmd (which, abort)
   logical abort
 end subroutine
 
+subroutine tao_run_program (command, lines, err)
+  implicit none
+  character(*) command, lines(:)
+  logical, optional :: err
+end subroutine
+
+subroutine tao_run_python_script (script, lines, err)
+  implicit none
+  character(*) script, lines(:)
+  logical, optional :: err
+end subroutine
+
 subroutine tao_scale_ping_data (u)
   import
   implicit none
@@ -933,6 +945,13 @@ end subroutine
 subroutine tao_show_cmd (what)
   implicit none
   character(*) what
+end subroutine
+
+subroutine tao_show_this_capture (what, result_id, lines, nl)
+  implicit none
+  character(*) what, result_id
+  character(*), allocatable :: lines(:)
+  integer nl
 end subroutine
 
 subroutine tao_show_this (what, result_id, lines, nl)

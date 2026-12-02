@@ -191,6 +191,7 @@ character(n_char_show), pointer :: li_ptr(:)
 character(n_char_show) li2
 character(300), allocatable :: name_arr(:)
 character(200) file_name, all_who, tail_str
+character(400) python_script, program_cmd
 character(40) imt, iamt, jmt, rmt, lmt, amt, amt2, vamt, rmt2, ramt, cmt, label_name
 character(40) who, max_loc, ele_name, name1(40), name2(40), a_name, name, attrib_name, command
 character(40), allocatable :: str_arr(:)
@@ -208,6 +209,8 @@ character(*), parameter :: r_name = 'tao_pipe_cmd'
 line = input_str
 doprint = .true.
 opened = .false.
+python_script = ''
+program_cmd = ''
 tao_c_interface_com%n_real = 0
 tao_c_interface_com%n_int = 0
 
@@ -218,6 +221,22 @@ do
 
   select case (switch)
   case ('-noprint')
+    doprint = .false.
+
+  case ('-python')
+    call tao_next_word(line, python_script)
+    if (python_script == '') then
+      call out_io (s_error$, r_name, 'NO PYTHON SCRIPT NAME GIVEN AFTER "-python".')
+      return
+    endif
+    doprint = .false.
+
+  case ('-program')
+    call tao_next_word(line, program_cmd)
+    if (program_cmd == '') then
+      call out_io (s_error$, r_name, 'NO COMMAND GIVEN AFTER "-program".')
+      return
+    endif
     doprint = .false.
 
   case ('-append', '-write')
@@ -233,6 +252,11 @@ do
     opened = .true.
   end select
 enddo
+
+if (python_script /= '' .and. program_cmd /= '') then
+  call out_io (s_error$, r_name, 'THE "-python" AND "-program" SWITCHES CANNOT BOTH BE USED.')
+  return
+endif
 
 call string_trim(line, line, ix)
 cmd = line(1:ix)
@@ -7042,7 +7066,11 @@ case ('shape_set')
 
 case ('show')
 
-  call tao_show_this(trim(line), name, li, nl)
+  if (python_script /= '' .or. program_cmd /= '') then
+    call tao_show_this_capture (trim(line), name, li, nl)
+  else
+    call tao_show_this(trim(line), name, li, nl)
+  endif
 
 !------------------------------------------------------------------------------------------------
 !------------------------------------------------------------------------------------------------
@@ -8418,6 +8446,11 @@ if (opened) then
     write (iu_write, '(a)') trim(li(i))
   enddo
   close (iu_write)
+endif
+
+if (.not. (nl == 1 .and. li(1) == 'INVALID')) then
+  if (python_script /= '') call tao_run_python_script (python_script, li(1:nl))
+  if (program_cmd /= '')   call tao_run_program (program_cmd, li(1:nl))
 endif
 
 call output_direct (get = out_dir_state)
