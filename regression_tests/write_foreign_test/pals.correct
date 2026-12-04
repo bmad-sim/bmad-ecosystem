@@ -78,7 +78,7 @@ PALS:
         RFP:
           frequency:   1.0000E+08             
           voltage:   1.0000E+03             
-          phi0:  -2.0000E-01             
+          phase:  -1.2566E+00             
           zero_phase: ABOVE_TRANSITION
         Bmad:
           Bmad_key: Crab_Cavity
@@ -339,7 +339,9 @@ PALS:
         RFP:
           frequency:   5.0000E+08             
           voltage:   1.0000E+05             
-          phi0:   1.0000E-01             
+          phase:   6.2832E-01             
+          num_cells: 1
+          L_active:   2.9979E-01             
           zero_phase: ABOVE_TRANSITION
           cavity_type: STANDING_WAVE       
 
@@ -353,7 +355,9 @@ PALS:
         RFP:
           frequency:   5.0000E+08             
           voltage:   1.0000E+05             
-          phi0:   1.0000E-01             
+          phase:   6.2832E-01             
+          num_cells: 1
+          L_active:   2.9979E-01             
           zero_phase: ABOVE_TRANSITION
           cavity_type: TRAVELING_WAVE      
 
@@ -366,7 +370,9 @@ PALS:
         RFP:
           frequency:   5.0000E+08             
           voltage:   1.0000E+05             
-          phi0:   1.0000E-01             
+          phase:   6.2832E-01             
+          num_cells: 1
+          L_active:   2.9979E-01             
           zero_phase: ABOVE_TRANSITION
           cavity_type: STANDING_WAVE       
 
@@ -630,8 +636,8 @@ PALS:
         RFP:
           frequency:   5.0000E+08             
           voltage:   5.0000E+03             
-          phi0:  -1.9000E-01             
-          num_cells:   1.0000E+01             
+          phase:  -1.1938E+00             
+          num_cells: 15
           L_active:   4.4969E+00             
           cavity_type: STANDING_WAVE       
         Bmad:
@@ -647,8 +653,8 @@ PALS:
         RFP:
           frequency:   5.0000E+08             
           voltage:   5.0000E+00             
-          phi0:  -1.9000E-01             
-          num_cells:   1.0000E+01             
+          phase:  -1.1938E+00             
+          num_cells: 15
           L_active:   4.4969E+00             
           cavity_type: STANDING_WAVE       
         Bmad:
@@ -664,8 +670,8 @@ PALS:
         RFP:
           frequency:   5.0000E+08             
           voltage:   5.0450E+03             
-          phi0:  -1.9000E-01             
-          num_cells:   1.0000E+01             
+          phase:  -1.1938E+00             
+          num_cells: 15
           L_active:   4.4969E+00             
           cavity_type: TRAVELING_WAVE      
         Bmad:
