@@ -1,0 +1,18 @@
+no_digested
+
+! Issue #2313: A partial slice of an lcavity super_slave must use its own end reference energy
+! and not the energy at the end of the super_slave. Branch 0 has an unsplit cavity and
+! branch 1 has the same cavity split in the middle by a superimposed marker.
+
+parameter[geometry] = open
+parameter[particle] = electron
+beginning[p0c] = 125e6
+
+c1: lcavity, l = 2, voltage = 40e6, rf_frequency = 2.856e9, cavity_type = traveling_wave, n_rf_steps = 1000
+c2: c1
+mk: marker, superimpose, ref = c2, offset = 0
+
+ln1: line = (c1)
+ln2: line = (c2)
+
+use, ln1, ln2
