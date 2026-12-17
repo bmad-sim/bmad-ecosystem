@@ -290,7 +290,7 @@ do i = 0, n
   endif
   ! When the centroid takes a backstep, also rotate the chord frame by pi so that the frame s-axis points along
   ! the direction of motion. Then s = %L_chord (negative) maps to the exit point, and the direction of motion at a
-  ! point on the spline is %theta_chord + x' as in a forward element. theta0 and theta1 are unchanged by
+  ! point on the spline is %theta_chord + atan(x') as in a forward element. theta0 and theta1 are unchanged by
   ! the rotation since modulo2 above uses a period of pi.
 
   if (.not. parallel0) then
@@ -298,7 +298,17 @@ do i = 0, n
     eleinfo%theta_chord = theta_chord + pi
   endif
 
-  eleinfo%spline = create_a_spline ([0.0_rp, 0.0_rp], [eleinfo%L_chord, 0.0_rp], theta0, theta1)
+  ! The spline end slopes are x' = tan(theta) so that the spline matches the centroid direction at the element ends
+  ! and the centroid curve has no kinks at element boundaries.
+  ! A cubic is a poor fit to the centroid orbit if the orbit bends by more than about 90 degrees in one element.
+
+  if (i == ele%ix_ele .and. max(abs(theta0), abs(theta1)) > pi/4) then
+    call out_io (s_warn$, r_name, 'THE BEAM CENTROID ORBIT BENDS BY MORE THAN ABOUT 90 DEGREES IN ELEMENT: ' // ele_full_name(ele), &
+                                  'CSR AND SLICE SPACE CHARGE TRACKING USE A CUBIC SPLINE FIT FOR THE CENTROID ORBIT IN EACH ELEMENT', &
+                                  'WHICH WILL BE INACCURATE HERE. CONSIDER SPLITTING THIS ELEMENT.')
+  endif
+
+  eleinfo%spline = create_a_spline ([0.0_rp, 0.0_rp], [eleinfo%L_chord, 0.0_rp], tan(theta0), tan(theta1))
   eleinfo%dL_s = dspline_len(0.0_rp, eleinfo%L_chord, eleinfo%spline)
 enddo
 
@@ -366,7 +376,7 @@ do i_step = 0, n_step
   theta_chord = csr%eleinfo(ele%ix_ele)%theta_chord
   csr%floor_k%r = [x*cos(theta_chord)+z*sin(theta_chord), 0.0_rp, -x*sin(theta_chord)+z*cos(theta_chord)] + &
                       csr%eleinfo(ele%ix_ele)%floor0%r
-  csr%floor_k%theta = theta_chord + spline1(csr%eleinfo(ele%ix_ele)%spline, z, 1)
+  csr%floor_k%theta = theta_chord + atan(spline1(csr%eleinfo(ele%ix_ele)%spline, z, 1))
 
   ! ns = 0 is the unshielded kick.
 
@@ -1138,7 +1148,7 @@ endif
 ! Note: Do not use theta_sl + theta_L since theta_L is reversed (off by pi) for source pts ahead of the kick pt.
 ! Note: %theta_chord points along the direction of motion even if the centroid takes a backstep in the element.
 
-csr_kick1_ptr%floor_s%theta = spline1(csr_einfo_s_ptr%spline, s0, 1) + csr_einfo_s_ptr%theta_chord
+csr_kick1_ptr%floor_s%theta = atan(spline1(csr_einfo_s_ptr%spline, s0, 1)) + csr_einfo_s_ptr%theta_chord
 
 ! The above calc for dL neglected csr%y_source. So must correct for this.
 
