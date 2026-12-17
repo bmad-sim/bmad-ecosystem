@@ -1,0 +1,16 @@
+parameter[geometry] = open
+parameter[p0c] = 1e9
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+! Thick focusing lens in x with kL = 1 (cos = 0.540302, sin = 0.841471). Identity elsewhere.
+T1: taylor, l = 2.0,
+    {1:  0.540302, 1 0 0 0 0 0}, {1: 1.682942, 0 1 0 0 0 0},
+    {2: -0.420735, 1 0 0 0 0 0}, {2: 0.540302, 0 1 0 0 0 0},
+    {3: 1.0, 0 0 1 0 0 0}, {3: 2.0, 0 0 0 1 0 0},
+    {4: 1.0, 0 0 0 1 0 0},
+    {5: 1.0, 0 0 0 0 1 0},
+    {6: 1.0, 0 0 0 0 0 1}
+M1: marker
+lat: line = (T1, M1)
+use, lat
