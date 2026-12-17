@@ -924,7 +924,7 @@ do
     kick1%theta_L = atan2(kick1%L_vec(1), kick1%L_vec(3))
     kick1%theta_sl = f0%theta - kick1%theta_L
     einfo_k => csr%eleinfo(csr%ix_ele_kick)
-    kick1%theta_lk = kick1%theta_L - (spline1(einfo_k%spline, csr%s_chord_kick, 1) + einfo_k%theta_chord)
+    kick1%theta_lk = kick1%theta_L - (atan(spline1(einfo_k%spline, csr%s_chord_kick, 1)) + einfo_k%theta_chord)
     return
   endif
 
@@ -1062,6 +1062,8 @@ if (csr_kick1_ptr%ix_ele_source == csr_csr_ptr%ix_ele_kick) then
   ! dtheta_L = angle of L line in centroid chord ref frame = atan(secant slope).
   ! This equals theta_L - theta_chord (modulo pi) and, unlike theta_L, is well defined as ds -> 0.
   ! Note: The angle and not the secant slope must be used to be consistent with the multi-element case below.
+  ! Since dtheta_L is an angle, the spline tangent direction must also be an angle, atan(x'), when computing
+  ! theta_sl and theta_lk. Otherwise theta_sl and theta_lk do not go to zero as the source pt approaches the kick pt.
   dtheta_L = atan(csr_einfo_s_ptr%spline%coef(1) + csr_einfo_s_ptr%spline%coef(2) * (2*s0 + ds) + &
                                          csr_einfo_s_ptr%spline%coef(3) * (3*s0**2 + 3*s0*ds + ds**2))
   dL = dspline_len(s0, s1, csr_einfo_s_ptr%spline, dtheta_L) ! = Ls - L
@@ -1069,8 +1071,8 @@ if (csr_kick1_ptr%ix_ele_source == csr_csr_ptr%ix_ele_kick) then
   ! Correct for L always being positive. Here L is the length in the horizontal plane.
   ! The y_source correction is applied below.
   if (ds < 0) dL = dL - 2 * sqrt(csr_kick1_ptr%L_vec(1)**2 + csr_kick1_ptr%L_vec(3)**2)
-  csr_kick1_ptr%theta_sl = spline1(csr_einfo_s_ptr%spline, s0, 1) - dtheta_L
-  csr_kick1_ptr%theta_lk = dtheta_L - spline1(csr_einfo_s_ptr%spline, s1, 1)
+  csr_kick1_ptr%theta_sl = atan(spline1(csr_einfo_s_ptr%spline, s0, 1)) - dtheta_L
+  csr_kick1_ptr%theta_lk = dtheta_L - atan(spline1(csr_einfo_s_ptr%spline, s1, 1))
 
 else
   ! In an element where the beam centroid takes a backstep, %theta_chord will be anti-parallel to
@@ -1084,8 +1086,9 @@ else
   enddo
   ce => csr_csr_ptr%eleinfo(csr_csr_ptr%ix_ele_kick)
   dL = dL + dspline_len(0.0_rp, s1, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2))
-  csr_kick1_ptr%theta_sl = modulo2((spline1(csr_einfo_s_ptr%spline, s0, 1) + csr_einfo_s_ptr%theta_chord) - theta_L, pi/2)
-  csr_kick1_ptr%theta_lk = modulo2(theta_L - (spline1(ce%spline, s1, 1) + ce%theta_chord), pi/2)
+  ! theta_L is a true angle so use the angle, atan(x'), of the spline tangent.
+  csr_kick1_ptr%theta_sl = modulo2((atan(spline1(csr_einfo_s_ptr%spline, s0, 1)) + csr_einfo_s_ptr%theta_chord) - theta_L, pi/2)
+  csr_kick1_ptr%theta_lk = modulo2(theta_L - (atan(spline1(ce%spline, s1, 1)) + ce%theta_chord), pi/2)
 endif
 
 ! Direction of motion of the source particle.
