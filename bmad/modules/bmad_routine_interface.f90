@@ -99,6 +99,7 @@ end interface
 ! Routine to return a pointer to an element.
 ! pointer_to_ele is an overloaded name for:
 !     Function pointer_to_ele1 (lat, ix_ele, ix_branch) result (ele_ptr)
+!     Function pointer_to_ele1 (lat, ix_nametable) result (ele_ptr)
 !     Function pointer_to_ele2 (lat, ele_loc) result (ele_ptr)
 !     Function pointer_to_ele3 (lat, ele_name) result (ele_ptr)
 !     Function pointer_to_ele4 (lat, foreign_ele) result (ele_ptr)
@@ -118,7 +119,7 @@ end interface
 ! Input:
 !   lat           -- lat_struct: Lattice.
 !   ix_ele        -- integer: Index of element in lat%branch(ix_branch).
-!   ix_branch     -- integer: Index of the lat%branch(:) containing the element.
+!   ix_branch     -- integer, optional: Index of the lat%branch(:) containing the element.
 !   ix_nametable  -- integer: Nametable index. See above
 !   ele_loc       -- lat_ele_loc_struct: Location identification.
 !   ele_name      -- character(*): Name or index of element.
@@ -482,6 +483,13 @@ recursive subroutine apply_rampers_to_slave (slave, err_flag)
   type (ele_struct), target :: slave
   logical err_flag
 end subroutine
+
+function aperture_at_is_wall_transition (ele) result (is_wall_transition)
+  import
+  implicit none
+  type (ele_struct), target :: ele
+  logical is_wall_transition
+end function
 
 function at_this_ele_end (now_at, where_at) result (is_at_this_end)
   import
@@ -1378,18 +1386,19 @@ subroutine gen_grad_at_s_to_gg_taylor (ele, gen_grad, s_pos, gg_taylor)
   import
   implicit none
   type (ele_struct) ele
-  type (gen_grad_map_struct), target :: gen_grad
+  type (gen_gradients_struct), target :: gen_grad
   type (gg_taylor_struct), target :: gg_taylor(3)
   real(rp) s_pos
 end subroutine
 
-subroutine gen_grad1_to_gg_taylor (ele, gen_grad, iz, gg_taylor)
+subroutine gen_grad_at_s_to_gg_a_taylor (ele, gen_grad, s_pos, gg_a, gg_da_ds)
   import
   implicit none
   type (ele_struct) ele
-  type (gen_grad_map_struct), target :: gen_grad
-  type (gg_taylor_struct), target :: gg_taylor(3)
-  integer iz
+  type (gen_gradients_struct), target :: gen_grad
+  type (gg_taylor_struct), target :: gg_a(3)
+  type (gg_taylor_struct), optional, target :: gg_da_ds(3)
+  real(rp) s_pos
 end subroutine
 
 subroutine get_slave_list (lord, slaves, n_slave)
@@ -1430,13 +1439,13 @@ subroutine hdf5_read_grid_field (file_name, ele, g_field, err_flag, pmd_header, 
   character(*) file_name
 end subroutine
 
-subroutine hdf5_write_beam (file_name, bunches, append, error, lat, alive_only)
+subroutine hdf5_write_beam (file_name, bunches, append, error, lat, alive_only, as_patches)
   import
   implicit none
   type (bunch_struct), target :: bunches(:)
   type (lat_struct), optional :: lat
   logical error, append
-  logical, optional :: alive_only
+  logical, optional :: alive_only, as_patches
   character(*) file_name
 end subroutine
 
@@ -3138,7 +3147,8 @@ subroutine track_bunch_time (bunch, branch, t_end, s_end, dt_step, extra_field)
   type (em_field_struct), optional :: extra_field(:)
 end subroutine
 
-subroutine track_from_s_to_s (lat, s_start, s_end, orbit_start, orbit_end, all_orb, ix_branch, track_state, ix_ele_end)
+subroutine track_from_s_to_s (lat, s_start, s_end, orbit_start, orbit_end, all_orb, &
+                                            ix_branch, track_state, ix_ele_end, one_turn)
   import
   implicit none
   type (lat_struct), target :: lat
@@ -3146,6 +3156,7 @@ subroutine track_from_s_to_s (lat, s_start, s_end, orbit_start, orbit_end, all_o
   type (coord_struct), optional, allocatable :: all_orb(:)
   real(rp) s_start, s_end
   integer, optional :: ix_branch, track_state, ix_ele_end
+  logical, optional :: one_turn
 end subroutine
 
 subroutine track_many (lat, orbit, ix_start, ix_end, direction, ix_branch, track_state)
@@ -3568,12 +3579,12 @@ subroutine type_twiss (ele, frequency_units, compact_format, lines, n_lines)
   logical, optional :: compact_format
 end subroutine
 
-subroutine unlink_fieldmap (cartesian_map, cylindrical_map, gen_grad_map, grid_field)
+subroutine unlink_fieldmap (cartesian_map, cylindrical_map, gen_gradients, grid_field)
   import
   implicit none
   type (cartesian_map_struct), pointer, optional :: cartesian_map(:)
   type (cylindrical_map_struct), pointer, optional :: cylindrical_map(:)
-  type (gen_grad_map_struct), pointer, optional :: gen_grad_map(:)
+  type (gen_gradients_struct), pointer, optional :: gen_gradients(:)
   type (grid_field_struct), pointer, optional :: grid_field(:)
 end subroutine
 
@@ -4349,8 +4360,8 @@ call transfer_ac_kick (ele_in%ac_kick, ele_out%ac_kick)
 ele_out%cylindrical_map => ele_save%cylindrical_map ! Reinstate for transfer call 
 call transfer_fieldmap (ele_in, ele_out, cylindrical_map$)
 
-ele_out%gen_grad_map => ele_save%gen_grad_map ! Reinstate for transfer call 
-call transfer_fieldmap (ele_in, ele_out, gen_grad_map$)
+ele_out%gen_gradients => ele_save%gen_gradients ! Reinstate for transfer call 
+call transfer_fieldmap (ele_in, ele_out, gen_gradients$)
 
 ele_out%grid_field => ele_save%grid_field ! Reinstate for transfer call 
 call transfer_fieldmap (ele_in, ele_out, grid_field$)

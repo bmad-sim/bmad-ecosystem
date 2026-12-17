@@ -19,7 +19,7 @@ private next_in_branch
 ! IF YOU CHANGE THE LAT_STRUCT OR ANY ASSOCIATED STRUCTURES YOU MUST INCREASE THE VERSION NUMBER !!!
 ! THIS IS USED BY BMAD_PARSER TO MAKE SURE DIGESTED FILES ARE OK.
 
-integer, parameter :: bmad_inc_version$ = 359
+integer, parameter :: bmad_inc_version$ = 367
 
 !+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 !+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -54,7 +54,7 @@ integer, parameter :: taylor_offset$ = 1000000000     ! Taylor term index offset
 
 ! See the documentation in the Bmad manual for more details.
 
-type expression_atom_struct
+type expression_atom_struct   ! Old non-tree struct still used by Bmad. 
   character(60) :: name = ''
   integer :: type = 0   ! plus$, minum$, sin$, cos$, etc. To convert to string use: expression_op_name
   real(rp) :: value = 0
@@ -66,6 +66,7 @@ type expression_tree_struct
   character(60) :: name = ''
   integer :: type = 0   ! plus$, minum$, sin$, cos$, etc. 
   real(rp) :: value = 0
+  logical :: reverse_polish = .true.         ! Can the children node(:) array be in reverse Polish order?
   type (expression_tree_struct), pointer :: node(:) => null()  ! Child nodes. Note: Pointer used here since Ifort does not support allocatable.
 end type
 
@@ -265,6 +266,16 @@ character(20), parameter :: csr_method_name(3) = [character(20):: 'Off', '1_Dim'
 integer, parameter :: slice$ = 2, fft_3D$ = 3, cathode_fft_3d$ = 4
 character(20), parameter :: space_charge_method_name(4) = [character(20):: 'Off', 'Slice', 'FFT_3D', 'Cathode_FFT_3D']
 
+! Free-electron-laser method, valid on wiggler and undulator elements and stored in
+! ele%value(fel_method$). Off is the default and leaves the element a plain periodic
+! wiggler. averaged$ selects the wiggle-averaged model and unaveraged$ the direct
+! integration of the undulator field. Like space_charge_method, this names multiparticle
+! physics that rides on whatever tracking_method the element carries, and a program that
+! does not implement it ignores it.
+
+integer, parameter :: averaged$ = 2, unaveraged$ = 3
+character(20), parameter :: fel_method_name(3) = [character(20):: 'Off', 'Averaged', 'Unaveraged']
+
 ! Pauli matrices
 
 complex(rp), parameter :: pauli_1(2,2) = reshape([(1,0), (0,0), (0,0), (1,0)], [2,2])
@@ -376,6 +387,10 @@ integer, parameter :: upstream_end$ = 1, downstream_end$ = 2
 integer, parameter :: inside$ = 3, center_pt$ = 3, start_end$ = 99
 
 integer, parameter :: first_track_edge$ = 11, second_track_edge$ = 12, in_between$ = 13 ! Must be different from upstream_end$, downstream_end$
+
+character(20), parameter :: particle_at_name(13) = [character(20):: &
+                 'GARBAGE!', 'GARBAGE!', 'GARBAGE!', 'GARBAGE!', 'GARBAGE!', 'Surface', 'GARBAGE!', 'Unknown', 'GARBAGE!', 'GARBAGE!', &
+                 'First_Track_Edge', 'Second_Track_Edge', 'In_Between']
 
 character(16), parameter :: fiducial_pt_name(4) = [character(16):: &
       'Entrance_end', 'Exit_End', 'Center', 'None']
@@ -620,7 +635,7 @@ end type
 
 type wake_sr_mode_struct    ! Psudo-mode Short-range wake struct 
   real(rp) :: amp = 0       ! Amplitude
-  real(rp) :: damp = 0      ! Dampling factor.
+  real(rp) :: damp = 0      ! Dampling factor (1/m).
   real(rp) :: k = 0         ! k factor
   real(rp) :: phi = 0       ! Phase in radians/2pi
   real(rp) :: b_sin = 0     ! non-skew (x) sin-like component of the wake
@@ -759,28 +774,37 @@ type cylindrical_map_struct
   type (cylindrical_map_term_struct), pointer :: ptr => null()
 end type
 
-! Generalized gradients
+! Generalized gradients (curved-curvilinear formalism).
+! A gen_gradients map mirrors the GGCoefs struct of GeneralizedGradients.jl. Each curve holds one
+! GG derivative tower a_n(s), b_n(s), or b_s(s) sampled at the base planes. See gg_coef_table_mod
+! for how the field B = (Bx,By,Bs) and vector potential A = (Ax,Ay,As) are evaluated from these.
 
-type gen_grad1_struct
-  integer :: m = 0                      ! Azimuthal index
-  integer :: sincos = 0                 ! sin$ or cos$
-  integer :: n_deriv_max = -1           ! Max GG derivative
-  ! The derivative matrix is extended to include the interpolating spline polynomial.
-  real(rp), allocatable :: deriv(:,:)   ! Range: (iz0:iz1, 0:2*n_deriv_max+1)
-end type  
+integer, parameter :: gg_a$ = 1, gg_b$ = 2, gg_bs$ = 3   ! Curve kind: skew, normal, solenoid.
+character(2), parameter :: gg_kind_name(3) = ['A ', 'B ', 'BS']
 
-type gen_grad_map_struct
-  character(400) :: file = ''   ! Input file name. Used also as ID for instances. 
-  type (gen_grad1_struct), allocatable :: gg(:)
+type gen_grad_curve_struct
+  integer :: kind = 0                   ! gg_a$ (skew), gg_b$ (normal), or gg_bs$ (solenoid).
+  integer :: n = 0                      ! Azimuthal harmonic index (n = 0 for gg_bs$).
+  integer :: m_max = -1                 ! Max GG derivative order stored.
+  ! deriv(iz, 0:m_max) are the GG derivatives d^m/ds^m; columns m_max+1:2*m_max+1 hold the
+  ! interpolating spline extension (see n_spline_create).
+  real(rp), allocatable :: deriv(:,:)   ! Range: (iz0:iz1, 0:2*m_max+1)
+end type
+
+type gen_gradients_struct
+  character(400) :: file = ''   ! Input file name. Used also as ID for instances.
+  type (gen_grad_curve_struct), allocatable :: curve(:)
   integer :: ele_anchor_pt = anchor_beginning$  ! anchor_beginning$, anchor_center$, or anchor_end$
   integer :: field_type = magnetic$  ! or electric$
-  integer :: iz0 = int_garbage$      ! gg%deriv(iz0:iz1, :) lower bound.
-  integer :: iz1 = int_garbage$      ! gg%deriv(iz0:iz1, :) upper bound.
-  real(rp) :: dz = 0                 ! Point spacing.
-  real(rp) :: r0(3) = 0              ! field origin relative to ele_anchor_pt.
-  real(rp) :: field_scale = 1        ! Factor to scale the fields by
+  integer :: iz0 = int_garbage$      ! curve%deriv(iz0:iz1, :) lower bound.
+  integer :: iz1 = int_garbage$      ! curve%deriv(iz0:iz1, :) upper bound.
+  real(rp) :: dz = 0                 ! Point spacing between base planes.
+  real(rp) :: g_ref = real_garbage$  ! Reference-frame curvature 1/rho (0 => straight frame). 
+                                     !   Must be equal to g for a bend and zero for all else.
+  real(rp) :: r0(3) = 0              ! Field origin relative to ele_anchor_pt. r0(1:2) = transverse
+                                     !   expansion axis (GGCoefs origin), r0(3) = longitudinal offset.
+  real(rp) :: field_scale = 1        ! Factor to scale the fields by.
   integer :: master_parameter = 0    ! Master parameter in ele%value(:) array to use for scaling the field.
-  logical :: curved_ref_frame = .false.
 end type
 
 ! Grid field
@@ -1443,7 +1467,7 @@ type ele_struct
   ! E/M field structs.
   type (cartesian_map_struct), pointer :: cartesian_map(:) => null()     ! Used to define E/M fields
   type (cylindrical_map_struct), pointer :: cylindrical_map(:) => null() ! Used to define E/M fields
-  type (gen_grad_map_struct), pointer :: gen_grad_map(:) => null()       ! Used to define E/M fields.
+  type (gen_gradients_struct), pointer :: gen_gradients(:) => null()     ! Used to define E/M fields.
   type (grid_field_struct), pointer :: grid_field(:) => null()           ! Used to define E/M fields.
   ! The difference between map_ref_orb and time_ref_orb is that map_ref_orb is the reference orbit for the
   ! 1st order spin/orbit map which, in general, is non-zero while time_ref_orb follows the reference particle which is
@@ -1495,19 +1519,19 @@ type ele_struct
   integer :: aperture_at = exit_end$              ! Aperture location: entrance_end$, ...
   integer :: aperture_type = rectangular$         ! rectangular$, elliptical$, auto_aperture$, ...
   integer :: ref_species = not_set$               ! Reference species
-  integer :: orientation = 1                 ! -1 -> Element is longitudinally reversed. +1 -> Normal.
-  logical :: symplectify = .false.           ! Symplectify mat6 matrices.
-  logical :: mode_flip = .false.             ! Have the normal modes traded places?
-  logical :: multipoles_on = .true.          ! For turning multipoles on/off
-  logical :: scale_multipoles = .true.       ! Are ab_multipoles within other elements (EG: quads, etc.) 
-                                             !        scaled by the strength of the element?
+  integer :: orientation = 1                      ! -1 -> Element is longitudinally reversed. +1 -> Normal.
+  logical :: symplectify = .false.                ! Symplectify mat6 matrices.
+  logical :: mode_flip = .false.                  ! Have the normal modes traded places?
+  logical :: multipoles_on = .true.               ! For turning multipoles on/off
+  logical :: scale_multipoles = .true.            ! Are ab_multipoles within other elements (EG: quads, etc.) 
+                                                  !        scaled by the strength of the element?
   logical :: taylor_map_includes_offsets = .true. ! Taylor map calculated with element misalignments?
-  logical :: field_master = .false.          ! Calculate strength from the field value?
-  logical :: is_on = .true.                  ! For turning element on/off.
-  logical :: logic = .false.                 ! For general use. Not used by Bmad (except during lattice parsing).
-  logical :: bmad_logic = .false.            ! For Bmad internal use only.
-  logical :: select = .false.                ! For Bmad internal use only.
-  logical :: offset_moves_aperture = .false. ! element offsets affects aperture?
+  logical :: field_master = .false.               ! Calculate strength from the field value?
+  logical :: is_on = .true.                       ! For turning element on/off.
+  logical :: logic = .false.                      ! For general use. Not used by Bmad (except during lattice parsing).
+  logical :: bmad_logic = .false.                 ! For Bmad internal use only.
+  logical :: select = .false.                     ! For Bmad internal use only.
+  logical :: offset_moves_aperture = .false.      ! element offsets affects aperture?
 contains
   procedure next_in_branch
   !! final :: ele_finalizer
@@ -1617,6 +1641,7 @@ type branch_struct
   type (coord_struct) :: particle_start = coord_struct() 
   type (wall3d_struct), pointer :: wall3d(:) => null()
   type (ptc_branch1_struct) ptc              ! Pointer to layout. Note: ptc info not transferred with "branch1 = branch2" set.
+  logical :: b_logic = .false.          ! For Bmad internal use only.
 end type
 
 integer, parameter :: opal$ = 1, impactt$ = 2
@@ -1799,7 +1824,7 @@ integer, parameter :: sig_y$ = 15, graze_angle_in$ = 15, r0_elec$ = 15, rf_frequ
 integer, parameter :: sig_z$ = 16, graze_angle_out$ = 16, r0_mag$ = 16, rf_wavelength$ = 16
 integer, parameter :: sig_vx$ = 17
 ! longitudinal_mode$ is near to rf_wavelength$ for type_ele to print rf_bucket_length near rf_wavelength$
-integer, parameter :: sig_vy$ = 18, constant_ref_energy$ = 18, ks$ = 18
+integer, parameter :: sig_vy$ = 18, constant_ref_energy$ = 18, ks$ = 18, ref_tilt_tot$ = 18
 integer, parameter :: sig_e$ = 19, sig_pz$ = 19, autoscale_amplitude$ = 19
 integer, parameter :: d1_thickness$ = 20, default_tracking_species$ = 20, autoscale_phase$ = 20, &
                       n_slice$ = 20, y_gain_calib$ = 20, sig_e2$ = 20
@@ -1853,7 +1878,7 @@ integer, parameter :: photon_type$ = 44, coupler_phase$ = 44, dB_field$ = 44, cr
 integer, parameter :: lattice_type$ = 45, B1_gradient$ = 45, E1_gradient$ = 45, coupler_angle$ = 45
 integer, parameter :: live_branch$ = 46, B2_gradient$ = 46, E2_gradient$ = 46, coupler_strength$ = 46
 integer, parameter :: geometry$ = 47, coupler_at$ = 47, E_tot_offset$ = 47, ptc_canonical_coords$ = 47
-integer, parameter :: B3_gradient$ = 48, E3_gradient$ = 48, ptc_fringe_geometry$ = 48, e_tot_set$ = 48
+integer, parameter :: B3_gradient$ = 48, E3_gradient$ = 48, ptc_fringe_geometry$ = 48, e_tot_set$ = 48, fel_method$ = 48
 integer, parameter :: Bs_field$ = 49, p0c_set$ = 49, ptc_field_geometry$ = 49, delta_ref_time_user_set$ = 49
 integer, parameter :: delta_ref_time$ = 50
 integer, parameter :: p0c_start$ = 51
@@ -1866,7 +1891,7 @@ integer, parameter :: x_offset_tot$ = 57
 integer, parameter :: y_offset_tot$ = 58
 integer, parameter :: z_offset_tot$ = 59
 integer, parameter :: tilt_tot$ = 60, roll_tot$ = 60  ! Important: tilt_tot$ = roll_tot$
-integer, parameter :: ref_tilt_tot$ = 61
+integer, parameter :: dpz_ele_dpz_start$ = 61
 integer, parameter :: multipass_ref_energy$ = 62
 integer, parameter :: dispatch$ = 63
 integer, parameter :: ref_time_start$ = 64
@@ -1914,7 +1939,8 @@ integer, parameter :: alpha_a$ = 99, reflectivity_table$ = 99, energy_probabilit
 
 integer, parameter :: exact_misalign$ = 100, physical_source$ = 100
 integer, parameter :: sr_wake_file$ = 100, alpha_b$ = 100
-integer, parameter :: term$ = 101, frequencies$ = 101, old_integrator$ = 101, curvature$ = 101, s_long$ = 101
+integer, parameter :: term$ = 101, frequencies$ = 101, old_integrator$ = 101, curvature$ = 101
+integer, parameter :: s_long$ = 101
 integer, parameter :: x_position$ = 102, exact_model$ = 102
 integer, parameter :: symplectify$ = 103, y_position$ = 103, n_slice_spline$ = 103
 integer, parameter :: z_position$ = 104, amp_vs_time$ = 104
@@ -1940,10 +1966,10 @@ integer, parameter :: ele_origin$ = 119
 integer, parameter :: superimpose$     = 120   
 integer, parameter :: super_offset$    = 121
 integer, parameter :: reference$       = 122
-integer, parameter :: cartesian_map$   = 123
-integer, parameter :: cylindrical_map$ = 124
+integer, parameter :: cartesian_map$   = 123, deta_ds_x$ = 123
+integer, parameter :: cylindrical_map$ = 124, deta_ds_y$ = 124
 integer, parameter :: grid_field$      = 125
-integer, parameter :: gen_grad_map$    = 126
+integer, parameter :: gen_gradients$   = 126
 integer, parameter :: create_jumbo_slave$ = 127
 
 integer, parameter :: accordion_edge$  = 128
@@ -2145,6 +2171,7 @@ type aperture_param_struct
   real(rp) :: rel_accuracy = 1e-2_rp  ! Relative resolution of bracketed aperture.
   real(rp) :: abs_accuracy = 1e-5_rp  ! Absolute resolution of bracketed aperture (meters).
   character(40) :: start_ele = ''     ! Element to start tracking at.
+  logical :: debug = .false.          ! Used for code debugging.
 end type
 
 ! Structure for a single dynamic aperture scan over a set of angles.
@@ -2282,6 +2309,8 @@ type extra_parsing_info_struct
   logical :: vertical_kick_set                      = .false.
   logical :: cut_factor_set                         = .false.
   logical :: translate_patch_drift_time_set         = .false.
+  logical :: pancake_symplectic_set                 = .false.
+  logical :: pancake_canonical_set                  = .false.
 end type
 
 !------------------------------------------------------------------------------
@@ -2367,6 +2396,8 @@ type ptc_common_struct
   logical :: print_info_messages = .false.         ! Allow PTC to print informational messages (which can clutter the output)?
   logical :: translate_patch_drift_time = .true.   ! When a Bmad patch is translated to a PTC fibre, is the drift
                                                    !   time included in the translation?
+  logical :: pancake_symplectic = .false.          ! Use the symplectic pancake integrator for gen_gradient elements?
+  logical :: pancake_canonical = .false.           ! Canonical pancake tracking? Forced True when pancake_symplectic = T.
 end type
 
 type (ptc_common_struct), save, target :: ptc_com, ptc_com_default

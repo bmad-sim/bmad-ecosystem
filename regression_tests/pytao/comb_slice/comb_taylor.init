@@ -1,0 +1,27 @@
+&tao_start
+/
+&tao_design_lattice
+  design_lattice(1)%file = 'comb_taylor.bmad'
+/
+&tao_params
+  global%track_type = 'beam'
+/
+&tao_beam_init
+  beam_init%n_particle = 1
+  beam_init%bunch_charge = 1e-10
+  beam_init%center(1) = 1e-3
+  beam_saved_at = '*'
+  comb_ds_save = 0.1
+/
+&tao_d2_data
+  d2_data%name = 'beam'
+  universe = '1'
+  n_d1_data = 1
+/
+&tao_d1_data
+  ix_d1_data = 1
+  d1_data%name = 'centroid'
+  default_data_source = 'beam'
+  datum(1) = 'orbit.x'   '' '' 'M1'  'target'  0  1
+  datum(2) = 'orbit.px'  '' '' 'M1'  'target'  0  1
+/

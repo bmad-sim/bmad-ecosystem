@@ -200,7 +200,23 @@ ENDIF ()
 # locations.)
 #-----------------------------------
 
-find_package(X11)
+find_package(PkgConfig REQUIRED)
+
+# X11 is only needed for the PGPLOT and PLplot (xwin) plot windows, which is also when
+# sim_utils/plot/display_size_and_resolution.c uses Xlib. It is not needed with the GTK plot
+# window (ACC_PLOT_PACKAGE = "cairo", or "plplot" with ACC_PLOT_DISPLAY_TYPE = "GTK") or with no
+# plotting. In that case X11 is also removed from the project's SHARED_DEPS list.
+
+IF ("$ENV{ACC_PLOT_PACKAGE}" MATCHES "cairo" OR "$ENV{ACC_PLOT_PACKAGE}" MATCHES "none" OR
+    ("$ENV{ACC_PLOT_PACKAGE}" MATCHES "plplot" AND "$ENV{ACC_PLOT_DISPLAY_TYPE}" MATCHES "GTK"))
+  SET (ACC_USE_X11 FALSE)
+  LIST (REMOVE_ITEM SHARED_DEPS X11)
+  SET (X11_LIBRARIES)
+  SET (X11_INCLUDE_DIR)
+ELSE ()
+  SET (ACC_USE_X11 TRUE)
+  find_package(X11)
+ENDIF ()
 
 #-----------------------------------
 # Plotting Library Linker flags
@@ -211,7 +227,7 @@ SET (PLOT_LINK_LIBS $ENV{PLOT_LINK_LIBS})
 IF ($ENV{ACC_PLOT_PACKAGE} MATCHES "plplot")
   SET (PLOT_LIBRARY_FLAG "-DCESR_PLPLOT")
 
-  IF (NOT "$ENV{ACC_PLOT_DISPLAY_TYPE}" MATCHES "QT")
+  IF (ACC_USE_X11 AND NOT "$ENV{ACC_PLOT_DISPLAY_TYPE}" MATCHES "QT")
     SET (PLOT_LINK_FLAGS "-lX11 $ENV{PLOT_LINK_FLAGS}")
   ELSE ()
     SET (PLOT_LINK_FLAGS "$ENV{PLOT_LINK_FLAGS}")
@@ -225,6 +241,27 @@ IF ($ENV{ACC_PLOT_PACKAGE} MATCHES "plplot")
   ENDIF ()
 
   SET (ACC_PLOT_INC_DIRS)
+
+  # GTK plot window: PLplot's extcairo driver draws into a GTK 3 window (sim_utils/plot/qp_gtk_window.c).
+  # No X11 server (EG XQuartz on macOS) is needed for plotting.
+  IF ("$ENV{ACC_PLOT_DISPLAY_TYPE}" MATCHES "GTK")
+    pkg_check_modules(QP_GTK REQUIRED gtk+-3.0)
+    SET (PLOT_LIBRARY_FLAG "${PLOT_LIBRARY_FLAG} -DCESR_GTK")
+    SET (ACC_PLOT_INC_DIRS ${QP_GTK_INCLUDE_DIRS})
+    SET (SHARED_LINK_LIBS ${QP_GTK_LIBRARIES} ${SHARED_LINK_LIBS})
+    LIST (REMOVE_DUPLICATES SHARED_LINK_LIBS)
+  ENDIF ()
+
+ELSEIF ($ENV{ACC_PLOT_PACKAGE} MATCHES "cairo")
+  # quick_plot Cairo backend (sim_utils/plot/cairo_interface.f90): Cairo and Pango draw everything,
+  # and the plot window is a GTK 3 window. No plot library (PLplot or PGPLOT) and no X11 is needed.
+  pkg_check_modules(QP_GTK REQUIRED gtk+-3.0)
+  SET (PLOT_LIBRARY_FLAG "-DCESR_CAIRO -DCESR_GTK")
+  SET (ACC_PLOT_INC_DIRS ${QP_GTK_INCLUDE_DIRS})
+  SET (PLOT_LINK_LIBS ${QP_GTK_LIBRARIES})
+  SET (PLOT_LINK_FLAGS)
+  SET (SHARED_LINK_LIBS ${QP_GTK_LIBRARIES} ${SHARED_LINK_LIBS})
+  LIST (REMOVE_DUPLICATES SHARED_LINK_LIBS)
 
 ELSEIF ($ENV{ACC_PLOT_PACKAGE} MATCHES "pgplot")
   SET (PLOT_LIBRARY_FLAG "-DCESR_PGPLOT")
@@ -245,6 +282,10 @@ ENDIF ()
 
 IF (${CMAKE_SYSTEM_NAME} MATCHES "Linux" AND NOT $ENV{ACC_PLOT_PACKAGE} MATCHES "none")
   SET (ACC_PLOT_LIB_DIRS /usr/lib64)
+ENDIF ()
+
+IF (DEFINED QP_GTK_LIBRARY_DIRS)
+  SET (ACC_PLOT_LIB_DIRS ${ACC_PLOT_LIB_DIRS} ${QP_GTK_LIBRARY_DIRS})
 ENDIF ()
 
 IF (${CMAKE_Fortran_COMPILER} STREQUAL "ifort" AND "$ENV{ACC_ENABLE_SHARED}" MATCHES "Y")
@@ -316,6 +357,24 @@ ENDIF ()
 if (FORTRAN_COMPILER MATCHES "gfortran")
  list (APPEND ACC_LINK_FLAGS "-ldl")
 endif()
+
+#-----------------------------------------------------------------------
+# Conda builds: point the linker at the conda lib directory.
+#
+# -rpath-link is needed in addition to -L since -L is not searched when the linker resolves
+# the indirect dependencies of a shared library on the link line. For example, libsim_utils.so
+# has C++ code in it and so needs libstdc++.so.6 which lives in the conda lib directory.
+# Up through conda-forge "compilers 1.11" this was supplied implicitly by the conda-gcc-specs
+# and gcc_linux-64 packages. Those were dropped in "compilers 2.0" (gcc 15.3) so the flags must
+# now be set here. -rpath is also set so that the libraries and executables built can find the
+# conda libraries at run time. Note: -rpath-link is a GNU ld option not present on Darwin where
+# the absolute install_name of a library makes this unnecessary.
+#-----------------------------------------------------------------------
+
+IF ("$ENV{ACC_CONDA_BUILD}" MATCHES "Y" AND NOT "${CMAKE_SYSTEM_NAME}" MATCHES "Darwin")
+  list (APPEND ACC_LINK_FLAGS "-L$ENV{ACC_CONDA_PATH}/lib" "-Wl,-rpath,$ENV{ACC_CONDA_PATH}/lib" "-Wl,-rpath-link,$ENV{ACC_CONDA_PATH}/lib")
+  SET (CMAKE_SHARED_LINKER_FLAGS "-L$ENV{ACC_CONDA_PATH}/lib -Wl,-rpath,$ENV{ACC_CONDA_PATH}/lib -Wl,-rpath-link,$ENV{ACC_CONDA_PATH}/lib ${CMAKE_SHARED_LINKER_FLAGS}")
+ENDIF ()
 
 IF (${MSYS})
     SET (ACC_LINK_FLAGS)
@@ -504,7 +563,9 @@ SET (MASTER_INC_DIRS
 )
 
 # If we use system HDF5 libraries, search for include directories
-find_package(HDF5 COMPONENTS Fortran HL)
+# HDF5 >= 2.3 only finds MPI for requested languages, but hdf5-targets.cmake
+# always defines the C library, which links MPI::MPI_C.
+find_package(HDF5 COMPONENTS C Fortran HL)
 if (HDF5_FOUND)
   if(ENABLE_SHARED OR ENABLE_SHARED_ONLY)
     if(TARGET hdf5_hl_fortran-shared)
@@ -594,6 +655,25 @@ if (HDF5_FOUND)
   endif()
 else()
   message(FATAL_ERROR "HDF5 Target not found")
+endif()
+
+# FFTW built as part of the distribution installs fftw3.pc under <base>/lib/pkgconfig,
+# which pkg-config does not search by default (find_package finds HDF5 there via PATH,
+# but pkg-config has no such fallback).
+set(ENV{PKG_CONFIG_PATH} "${OUTPUT_BASEDIR}/lib/pkgconfig:${RELEASE_OUTPUT_BASEDIR}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+pkg_check_modules(fftw3 REQUIRED IMPORTED_TARGET fftw3)
+# In older cmake (RHEL8), it's not clever enough to realize that Fortran needs /usr/include in its include search path
+# when using the system fftw3.
+get_target_property(fftwInc PkgConfig::fftw3 INTERFACE_INCLUDE_DIRECTORIES)
+if (NOT fftwInc AND fftw3_INCLUDEDIR)
+  set_property(TARGET PkgConfig::fftw3 PROPERTY INTERFACE_INCLUDE_DIRECTORIES ${fftw3_INCLUDEDIR})
+endif()
+set(FFTW_TARGET PkgConfig::fftw3)
+if (${ACC_ENABLE_OPENMP})
+  find_library(fftw_omp_library NAMES fftw3_omp HINTS ${fftw3_LIBRARY_DIRS} REQUIRED)
+  add_library(FFTW3::OpenMP INTERFACE IMPORTED)
+  set_target_properties(FFTW3::OpenMP PROPERTIES INTERFACE_LINK_LIBRARIES "${fftw_omp_library};PkgConfig::fftw3")
+  set(FFTW_TARGET FFTW3::OpenMP)
 endif()
 
 #------------------------------------------------------
@@ -758,7 +838,7 @@ IF (ENABLE_SHARED_ONLY AND CREATE_SHARED)
     ADD_LIBRARY (${LIBNAME} SHARED ${sources})
     LIST (APPEND TARGETS ${LIBNAME})
     SET_TARGET_PROPERTIES (${LIBNAME} PROPERTIES OUTPUT_NAME ${LIBNAME})
-    TARGET_LINK_LIBRARIES (${LIBNAME} ${SHARED_DEPS} ${SHARED_LINK_LIBS} ${HDF5_TARGET})
+    TARGET_LINK_LIBRARIES (${LIBNAME} ${SHARED_DEPS} ${SHARED_LINK_LIBS} ${HDF5_TARGET} ${FFTW_TARGET})
     DARWIN_SHARED ()
   ENDIF ()
 ELSE ()
@@ -766,7 +846,7 @@ ELSE ()
     ADD_LIBRARY (${LIBNAME} STATIC ${sources})
     LIST (APPEND TARGETS ${LIBNAME})
     SET_TARGET_PROPERTIES (${LIBNAME} PROPERTIES OUTPUT_NAME ${LIBNAME})
-    target_link_libraries(${LIBNAME} ${HDF5_TARGET})
+    target_link_libraries(${LIBNAME} ${HDF5_TARGET} ${FFTW_TARGET})
   ENDIF ()
 ENDIF ()
 
@@ -805,7 +885,7 @@ IF (ENABLE_SHARED AND CREATE_SHARED AND NOT ENABLE_SHARED_ONLY)
 
   LIST (APPEND TARGETS ${LIBNAME}-shared)
   SET_TARGET_PROPERTIES (${LIBNAME}-shared PROPERTIES OUTPUT_NAME ${LIBNAME})
-  TARGET_LINK_LIBRARIES (${LIBNAME}-shared ${SHARED_DEPS} ${SHARED_LINK_LIBS} ${HDF5_TARGET})
+  TARGET_LINK_LIBRARIES (${LIBNAME}-shared ${SHARED_DEPS} ${SHARED_LINK_LIBS} ${HDF5_TARGET} ${FFTW_TARGET})
   DARWIN_SHARED ()
 ENDIF ()
 
@@ -1164,7 +1244,7 @@ foreach(exespec ${EXE_SPECS})
   TARGET_LINK_LIBRARIES(${EXENAME}-exe
     ${STATIC_FLAG} ${LINK_LIBS} 
     ${SHARED_FLAG} ${SHARED_LINK_LIBS} ${EXTRA_SHARED_LINK_LIBS}
-    ${X11_LIBRARIES} ${ACC_LINK_FLAGS} ${OPENMP_LINK_LIBS} ${HDF5_TARGET}
+    ${X11_LIBRARIES} ${ACC_LINK_FLAGS} ${OPENMP_LINK_LIBS} ${HDF5_TARGET} ${FFTW_TARGET}
     ${LINK_FLAGS} ${MAPLINE} ${IMPLICIT_LINKER_LIBRARIES}
     )
 

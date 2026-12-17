@@ -18,24 +18,23 @@ use csr3d_mod, only: csr3d_steady_state_solver
 ! csr_chord_struct holds the geometry of a single centroid "chord" segment.
 ! The centroid "chord" is the line from the centroid position at the segment entrance to
 ! the centroid position at the segment exit end. A lattice element is normally represented by a
-! single chord (element entrance to element exit). Elements whose centroid orbit wiggles within the
-! element (wigglers/undulators) are subdivided into an array of chord segments so that the spline
-! fit to the centroid orbit stays accurate without the user having to split the element by hand.
-! See issue #63.
+! single chord (element entrance to element exit). Planar and helical model wigglers and undulators,
+! where the centroid orbit oscillates within the element, are subdivided into an array of chord
+! segments so that the spline fit to the centroid orbit stays accurate without the user having to
+! split the element by hand. See csr_n_chord_seg.
 
 type csr_chord_struct
   type (floor_position_struct) floor0, floor1  ! Floor position of centroid at chord entrance/exit ends
   type (spline_struct) spline                  ! Spline for centroid orbit. spline%x = distance along chord.
                                                !   The spline is zero at the ends by construction.
-  real(rp) theta_chord                         ! Reference angle of chord in z-x plane
-  real(rp) L_chord                             ! Chord Length. Negative if bunch moves backwards in element.
-  real(rp) dL_s                                ! L_s(of chord) - L_chord
-  real(rp) :: s0_ref = 0, s1_ref = 0           ! Element ref-coordinate s at chord entrance/exit ends.
+  real(rp) :: theta_chord = 0                  ! Reference angle of chord in z-x plane
+  real(rp) :: L_chord = 0                      ! Chord Length. Negative if bunch moves backwards in element.
+  real(rp) :: dL_s = 0                         ! L_s(of chord) - L_chord
+  real(rp) :: s0_ref = 0, s1_ref = 0           ! Element ref coords s-position at chord entrance/exit ends.
 end type
 
 ! csr_ele_info_struct holds info for a particular lattice element.
-! The chord geometry lives in the sub(:) array. Normally size(sub) = 1 (one chord for the whole
-! element); it is larger only for subdivided elements (see csr_chord_struct).
+! The chord geometry is in the sub(:) array. Normally size(sub) = 1 (one chord for the whole element).
 
 type csr_ele_info_struct
   type (ele_struct), pointer :: ele            ! lattice element
@@ -80,7 +79,7 @@ type csr_kick1_struct ! Sub-structure for csr calculation cache
   real(rp) theta_sl         ! Angle between velocity of particle at source pt and L
   real(rp) theta_lk         ! Angle between L and velocity of kicked particle
   integer ix_ele_source     ! Source element index.
-  integer ix_sub_source     ! Source chord-segment index within the source element.
+  integer ix_sub_source     ! Source chord segment index within the source element.
   type (floor_position_struct) floor_s  ! Floor position of source pt
 end type
 
@@ -91,12 +90,13 @@ end type
 
 type csr_struct           ! Structurture for binning particle averages
   real(rp) gamma, gamma2        ! Relativistic gamma factor.
-  real(rp) rel_mass             ! m_particle / m_electron
   real(rp) beta                 ! Relativistic beta factor.
   real(rp) :: dz_slice = 0      ! Bin width
   real(rp) ds_track_step        ! True step size
   real(rp) s_kick               ! Kick point longitudinal location (element ref coords) from entrance end
-  real(rp) s_chord_kick         ! Kick point along beam centroid line
+  real(rp) s_chord_kick         ! Kick point along centroid chord of the kick segment.
+  real(rp) dL_s_kick            ! = dspline_len(0, s_chord_kick, kick segment spline). Ls - L_chord up to the kick pt.
+  real(rp) Ls_kick              ! Centroid path length from the end of element 0 to the kick pt.
   real(rp) y_source             ! Height of source particle.
   real(rp) kick_factor          ! Coefficient to scale the kick
   real(rp) actual_track_step    ! ds_track_step scalled by Length_centroid_chord / Length_element ratio
@@ -104,7 +104,7 @@ type csr_struct           ! Structurture for binning particle averages
   type(floor_position_struct) floor_k   ! Floor coords at kick point
   integer species                       ! Particle type
   integer ix_ele_kick                   ! Same as element being tracked through.
-  integer ix_sub_kick                   ! Chord-segment index within the kick element containing the kick pt.
+  integer ix_sub_kick                   ! Chord segment index within the kick element containing the kick pt.
   type (csr_bunch_slice_struct), allocatable :: slice(:)    ! slice(i) refers to the i^th bunch slice.
   type (csr_kick1_struct), allocatable :: kick1(:)          ! kick1(i) referes to the kick between two slices i bins apart.
   type (csr_ele_info_struct), allocatable :: eleinfo(:)     ! Element-by-element information.
@@ -117,12 +117,11 @@ end type
 ! a stack trampoline and an executable stack). See s_source_calc.
 type (csr_kick1_struct), pointer, private :: csr_kick1_ptr
 type (csr_struct), pointer, private :: csr_csr_ptr
-type (csr_chord_struct), pointer, private :: csr_einfo_s_ptr
+type (csr_chord_struct), pointer, private :: csr_einfo_s_ptr   ! Source chord segment.
 real(rp), pointer, private :: csr_dr_match_ptr(:)
 !$OMP THREADPRIVATE(csr_kick1_ptr, csr_csr_ptr, csr_einfo_s_ptr, csr_dr_match_ptr)
 
-! Helper routines for the chord-segment (issue #63) machinery. Kept private to avoid namespace clashes.
-private :: set_chord, orbit_to_chord_floor, ele_chord_len, prev_seg, next_seg, Ls_start_to_kick
+private :: csr_n_chord_seg, set_chord, orbit_to_chord_floor, prev_chord_seg, next_chord_seg, chord_ratio_ave
 
 contains
 
@@ -162,23 +161,23 @@ type (ele_struct), target :: ele
 type (bunch_track_struct), optional :: bunch_track
 type (branch_struct), pointer :: branch
 type (ele_struct) :: runt
-type (ele_struct), pointer :: ele0, s_ele
+type (ele_struct), pointer :: ele0, s_ele, field_ele
 type (csr_struct), target :: csr
 type (csr_ele_info_struct), pointer :: eleinfo
-type (csr_chord_struct), pointer :: esub
+type (csr_chord_struct), pointer :: ksub
 type (coord_struct), target :: centroid(0:)
-type (coord_struct) orbit
-type (floor_position_struct) floor, floor0, floor1
+type (coord_struct) orb_start, orb_end
+type (floor_position_struct) floor0, floor1
 
 real(rp), optional :: s_start, s_end
-real(rp) s0_step, vec0(6), vec(6), theta_chord, theta0, theta1, L, ds_sub
-real(rp) e_tot, f1, x, z, ds_step, s_save_last
+real(rp) s0_step, theta_chord
+real(rp) e_tot, f1, x, z, ds_step
 
-integer i, j, n, ie, ns, nb, n_step, n_live, i_step, n_sub
+integer i, j, n, ns, n_step, n_live, i_step, n_sub
 integer :: iu_wake
 
 character(*), parameter :: r_name = 'track1_bunch_csr'
-logical err, err_flag, parallel0, parallel1
+logical err, err_flag
 
 ! Init
 
@@ -192,6 +191,15 @@ if (ele%space_charge_method == fft_3d$) then
   csr%mesh3d%nhi = space_charge_com%space_charge_mesh_size
 endif
 
+if (centroid(ele%ix_ele)%state /= alive$) then
+  call out_io (s_error$, r_name, &
+          'CENTROID REFERENCE PARTICLE FOR CSR SPACE CHARGE CALC HAS BEEN LOST AT ELEMENT: ' // ele_full_name(ele), &
+          'THE CALCULATION CANNOT BE DONE.', &
+          'ALL PARTICLES IN THE BUNCH WILL BE MARKED AS LOST.')
+  bunch%particle%state = lost$
+  return
+endif
+
 ! No CSR for a zero length element.
 ! And taylor elements get ignored.
 
@@ -203,10 +211,20 @@ endif
 
 ! n_step is the number of steps to take when tracking through the element.
 ! csr%ds_step is the true step length.
-! Note: Planar/helical model wigglers and undulators have a centroid orbit that oscillates within
-! the element. The eleinfo construction below subdivides such elements into chord sub-segments (see
-! issue #63 and csr_chord_struct) so the spline fit to the centroid stays accurate without the user
-! having to split the element by hand.
+
+! Planar and helical model wigglers are subdivided into chord segments so the centroid spline follows the
+! wiggling orbit (see csr_n_chord_seg). But the 1D CSR calculation only uses the projection of the centroid
+! orbit onto the horizontal plane. So the vertical oscillation in a helical or tilted wiggler is ignored.
+
+if (ele%csr_method == one_dim$ .and. (ele%key == wiggler$ .or. ele%key == undulator$)) then
+  field_ele => pointer_to_field_ele(ele, 1)
+  if (field_ele%field_calc == helical_model$ .or. &
+                    (field_ele%field_calc == planar_model$ .and. abs(sin(ele%value(tilt_tot$))) > 0.01_rp)) then
+    call out_io (s_warn$, r_name, 'THE 1D CSR CALCULATION ONLY USES THE HORIZONTAL PROJECTION OF THE BEAM CENTROID ORBIT.', &
+                                  'THE VERTICAL OSCILLATION OF THE CENTROID IN THIS HELICAL OR TILTED WIGGLER IS IGNORED.', &
+                                  'FOR: ' // ele%name)
+  endif
+endif
 
 if (space_charge_com%n_bin <= space_charge_com%particle_bin_span + 1) then
   if (space_charge_com%n_bin == 0) then
@@ -247,79 +265,86 @@ do i = 0, n
   s_ele => eleinfo%ele
   eleinfo%ref_floor1 = branch%ele(i)%floor
   eleinfo%ref_floor1%r(2) = 0  ! Make sure in horizontal plane
-  eleinfo%orbit1 = centroid(i)
 
-  ! Centroid floor position at the exit end of the element.
-  floor1 = orbit_to_chord_floor (centroid(i), s_ele, s_ele%value(l$))
+  eleinfo%orbit1 = centroid(i)
+  floor1 = orbit_to_chord_floor (eleinfo%orbit1, s_ele, s_ele%value(l$))
 
   if (i == 0) then
     eleinfo%ref_floor0 = eleinfo%ref_floor1
     eleinfo%orbit0     = eleinfo%orbit1
-    floor0 = floor1                                          ! Zero-length beginning element.
+    floor0             = floor1
   else
     eleinfo%ref_floor0 = csr%eleinfo(i-1)%ref_floor1
     eleinfo%orbit0     = csr%eleinfo(i-1)%orbit1
-    floor0 = csr%eleinfo(i-1)%sub(ubound(csr%eleinfo(i-1)%sub,1))%floor1  ! = entrance = previous exit.
+    floor0             = csr%eleinfo(i-1)%sub(size(csr%eleinfo(i-1)%sub))%floor1
   endif
 
-  ! Number of chord sub-segments. Only wigglers/undulators tracked with 1D CSR are subdivided, since
-  ! their centroid orbit oscillates within the element and a single entrance-to-exit chord spline is
-  ! inaccurate. Everything else gets a single chord (identical to the historical calculation).
+  ! Number of chord segments. Elements downstream of the element tracked through are never source elements
+  ! so there is no need to subdivide them.
 
   n_sub = 1
-  if (s_ele%key == wiggler$ .or. s_ele%key == undulator$) then
-    if ((s_ele%field_calc == planar_model$ .or. s_ele%field_calc == helical_model$) .and. &
-                                                                    s_ele%csr_method == one_dim$) then
-      ds_sub = s_ele%value(csr_ds_step$)
-      if (ds_sub == 0) ds_sub = space_charge_com%ds_track_step
-      if (ds_sub > 0) n_sub = max(1, nint(s_ele%value(l$) / ds_sub))
-    endif
-  endif
-
+  if (i <= ele%ix_ele) n_sub = csr_n_chord_seg(s_ele)
   allocate (eleinfo%sub(n_sub))
 
-  ! Single chord: entrance-to-exit. Bit-identical to the historical per-element calculation.
+  ! The centroid floor positions at the element ends are always taken from the centroid array.
+  ! For a subdivided element, the centroid at the interior segment boundaries is found by tracking.
+  ! Tracking must use a method that follows the wiggling orbit. EG: bmad_standard tracking of a planar
+  ! wiggler is like a drift in the horizontal plane. Radiation is ignored so the result is deterministic.
 
-  if (n_sub == 1) then
-    eleinfo%sub(1)%floor0 = floor0
-    eleinfo%sub(1)%floor1 = floor1
-    eleinfo%sub(1)%s0_ref = 0
-    eleinfo%sub(1)%s1_ref = s_ele%value(l$)
-    call set_chord (eleinfo%sub(1), s_ele, err_flag)
-    if (err_flag) return
-    cycle
+  if (n_sub > 1) then
+    orb_end = eleinfo%orbit0
+    do j = 1, n_sub - 1
+      call element_slice_iterator (s_ele, branch%param, j, n_sub, runt)
+      if (all(runt%tracking_method /= [runge_kutta$, time_runge_kutta$, symp_lie_bmad$])) runt%tracking_method = runge_kutta$
+      orb_start = orb_end
+      call track1 (orb_start, runt, branch%param, orb_end, err_flag = err_flag, ignore_radiation = .true.)
+
+      if (err_flag .or. orb_end%state /= alive$) then
+        call out_io (s_warn$, r_name, &
+                'BEAM CENTROID LOST WHEN TRACKING THROUGH ELEMENT: ' // ele_full_name(s_ele), &
+                'TO FIND THE CENTROID ORBIT WITHIN THE ELEMENT FOR THE CSR CALCULATION.', &
+                'A SINGLE CENTROID CHORD WILL BE USED FOR THIS ELEMENT.')
+        n_sub = 1
+        deallocate (eleinfo%sub)
+        allocate (eleinfo%sub(1))
+        exit
+      endif
+
+      eleinfo%sub(j)%s1_ref = j * s_ele%value(l$) / n_sub
+      eleinfo%sub(j)%floor1 = orbit_to_chord_floor (orb_end, s_ele, eleinfo%sub(j)%s1_ref)
+      eleinfo%sub(j+1)%s0_ref = eleinfo%sub(j)%s1_ref
+      eleinfo%sub(j+1)%floor0 = eleinfo%sub(j)%floor1
+    enddo
   endif
 
-  ! Subdivided element: track a single centroid particle through the element to sample the centroid
-  ! floor position at the interior sub-segment boundaries. Element-end floor positions are kept equal
-  ! to floor0/floor1 (from the passed-in centroid array) so element-boundary geometry is unchanged.
+  eleinfo%sub(1)%s0_ref = 0
+  eleinfo%sub(1)%floor0 = floor0
+  eleinfo%sub(n_sub)%s1_ref = s_ele%value(l$)
+  eleinfo%sub(n_sub)%floor1 = floor1
 
-  orbit = eleinfo%orbit0
   do j = 1, n_sub
-    call element_slice_iterator (s_ele, branch%param, j, n_sub, runt)
-    call track1 (orbit, runt, branch%param, orbit)
-    eleinfo%sub(j)%s0_ref = (j - 1) * s_ele%value(l$) / n_sub
-    eleinfo%sub(j)%s1_ref = j * s_ele%value(l$) / n_sub
-    if (j == 1) then
-      eleinfo%sub(j)%floor0 = floor0
-    else
-      eleinfo%sub(j)%floor0 = eleinfo%sub(j-1)%floor1
-    endif
-    if (j == n_sub) then
-      eleinfo%sub(j)%floor1 = floor1
-    else
-      eleinfo%sub(j)%floor1 = orbit_to_chord_floor (orbit, s_ele, eleinfo%sub(j)%s1_ref)
-    endif
     call set_chord (eleinfo%sub(j), s_ele, err_flag)
     if (err_flag) return
   enddo
 enddo
 
+! The 1-dim CSR and slice space charge calculations assume that the centroid moves forward through
+! the element where the kick is applied. An element where the centroid takes a backstep (EG an off-center beam
+! in a patch with a pitch) is treated like a zero length element.
+
+if (any(csr%eleinfo(ele%ix_ele)%sub%L_chord < 0)) then
+  call out_io (s_warn$, r_name, 'BEAM CENTROID TAKES A BACKSTEP THROUGH ELEMENT: ' // ele_full_name(ele), &
+                                'NO CSR OR SPACE CHARGE KICKS WILL BE APPLIED IN THIS ELEMENT.')
+  call track1_bunch_hom (bunch, ele)
+  err = .false.
+  return
+endif
+
 !
 
 csr%species = bunch%particle(1)%species
 csr%ix_ele_kick = ele%ix_ele
-csr%actual_track_step = csr%ds_track_step * (ele_chord_len(csr%eleinfo(ele%ix_ele)) / ele%value(l$))
+csr%actual_track_step = csr%ds_track_step * (sum(csr%eleinfo(ele%ix_ele)%sub%L_chord) / ele%value(l$))
 
 call save_a_bunch_step (ele, bunch, bunch_track, s_start)
 
@@ -353,22 +378,42 @@ do i_step = 0, n_step
   ! Assume a linear energy gain in a cavity
 
   f1 = s0_step / ele%value(l$)
-  e_tot = f1 * branch%ele(ele%ix_ele-1)%value(e_tot$) + (1 - f1) * ele%value(e_tot$)
+  e_tot = (1 - f1) * branch%ele(ele%ix_ele-1)%value(e_tot$) + f1 * ele%value(e_tot$)
   call convert_total_energy_to (e_tot, branch%param%particle, csr%gamma, beta = csr%beta)
   csr%gamma2 = csr%gamma**2
-  csr%rel_mass = mass_of(branch%param%particle) / m_electron 
 
   call csr_bin_particles (ele, bunch%particle, csr, err_flag); if (err_flag) return
 
+  ! For a subdivided element, the ratio of centroid chord length to element length varies along the element.
+  ! In this case, the ratio used is the average over the part of the element that the step represents.
+  ! This gives the same kick weights as splitting the element by hand into pieces.
+
+  if (size(csr%eleinfo(ele%ix_ele)%sub) > 1) then
+    csr%actual_track_step = csr%ds_track_step * chord_ratio_ave(csr%eleinfo(ele%ix_ele), &
+              max(0.0_rp, s0_step - csr%ds_track_step/2), min(ele%value(l$), s0_step + csr%ds_track_step/2))
+  endif
+
   csr%s_kick = s0_step
   call s_ref_to_s_chord (s0_step, csr%eleinfo(ele%ix_ele), csr%ix_sub_kick, csr%s_chord_kick)
-  esub => csr%eleinfo(ele%ix_ele)%sub(csr%ix_sub_kick)
+  ksub => csr%eleinfo(ele%ix_ele)%sub(csr%ix_sub_kick)
+  csr%dL_s_kick = dspline_len(0.0_rp, csr%s_chord_kick, ksub%spline)
+
+  ! Centroid path length from the end of element 0 to the kick point. Used when a source point is before the lattice start.
+  csr%Ls_kick = csr%dL_s_kick + csr%s_chord_kick
+  do j = 1, csr%ix_sub_kick - 1
+    csr%Ls_kick = csr%Ls_kick + csr%eleinfo(ele%ix_ele)%sub(j)%dL_s + csr%eleinfo(ele%ix_ele)%sub(j)%L_chord
+  enddo
+  do i = 1, ele%ix_ele - 1
+    do j = 1, size(csr%eleinfo(i)%sub)
+      csr%Ls_kick = csr%Ls_kick + csr%eleinfo(i)%sub(j)%dL_s + csr%eleinfo(i)%sub(j)%L_chord
+    enddo
+  enddo
+
   z = csr%s_chord_kick
-  x = spline1(esub%spline, z)
-  theta_chord = esub%theta_chord
-  csr%floor_k%r = [x*cos(theta_chord)+z*sin(theta_chord), 0.0_rp, -x*sin(theta_chord)+z*cos(theta_chord)] + &
-                      esub%floor0%r
-  csr%floor_k%theta = theta_chord + spline1(esub%spline, z, 1)
+  x = spline1(ksub%spline, z)
+  theta_chord = ksub%theta_chord
+  csr%floor_k%r = [x*cos(theta_chord)+z*sin(theta_chord), 0.0_rp, -x*sin(theta_chord)+z*cos(theta_chord)] + ksub%floor0%r
+  csr%floor_k%theta = theta_chord + spline1(ksub%spline, z, 1)
 
   ! ns = 0 is the unshielded kick.
 
@@ -414,9 +459,8 @@ do i_step = 0, n_step
         ele0 => branch%ele(csr%kick1(j)%ix_ele_source)
         write (iu_wake, '(f14.10, 4es14.6)') csr%slice(j)%z_center, &
                     csr%slice(j)%charge/csr%dz_slice, csr%slice(j)%kick_csr/ds_step, &
-                    csr%kick1(j)%I_csr/ds_step, ele0%s_start + &
-                    csr%eleinfo(csr%kick1(j)%ix_ele_source)%sub(csr%kick1(j)%ix_sub_source)%s0_ref + &
-                    csr%kick1(j)%s_chord_source
+                    csr%kick1(j)%I_csr/ds_step, ele0%s_start + csr%kick1(j)%s_chord_source + &
+                    csr%eleinfo(csr%kick1(j)%ix_ele_source)%sub(csr%kick1(j)%ix_sub_source)%s0_ref
       enddo
     elseif (i_step == 0) then
       write (iu_wake, '(a)') 'Note: CSR wake not calculated for element: ' // ele%name
@@ -738,7 +782,7 @@ type (csr_kick1_struct), pointer :: kick1
 real(rp) ds_kick_pt, coef, dr_match(3)
 
 integer i, n_bin, m_fft
-logical err_flag
+logical err_flag, source_ahead
 
 ! Contiguous arrays for vectorized convolution
 real(rp), allocatable :: I_int_arr(:), edge_dcharge_arr(:), image_kick_arr(:), charge_arr(:)
@@ -770,9 +814,15 @@ if (csr%y_source == 0) then
       kick1%ix_sub_source = csr%kick1(i-1)%ix_sub_source
     endif
 
-    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, dr_match)
+    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, dr_match, source_ahead)
     if (err_flag) return
-    call I_csr (kick1, i, csr)
+    if (source_ahead) then
+      kick1%I_csr = 0
+      kick1%I_int_csr = 0
+    else
+      call I_csr (kick1, i, csr, err_flag)
+      if (err_flag) return
+    endif
   enddo
 
 else
@@ -790,16 +840,20 @@ else
       kick1%ix_sub_source = csr%kick1(i-1)%ix_sub_source
     endif
 
-    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, dr_match)
+    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, dr_match, source_ahead)
     if (err_flag) return
-    call image_charge_kick_calc (kick1, csr)
+    if (source_ahead) then
+      kick1%image_kick_csr = 0
+    else
+      call image_charge_kick_calc (kick1, csr)
+    endif
   enddo
 endif
 
-!
+! Note: classical_radius(species) already contains the factor of 1/mass. There is no separate mass factor.
 
 coef = csr%actual_track_step * classical_radius(csr%species) / &
-                              (csr%rel_mass * e_charge * abs(charge_of(csr%species)) * csr%gamma)
+                              (e_charge * abs(charge_of(csr%species)) * csr%gamma)
 n_bin = space_charge_com%n_bin
 
 ! CSR & Image charge kick
@@ -870,7 +924,7 @@ end subroutine csr_bin_kicks
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
 !+
-! Function s_source_calc (kick1, csr, err_flag, dr_match) result (s_source)
+! Function s_source_calc (kick1, csr, err_flag, dr_match, source_ahead) result (s_source)
 !
 ! Routine to calculate the distance between source and kick points.
 !
@@ -884,52 +938,55 @@ end subroutine csr_bin_kicks
 !   kick1         -- csr_kick1_struct:
 !   err_flag      -- logical: Set True if there is an error. Untouched otherwise.
 !   dr_match(3)   -- real(rp): Discontinuity factor if there is a match element between source and kick elements.
+!   source_ahead  -- logical, optional: Set True if the source point is downstream of the element containing the kick point.
+!                      In this case the source point is not computed and kick1 does not hold a valid source geometry.
+!                      The caller should ignore this source point.
 !-
 
-function s_source_calc (kick1, csr, err_flag, dr_match) result (s_source)
+function s_source_calc (kick1, csr, err_flag, dr_match, source_ahead) result (s_source)
 
 implicit none
 
 type (csr_kick1_struct), target :: kick1
 type (csr_struct), target :: csr
-type (csr_chord_struct), pointer :: esub, esub_k
+type (csr_chord_struct), pointer :: esub, ksub
 type (floor_position_struct), pointer :: fk, f0, fs
 type (ele_struct), pointer :: ele
 
 real(rp) a, b, c, dz, s_source, beta2, L0, Lz, ds_source
-real(rp) z0, z1, sz_kick, sz0, Lsz0, ddz0, ddz1
+real(rp) Lsz0, ddz0, ddz1
 real(rp), target :: dr_match(3)
 
-integer i, ie, isub, last_step, status
+integer last_step, status
 logical err_flag
+logical, optional :: source_ahead
 
 character(*), parameter :: r_name = 's_source_calc'
 
-! Each interation of the loop looks for a possible source point in the lattice element with 
-! index kick1%ix_ele_source. If found, return. If not, move on to another element
+! Each interation of the loop looks for a possible source point in the chord segment with index kick1%ix_sub_source
+! of the lattice element with index kick1%ix_ele_source. If found, return. If not, move on to another segment.
 
 dz = kick1%dz_particles   ! Target distance.
 beta2 = csr%beta**2
 last_step = 0
 s_source = 0        ! To prevent uninitalized complaints from the compiler.
+if (present(source_ahead)) source_ahead = .false.
 
 ! Set state for the ddz_calc_csr callback (see module header). kick1, csr, dr_match have fixed
-! addresses; einfo_s is a pointer that is reassigned below so csr_einfo_s_ptr is reset after each.
+! addresses; esub is a pointer that is reassigned below so csr_einfo_s_ptr is reset after each.
 csr_kick1_ptr => kick1
 csr_csr_ptr => csr
 csr_dr_match_ptr => dr_match
 
 do
 
-  ie = kick1%ix_ele_source
-  isub = kick1%ix_sub_source
-  esub => csr%eleinfo(ie)%sub(isub)
+  esub => csr%eleinfo(kick1%ix_ele_source)%sub(kick1%ix_sub_source)
   csr_einfo_s_ptr => esub
 
   ! If at beginning of lattice assume an infinite drift.
   ! s_source will be negative
 
-  if (ie == 0) then
+  if (kick1%ix_ele_source == 0) then
     fk => csr%floor_k
     fs => kick1%floor_s
     f0 => esub%floor1
@@ -937,14 +994,14 @@ do
     L0 = sqrt((fk%r(1) - f0%r(1))**2 + (fk%r(3) - f0%r(3))**2 + csr%y_source**2)
     ! L_z is the z-component from lat start to the kick point.
     Lz = (fk%r(1) - f0%r(1)) * sin(f0%theta) + (fk%r(3) - f0%r(3)) * cos(f0%theta)
-    ! Lsz0 is Ls from the lat start to the kick point (summed over all chord segments)
-    Lsz0 = Ls_start_to_kick (csr)
+    ! Lsz0 is Ls from the lat start to the kick point
+    Lsz0 = csr%Ls_kick
 
     a = 1/csr%gamma2
     b = 2 * (Lsz0 - dz - beta2 * Lz)
     c = (Lsz0 - dz)**2 - beta2 * L0**2
     ds_source = -(-b + sqrt(b**2 - 4 * a * c)) / (2 * a)
-    s_source = csr%eleinfo(ie)%ele%s + ds_source
+    s_source = csr%eleinfo(0)%ele%s + ds_source
 
     fs%r = [f0%r(1) + ds_source * sin(f0%theta), csr%y_source, f0%r(3) + ds_source * cos(f0%theta)]
     fs%theta = f0%theta
@@ -953,8 +1010,8 @@ do
     kick1%dL = lsz0 - ds_source - kick1%L  ! Remember s_source is negative
     kick1%theta_L = atan2(kick1%L_vec(1), kick1%L_vec(3))
     kick1%theta_sl = f0%theta - kick1%theta_L
-    esub_k => csr%eleinfo(csr%ix_ele_kick)%sub(csr%ix_sub_kick)
-    kick1%theta_lk = kick1%theta_L - (spline1(esub_k%spline, csr%s_chord_kick, 1) + esub_k%theta_chord)
+    ksub => csr%eleinfo(csr%ix_ele_kick)%sub(csr%ix_sub_kick)
+    kick1%theta_lk = kick1%theta_L - (atan(spline1(ksub%spline, csr%s_chord_kick, 1)) + ksub%theta_chord)
     return
   endif
 
@@ -962,7 +1019,7 @@ do
   ! So if there is a match element then shift the orbit using dr_match to remove the discontinuity.
   ! Any angle discontinuity is ignored.
 
-  ele => csr%eleinfo(ie)%ele
+  ele => csr%eleinfo(kick1%ix_ele_source)%ele
 
   if (ele%key == floor_shift$) then
     call out_io (s_fatal$, r_name, &
@@ -973,47 +1030,52 @@ do
     return
   endif
 
-  ! Look at ends of the source chord segment and check if the source point is within it or not.
+  ! Look at ends of the source chord segment and check if the source point is within the segment or not.
   ! Generally dz decreases with increasing s but this may not be true for patch elements.
 
   ddz0 = ddz_calc_csr(0.0_rp, status)
   ddz1 = ddz_calc_csr(esub%L_chord, status)
 
+  ! Note: ddz_calc_csr is called to make sure kick1 holds the geometry of the source point.
+
   if (last_step == -1 .and. ddz1 > 0) then  ! Roundoff error is causing ddz1 to be positive.
-    s_source = ddz_calc_csr(esub%L_chord, status)
+    s_source = esub%L_chord
+    ddz1 = ddz_calc_csr(s_source, status)
     return
   endif
 
   if (last_step == 1 .and. ddz0 < 0) then  ! Roundoff error is causing ddz0 to be negative.
-    s_source = ddz_calc_csr(0.0_rp, status)
+    s_source = 0
+    ddz0 = ddz_calc_csr(s_source, status)
     return
   endif
 
   if (ddz0 < 0 .and. ddz1 < 0) then
     if (last_step == 1) exit       ! Round off error can cause problems
     last_step = -1
-    call prev_seg (csr, kick1%ix_ele_source, kick1%ix_sub_source)
+    call prev_chord_seg (csr, kick1%ix_ele_source, kick1%ix_sub_source)
 
-    esub => csr%eleinfo(kick1%ix_ele_source)%sub(kick1%ix_sub_source)
-    csr_einfo_s_ptr => esub
-    if (csr%eleinfo(kick1%ix_ele_source)%ele%key == match$) then
+    if (csr%eleinfo(kick1%ix_ele_source)%ele%key == match$) then  ! A match element has a single chord segment.
+      esub => csr%eleinfo(kick1%ix_ele_source)%sub(kick1%ix_sub_source)
       dr_match = esub%floor1%r - esub%floor0%r ! discontinuity in x.
-      call prev_seg (csr, kick1%ix_ele_source, kick1%ix_sub_source)
+      call prev_chord_seg (csr, kick1%ix_ele_source, kick1%ix_sub_source)
     endif
 
     cycle
   endif
 
   if (ddz0 > 0 .and. ddz1 > 0) then
-    ! Source ahead of kick pt => ignore.
-    if (kick1%ix_ele_source == csr%ix_ele_kick .and. kick1%ix_sub_source == csr%ix_sub_kick) return
+    if (kick1%ix_ele_source == csr%ix_ele_kick .and. kick1%ix_sub_source == csr%ix_sub_kick) then
+      if (present(source_ahead)) source_ahead = .true.  ! Source ahead of kick pt => ignore.
+      return
+    endif
     if (last_step == -1) exit      ! Round off error can cause problems
     last_step = 1
-    call next_seg (csr, kick1%ix_ele_source, kick1%ix_sub_source)
+    call next_chord_seg (csr, kick1%ix_ele_source, kick1%ix_sub_source)
 
     if (csr%eleinfo(kick1%ix_ele_source)%ele%key == match$) then
       dr_match = 0
-      call next_seg (csr, kick1%ix_ele_source, kick1%ix_sub_source)
+      call next_chord_seg (csr, kick1%ix_ele_source, kick1%ix_sub_source)
     endif
 
     cycle
@@ -1021,9 +1083,14 @@ do
 
   ! Only possibility left is that root is bracketed.
 
-  s_source = super_zbrent (ddz_calc_csr, 0.0_rp, esub%L_chord, 1e-12_rp, 1e-8_rp, status)
-  return
+  ! ddz_calc_csr stores the source geometry in kick1 as a side effect. The last evaluation in super_zbrent
+  ! is not, in general, at the returned root so reevaluate at the root.
 
+  s_source = super_zbrent (ddz_calc_csr, 0.0_rp, esub%L_chord, 1e-12_rp, 1e-8_rp, status)
+  if (status /= 0) exit   ! Root finding failed.
+  ddz0 = ddz_calc_csr(s_source, status)
+  return
+    
 enddo
 
 call out_io (s_fatal$, r_name, &
@@ -1058,7 +1125,7 @@ implicit none
 
 type (csr_chord_struct), pointer :: ce
 real(rp), intent(in) :: s_chord_source
-real(rp) ddz_this, x, z, c, s, dtheta_L
+real(rp) ddz_this, x, c, s, dtheta_L
 real(rp) s0, s1, ds, theta_L, dL
 
 integer status
@@ -1080,48 +1147,59 @@ csr_kick1_ptr%theta_L = atan2(csr_kick1_ptr%L_vec(1), csr_kick1_ptr%L_vec(3))
 s0 = s_chord_source
 s1 = csr_csr_ptr%s_chord_kick
 
-if (csr_kick1_ptr%ix_ele_source == csr_csr_ptr%ix_ele_kick .and. &
-                                    csr_kick1_ptr%ix_sub_source == csr_csr_ptr%ix_sub_kick) then
+if (csr_kick1_ptr%ix_ele_source == csr_csr_ptr%ix_ele_kick .and. csr_kick1_ptr%ix_sub_source == csr_csr_ptr%ix_sub_kick) then
   ! Source and kick points are in the same chord segment.
   ds = s1 - s0
-  ! dtheta_L = angle of L line in centroid chord ref frame
-  dtheta_L = csr_einfo_s_ptr%spline%coef(1) + csr_einfo_s_ptr%spline%coef(2) * (2*s0 + ds) + csr_einfo_s_ptr%spline%coef(3) * (3*s0**2 + 3*s0*ds + ds**2)
+  ! dtheta_L = angle of L line in centroid chord ref frame = atan(secant slope).
+  ! This equals theta_L - theta_chord (modulo pi) and, unlike theta_L, is well defined as ds -> 0.
+  ! Note: The angle and not the secant slope must be used to be consistent with the multi-segment case below.
+  ! Since dtheta_L is an angle, the spline tangent direction must also be an angle, atan(x'), when computing
+  ! theta_sl and theta_lk. Otherwise theta_sl and theta_lk do not go to zero as the source pt approaches the kick pt.
+  dtheta_L = atan(csr_einfo_s_ptr%spline%coef(1) + csr_einfo_s_ptr%spline%coef(2) * (2*s0 + ds) + &
+                                         csr_einfo_s_ptr%spline%coef(3) * (3*s0**2 + 3*s0*ds + ds**2))
   dL = dspline_len(s0, s1, csr_einfo_s_ptr%spline, dtheta_L) ! = Ls - L
   ! Ls is negative if the source pt is ahead of the kick pt (ds < 0). But L is always positive.
-  if (ds < 0) dL = dL + 2 * ds    ! Correct for L always being positive.
-  csr_kick1_ptr%theta_sl = spline1(csr_einfo_s_ptr%spline, s0, 1) - dtheta_L
-  csr_kick1_ptr%theta_lk = dtheta_L - spline1(csr_einfo_s_ptr%spline, s1, 1)
+  ! Correct for L always being positive. Here L is the length in the horizontal plane.
+  ! The y_source correction is applied below.
+  if (ds < 0) dL = dL - 2 * sqrt(csr_kick1_ptr%L_vec(1)**2 + csr_kick1_ptr%L_vec(3)**2)
+  csr_kick1_ptr%theta_sl = atan(spline1(csr_einfo_s_ptr%spline, s0, 1)) - dtheta_L
+  csr_kick1_ptr%theta_lk = dtheta_L - atan(spline1(csr_einfo_s_ptr%spline, s1, 1))
 
 else
-  ! Source and kick points are in different chord segments. Accumulate the length excess over all
-  ! chord segments from the source segment (partial) through the kick segment (partial).
-  ! In an element where the beam centroid takes a backstep, %theta_chord will be anti-parallel to
-  ! other angles. This is why pi/2 is used with modulo2 to make sure angles are in the range [-pi/2, pi/2]
+  ! theta_L is reversed (off by pi) if the L vector points against the direction of motion.
+  ! This is why pi/2 is used with modulo2 to make sure angles are in the range [-pi/2, pi/2]
   theta_L = csr_kick1_ptr%theta_L
   dL = dspline_len(s0, csr_einfo_s_ptr%L_chord, csr_einfo_s_ptr%spline, modulo2(theta_L-csr_einfo_s_ptr%theta_chord, pi/2))
+  ! Sum over the chord segments between the source and kick segments.
+  ! For whole segments and for the kick segment part, the quadrature in dspline_len has been done beforehand.
   ie = csr_kick1_ptr%ix_ele_source
   isub = csr_kick1_ptr%ix_sub_source
-  call next_seg (csr_csr_ptr, ie, isub)
-  do while (.not. (ie == csr_csr_ptr%ix_ele_kick .and. isub == csr_csr_ptr%ix_sub_kick))
-    if (csr_csr_ptr%eleinfo(ie)%ele%key /= match$) then  ! Match elements are adjusted to give zero displacement.
-      ce => csr_csr_ptr%eleinfo(ie)%sub(isub)
-      dL = dL + dspline_len(0.0_rp, ce%L_chord, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2))
-    endif
-    call next_seg (csr_csr_ptr, ie, isub)
+  do
+    call next_chord_seg (csr_csr_ptr, ie, isub)
+    if (ie > csr_csr_ptr%ix_ele_kick .or. (ie == csr_csr_ptr%ix_ele_kick .and. isub >= csr_csr_ptr%ix_sub_kick)) exit
+    if (csr_csr_ptr%eleinfo(ie)%ele%key == match$) cycle  ! Match elements are adjusted to give zero displacement.
+    ce => csr_csr_ptr%eleinfo(ie)%sub(isub)
+    dL = dL + dspline_len(0.0_rp, ce%L_chord, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2), ce%dL_s)
   enddo
   ce => csr_csr_ptr%eleinfo(csr_csr_ptr%ix_ele_kick)%sub(csr_csr_ptr%ix_sub_kick)
-  dL = dL + dspline_len(0.0_rp, s1, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2))
-  csr_kick1_ptr%theta_sl = modulo2((spline1(csr_einfo_s_ptr%spline, s0, 1) + csr_einfo_s_ptr%theta_chord) - theta_L, pi/2)
-  csr_kick1_ptr%theta_lk = modulo2(theta_L - (spline1(ce%spline, s1, 1) + ce%theta_chord), pi/2)
+  dL = dL + dspline_len(0.0_rp, s1, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2), csr_csr_ptr%dL_s_kick)
+  ! theta_L is a true angle so use the angle, atan(x'), of the spline tangent.
+  csr_kick1_ptr%theta_sl = modulo2((atan(spline1(csr_einfo_s_ptr%spline, s0, 1)) + csr_einfo_s_ptr%theta_chord) - theta_L, pi/2)
+  csr_kick1_ptr%theta_lk = modulo2(theta_L - (atan(spline1(ce%spline, s1, 1)) + ce%theta_chord), pi/2)
 endif
 
-csr_kick1_ptr%floor_s%theta = csr_kick1_ptr%theta_sl + csr_kick1_ptr%theta_L
+! Direction of motion of the source particle.
+! Note: Do not use theta_sl + theta_L since theta_L is reversed (off by pi) for source pts ahead of the kick pt.
+! Note: %theta_chord points along the direction of motion even if the centroid takes a backstep in the element.
+
+csr_kick1_ptr%floor_s%theta = spline1(csr_einfo_s_ptr%spline, s0, 1) + csr_einfo_s_ptr%theta_chord
 
 ! The above calc for dL neglected csr%y_source. So must correct for this.
 
 if (csr_csr_ptr%y_source /= 0) dL = dL - (csr_kick1_ptr%L - sqrt(csr_kick1_ptr%L_vec(1)**2 + csr_kick1_ptr%L_vec(3)**2))
 csr_kick1_ptr%dL = dL
-ddz_this = csr_kick1_ptr%L / (2 * csr_csr_ptr%gamma2) + dL
+! ddz = Ls - beta * L - dz_particles = L * (1 - beta) + dL - dz_particles
+ddz_this = csr_kick1_ptr%L / (csr_csr_ptr%gamma2 * (1 + csr_csr_ptr%beta)) + dL
 ddz_this = ddz_this - csr_kick1_ptr%dz_particles
 
 end function ddz_calc_csr
@@ -1179,8 +1257,9 @@ if (ele%space_charge_method /= slice$) return
 
 n_bin = space_charge_com%n_bin
 
+! Note: classical_radius(species) already contains the factor of 1/mass. There is no separate mass factor.
 factor = csr%kick_factor * csr%actual_track_step * classical_radius(csr%species) / &
-                              (csr%rel_mass * e_charge * abs(charge_of(csr%species)) * csr%gamma)
+                              (e_charge * abs(charge_of(csr%species)) * csr%gamma)
 
 c_val = csr%gamma**2
 dz_half = csr%dz_slice / 2
@@ -1391,32 +1470,37 @@ end subroutine lsc_kick_params_calc
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
 !+
-! Subroutine I_csr (kick1, i_bin, csr) 
+! Subroutine I_csr (kick1, i_bin, csr, err_flag) 
 !
 ! Routine to calculate the CSR kick integral (at y = 0)
 !
 ! Input:
 !   kick1      -- csr_kick1_struct: 
 !   i_bin      -- integer: Bin index.
-!   csr    -- csr_struct:
+!   csr        -- csr_struct:
 !
 ! Output:
 !   kick1     -- csr_kick1_struct: 
 !     %I_csr     -- real(rp): CSR kick integral.
 !     %I_int_csr -- real(rp): Integral of I_csr. Only calculated for i_bin = 1 since it is not needed otherwise.
+!   err_flag  -- logical: Set True if there is an error. Untouched otherwise.
 !-
 
-subroutine I_csr (kick1, i_bin, csr)
+subroutine I_csr (kick1, i_bin, csr, err_flag)
 
 implicit none
 
 type (csr_kick1_struct), target :: kick1
 type (csr_struct), target :: csr
 type (csr_kick1_struct), pointer :: k
+type (csr_kick1_struct), target :: k2
 type (csr_chord_struct), pointer :: ksub
 
-real(rp) g_bend, z, zz, Ls, L, dtheta_L, dL, s_chord_kick
-integer i_bin, ix_ele_kick, ix_sub_kick
+real(rp) g_bend, z, zz, Ls, L, dtheta_L, dL, s_chord_kick, x1, u0, u1, u, du, dr_match(3), s_source
+real(rp), parameter :: gl_x(4) = [-0.8611363115940526_rp, -0.3399810435848563_rp, 0.3399810435848563_rp, 0.8611363115940526_rp]
+real(rp), parameter :: gl_w(4) = [ 0.3478548451374538_rp,  0.6521451548625461_rp, 0.6521451548625461_rp, 0.3478548451374538_rp]
+integer i_bin, ix_ele_kick, ix_sub_kick, i, j
+logical err_flag, source_ahead
 
 !
 
@@ -1431,7 +1515,7 @@ if (z <= 0) return
 !
 
 k => kick1
-k%I_csr = -csr%kick_factor * 2 * (k%dL / z + csr%gamma2 * k%theta_sl * k%theta_lk / (1 + csr%gamma2 * k%theta_sl**2)) / k%L
+k%I_csr = I_csr_point(k, csr)
 
 ! I_csr Integral 
 
@@ -1440,8 +1524,8 @@ if (i_bin == 1) then
   ix_sub_kick = csr%ix_sub_kick
   s_chord_kick = csr%s_chord_kick
   do
-    if (s_chord_kick /= 0) exit  ! Not at edge of segment and segment has finite length
-    call prev_seg (csr, ix_ele_kick, ix_sub_kick)
+    if (s_chord_kick /= 0) exit  ! Not at edge of chord segment and segment has finite length
+    call prev_chord_seg (csr, ix_ele_kick, ix_sub_kick)
     if (ix_ele_kick == 0) return  ! No kick from before beginning of lattice
     s_chord_kick = csr%eleinfo(ix_ele_kick)%sub(ix_sub_kick)%L_chord
   enddo
@@ -1449,20 +1533,54 @@ if (i_bin == 1) then
   ksub => csr%eleinfo(ix_ele_kick)%sub(ix_sub_kick)
   g_bend = -spline1(ksub%spline, s_chord_kick, 2) / sqrt(1 + spline1(ksub%spline, s_chord_kick, 1)**2)**3
 
-  if (k%ix_ele_source == ix_ele_kick .and. k%ix_sub_source == ix_sub_kick) then
+  ! zz is the particle separation for a source point at the entrance end of the chord segment containing the kick point.
+  ! This is computed in the same way as in ddz_calc_csr so the source point search and the integral split are consistent.
+  ! Note: The spline is zero at the segment entrance.
+
+  x1 = spline1(ksub%spline, s_chord_kick)
+  L = sqrt(s_chord_kick**2 + x1**2)
+  dtheta_L = atan(x1 / s_chord_kick)
+  dL = dspline_len(0.0_rp, s_chord_kick, ksub%spline, dtheta_L) ! = Ls - L
+  zz = L / (csr%gamma2 * (1 + csr%beta)) + dL
+
+  if ((k%ix_ele_source == ix_ele_kick .and. k%ix_sub_source == ix_sub_kick) .or. z <= zz) then
     Ls = k%L + k%dL
     k%I_int_csr = -csr%kick_factor * ((g_bend * Ls/2)**2 - log(2 * csr%gamma2 * z / Ls) / csr%gamma2)
+
   else
     ! Since source pt is in another chord segment, split integral into pieces.
     ! First integrate over the segment containing the kick point.
-    L = s_chord_kick
-    dtheta_L = ksub%spline%coef(1) + ksub%spline%coef(2) * L + ksub%spline%coef(3) * L**2
-    dL = dspline_len(0.0_rp, L, ksub%spline, dtheta_L) ! = Ls - L
-    Ls = L + dL
-    zz = L / (2 * csr%gamma2) + dL
-    k%I_int_csr = -csr%kick_factor * ((g_bend * Ls/2)**2 - log(2 * csr%gamma2 * zz / Ls) / csr%gamma2)
-    ! Now add on rest of integral
-    k%I_int_csr = k%I_int_csr + k%I_csr * (z - zz)
+    ! zz is not positive if the centroid takes a backstep in that segment (only possible here if the kick pt is
+    ! at the entrance of its element). In this case, the quadrature below covers the whole range from zero to z.
+    if (zz > 0) then
+      Ls = L + dL
+      k%I_int_csr = -csr%kick_factor * ((g_bend * Ls/2)**2 - log(2 * csr%gamma2 * zz / Ls) / csr%gamma2)
+    else
+      zz = 0
+    endif
+
+    ! Now add on rest of integral from zz to z. I_csr varies strongly over this range so use quadrature.
+    ! The integration variable is u = dz^(1/3) which makes the integrand smooth in the steady state where I_csr ~ dz^(-1/3).
+    ! Gauss-Legendre is used so that I_csr is not evaluated at the segment boundary.
+
+    u0 = zz**(1.0_rp/3)
+    u1 = z**(1.0_rp/3)
+    du = (u1 - u0) / 2
+    k2 = kick1
+
+    do i = 1, 2
+      do j = 1, 4
+        u = u0 + (i - 0.5_rp + gl_x(j) / 2) * du
+        k2%dz_particles = u**3
+        k2%ix_ele_source = csr%ix_ele_kick
+        k2%ix_sub_source = csr%ix_sub_kick
+        dr_match = 0
+        s_source = s_source_calc(k2, csr, err_flag, dr_match, source_ahead)
+        if (err_flag) return
+        if (source_ahead) cycle
+        k%I_int_csr = k%I_int_csr + gl_w(j) * (du / 2) * 3 * u**2 * I_csr_point(k2, csr)
+      enddo
+    enddo
   endif
 
 else
@@ -1470,6 +1588,38 @@ else
 endif
 
 end subroutine I_csr
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Function I_csr_point (kick1, csr) result (I_point)
+!
+! Routine to calculate the CSR kick integrand for a given source point (at y = 0).
+! Called by I_csr.
+!
+! Input:
+!   kick1     -- csr_kick1_struct: Source and kick point info.
+!   csr       -- csr_struct:
+!
+! Output:
+!   I_point   -- real(rp): CSR kick integrand.
+!-
+
+function I_csr_point (kick1, csr) result (I_point)
+
+implicit none
+
+type (csr_kick1_struct) kick1
+type (csr_struct) csr
+real(rp) I_point
+
+!
+
+I_point = -csr%kick_factor * 2 * (kick1%dL / kick1%dz_particles + &
+           csr%gamma2 * kick1%theta_sl * kick1%theta_lk / (1 + csr%gamma2 * kick1%theta_sl**2)) / kick1%L
+
+end function I_csr_point
 
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
@@ -1573,7 +1723,7 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
 
   ! CSR-only kick (no space charge): each particle reads shared slice data and updates only its own vec(6).
   if (ele%csr_method == one_dim$ .and. ele%space_charge_method /= slice$) then
-    !$OMP parallel do default(none) shared(particle, csr, space_charge_com, global_com) private(ip, zp, i0, r1, r0)
+    !$OMP parallel do default(none) shared(particle, csr, space_charge_com, global_com) private(ip, zp, i0, r1, r0, beta0)
     do ip = 1, size(particle)
       if (particle(ip)%state /= alive$) cycle
       zp = particle(ip)%vec(5)
@@ -1581,12 +1731,14 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
       r1 = (zp - csr%slice(i0)%z_center) / csr%dz_slice
       r0 = 1 - r1
       if (r1 < -0.01_rp .or. r1 > 1.01_rp .or. i0 < 1 .or. i0 >= space_charge_com%n_bin) then
-        !$OMP critical
         call out_io (s_error$, 'csr_and_sc_apply_kicks', 'CSR INTERNAL ERROR!')
-        !$OMP end critical
         if (global_com%exit_on_error) call err_exit
       endif
       particle(ip)%vec(6) = particle(ip)%vec(6) + r0 * csr%slice(i0)%kick_csr + r1 * csr%slice(i0+1)%kick_csr
+      ! Must update beta and z due to the energy change
+      beta0 = particle(ip)%beta
+      call convert_pc_to ((1 + particle(ip)%vec(6)) * particle(ip)%p0c, particle(ip)%species, beta = particle(ip)%beta)
+      particle(ip)%vec(5) = particle(ip)%vec(5) * particle(ip)%beta / beta0
     enddo
     !$OMP end parallel do
 
@@ -1605,9 +1757,7 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
 
     ! r1 should be in [0,1] but allow for some round-off error
     if (r1 < -0.01_rp .or. r1 > 1.01_rp .or. i0 < 1 .or. i0 >= space_charge_com%n_bin) then
-      !$OMP critical
       call out_io (s_error$, 'csr_and_sc_apply_kicks', 'CSR INTERNAL ERROR!')
-      !$OMP end critical
       if (global_com%exit_on_error) call err_exit
     endif
 
@@ -1640,18 +1790,13 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
       p%vec(6) = p%vec(6) + r0 * csr%slice(i0)%kick_lsc + r1 * csr%slice(i0+1)%kick_lsc
     endif
 
-    ! Must update beta and z due to the energy change
-
-    beta0 = p%beta
-    call convert_pc_to ((1+p%vec(6))* p%p0c, p%species, beta = p%beta)
-    p%vec(5) = p%vec(5) * p%beta / beta0
-
     ! Transverse space charge. Like the beam-beam interaction but in this case the particles are going
     ! in the same direction longitudinally. In this case, the kicks due to the electric and magnetic fields
     ! tend to cancel instead of add as in the bbi case.
 
+    ! Note: classical_radius(species) already contains the factor of 1/mass. There is no separate mass factor.
     f0 = csr%kick_factor * csr%actual_track_step * classical_radius(csr%species) / (twopi * &
-             csr%dz_slice * csr%rel_mass * e_charge * abs(charge_of(p%species)) * (1 + p%vec(6)) * csr%gamma**3)
+             csr%dz_slice * e_charge * abs(charge_of(p%species)) * (1 + p%vec(6)) * csr%gamma**3)
 
     dpx = 0;  dpy = 0
 
@@ -1679,6 +1824,12 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
     p%vec(2) = p%vec(2) + dpx
     p%vec(4) = p%vec(4) + dpy
     p%vec(6) = p%vec(6) + 0.5_rp * (dpx*p%vec(2) + dpy*p%vec(4))
+
+    ! Must update beta and z due to the energy change (CSR, longitudinal and transverse space charge kicks).
+
+    beta0 = p%beta
+    call convert_pc_to ((1+p%vec(6))* p%p0c, p%species, beta = p%beta)
+    p%vec(5) = p%vec(5) * p%beta / beta0
   endif
 
 
@@ -1797,8 +1948,18 @@ end subroutine apply_fft_3d_kicks
 !+
 ! Function dspline_len (s_chord0, s_chord1, spline, dtheta_ref) result (dlen)
 !
-! Routine to calculate the difference in length between the spline curve length and a referece line.
+! Routine to calculate the difference in length between the spline curve length and the projection of 
+! the spline curve onto a referece line.
 ! Referece line is centroid chord (referece system of the spline) rotated by dtheta_ref.
+!
+! The projection of the curve onto the reference line is Integral: cos(theta(s) - dtheta_ref) ds_arc
+! where theta(s) = atan(x'). The difference is thus exactly:
+!   dlen = Integral: x'^2 / (1 + sqrt(1 + x'^2)) ds + 2 * sin^2(dtheta_ref/2) * ds - sin(dtheta_ref) * dx
+! where ds = s_chord1 - s_chord0 and dx = x(s_chord1) - x(s_chord0).
+! The integral is evaluated using 4-point Gauss-Legendre quadrature.
+!
+! Note: The small angle approximation of this is Integral: (x' - dtheta_ref)^2 / 2 ds which 
+! is not accurate enough when dtheta_ref is not small (EG: for image charges far from the kick point).
 !
 ! Input:
 !   s_chord0    -- real(rp): Start position along centroid chord.
@@ -1806,39 +1967,46 @@ end subroutine apply_fft_3d_kicks
 !   spline      -- spline_struct: Spline of x-position as a function of s.
 !   dtheta_ref  -- real(rp), optional: angle to rotate the reference line from the centroid chord.
 !                    Default is 0.
+!   dlen0       -- real(rp), optional: The value of dspline_len(s_chord0, s_chord1, spline), that is, with
+!                    dtheta_ref = 0, if already known. EG: %dL_s of an element. If present, the quadrature is skipped.
 !
 ! Output:
-!   dlen -- real(rp): L_spline - L_chord
+!   dlen -- real(rp): L_spline - L_projection
 !-
 
-function dspline_len (s_chord0, s_chord1, spline, dtheta_ref) result (dlen)
+function dspline_len (s_chord0, s_chord1, spline, dtheta_ref, dlen0) result (dlen)
 
 implicit none
 
 type (spline_struct) spline
 
 real(rp) s_chord0, s_chord1, dlen
-real(rp), optional :: dtheta_ref
-real(rp) c(0:3), s0, ds
+real(rp), optional :: dtheta_ref, dlen0
+real(rp) s_mid, ds, xp, dth
+real(rp), parameter :: gl_x(4) = [-0.8611363115940526_rp, -0.3399810435848563_rp, 0.3399810435848563_rp, 0.8611363115940526_rp]
+real(rp), parameter :: gl_w(4) = [ 0.3478548451374538_rp,  0.6521451548625461_rp, 0.6521451548625461_rp, 0.3478548451374538_rp]
+integer i
 
-! x' = c(1) + 2*c2*s + 3*c3*s^2
-! dlen = Integral: x'^2/2 ds
+!
 
-c = spline%coef
-s0 = s_chord0
 ds = s_chord1 - s_chord0
 
-if (present(dtheta_ref)) then
-  c(1) = c(1) - dtheta_ref
+if (present(dlen0)) then
+  dlen = dlen0
+else
+  s_mid = (s_chord0 + s_chord1) / 2
+  dlen = 0
+  do i = 1, 4
+    xp = spline1(spline, s_mid + gl_x(i) * ds / 2, 1)
+    dlen = dlen + gl_w(i) * xp**2 / (1 + sqrt(1 + xp**2))
+  enddo
+  dlen = dlen * ds / 2
 endif
 
-dlen = (ds / 2) * ( &
-        c(1)**2 + &
-        (2*s0 + ds) * 2*c(1)*c(2) + &
-        (3*s0*s0 + 3*s0*ds + ds*ds) * (6*c(1)*c(3) + 4*c(2)**2) / 3 + &
-        (4*s0**3 + 6*s0*s0*ds + 4*s0*ds*ds + ds**3) * 3*c(2)*c(3) + &
-        (5*s0**4 + 10*s0**3*ds + 10*s0*s0*ds*ds + 5*s0*ds**3 + ds**4) * 9*c(3)**2 &
-       )
+if (present(dtheta_ref)) then
+  dth = dtheta_ref
+  dlen = dlen + 2 * sin(dth/2)**2 * ds - sin(dth) * (spline1(spline, s_chord1) - spline1(spline, s_chord0))
+endif
 
 end function dspline_len
 
@@ -1848,8 +2016,18 @@ end function dspline_len
 !+
 ! Subroutine s_ref_to_s_chord (s_ref, eleinfo, ix_sub, s_chord)
 !
-! Routine to calculate the chord-segment index and s_chord (position along that segment's chord)
-! corresponding to a given s_ref (element ref coordinate).
+! Routine to calculate the chord segment that contains a given s_ref and the position along that segment's chord.
+!
+! For an element that is not subdivided (the normal case), there is one chord segment.
+! For a bend, s_chord is the chord coordinate where the centroid spline crosses the plane that is 
+! normal to the reference orbit at s_ref. This is solved for using Newton's method.
+! If Newton's method fails, a warning is issued and the linear estimate s_ref * L_chord / L_element is used.
+!
+! For a subdivided element (a wiggler), s_chord is calculated by linear interpolation within the segment.
+! A point at an interior segment boundary is put at the entrance of the downstream segment. This is done since
+! image charge source points ahead of the kick point are only searched for in the chord segment containing the
+! kick point. Roundoff is allowed for here since the tracking step boundaries in a wiggler are in general at
+! segment boundaries.
 !
 ! Input:
 !   s_ref     -- real(rp): s-position along element ref coords.
@@ -1857,7 +2035,7 @@ end function dspline_len
 !
 ! Output:
 !   ix_sub    -- integer: Index of the chord segment containing s_ref.
-!   s_chord   -- real(rp): s-position along the containing segment's centroid chord (from its entrance).
+!   s_chord   -- real(rp): s-position along the centroid chord of the segment, measured from the segment entrance.
 !-
 
 subroutine s_ref_to_s_chord (s_ref, eleinfo, ix_sub, s_chord)
@@ -1865,37 +2043,90 @@ subroutine s_ref_to_s_chord (s_ref, eleinfo, ix_sub, s_chord)
 implicit none
 
 type (csr_ele_info_struct), target :: eleinfo
+type (csr_chord_struct), pointer :: chord
 type (ele_struct), pointer :: ele
+type (floor_position_struct) local, ref
 
-real(rp) s_ref, s_chord, dtheta, dr(3), x, g, t
-integer ix_sub, j
+real(rp) s_ref, s_chord, s_linear, g, x, xp, c, sn, t_vec(2), dr0(2), dr(2), f, df, ds, s_tol
+integer ix_sub, i, n_sub
+
+character(*), parameter :: r_name = 's_ref_to_s_chord'
 
 !
 
 ele => eleinfo%ele
-g = ele%value(g$)
+n_sub = size(eleinfo%sub)
 
-! Find the chord segment containing s_ref. For an un-subdivided element (size(sub) == 1) this is
-! always segment 1 and the calculation below reduces to the historical element-level calculation.
+! Subdivided element.
+
+if (n_sub > 1) then
+  s_tol = 1d-12 * abs(ele%value(l$))
+  ix_sub = n_sub
+  do i = 1, n_sub - 1
+    if (s_ref >= eleinfo%sub(i)%s1_ref - s_tol) cycle
+    ix_sub = i
+    exit
+  enddo
+
+  chord => eleinfo%sub(ix_sub)
+  if (abs(s_ref - chord%s0_ref) <= s_tol) then
+    s_chord = 0
+  elseif (abs(s_ref - chord%s1_ref) <= s_tol) then
+    s_chord = chord%L_chord
+  else
+    s_chord = (s_ref - chord%s0_ref) * chord%L_chord / (chord%s1_ref - chord%s0_ref)
+  endif
+  return
+endif
+
+! Not subdivided
 
 ix_sub = 1
-do j = 1, size(eleinfo%sub)
-  ix_sub = j
-  if (s_ref <= eleinfo%sub(j)%s1_ref) exit
-enddo
+chord => eleinfo%sub(1)
+g = ele%value(g$)
+s_linear = s_ref * chord%L_chord /ele%value(l$)
+s_chord = s_linear
 
-if ((ele%key == sbend$ .or. ele%key == rf_bend$) .and. abs(g) > 1d-5) then
-  ! Bends are never subdivided, so ix_sub == 1 here.
-  dtheta = eleinfo%sub(1)%floor0%theta - eleinfo%ref_floor0%theta
-  dr = eleinfo%ref_floor0%r - eleinfo%sub(1)%floor0%r
-  t = eleinfo%ref_floor0%theta + pi/2
-  x = dr(1) * cos(t) + dr(3) * sin(t)
-  s_chord = abs(ele%value(rho$)) * atan2(s_ref * cos(dtheta), abs(ele%value(rho$) + x + s_ref * sin(dtheta)))
+! The ends are handled exactly since I_csr checks for s_chord == 0.
 
-else
-  ! s_chord is measured from the entrance of the containing segment.
-  s_chord = (s_ref - eleinfo%sub(ix_sub)%s0_ref) * eleinfo%sub(ix_sub)%L_chord / &
-                                (eleinfo%sub(ix_sub)%s1_ref - eleinfo%sub(ix_sub)%s0_ref)
+if (s_ref == 0) then
+  s_chord = 0
+elseif (s_ref == ele%value(l$)) then
+  s_chord = chord%L_chord
+elseif ((ele%key == sbend$ .or. ele%key == rf_bend$) .and. abs(g) > 1d-5) then
+  local%r = [0.0_rp, 0.0_rp, s_ref]
+  ref = coords_local_curvilinear_to_floor (local, ele)
+  t_vec = [sin(ref%theta), cos(ref%theta)]  ! Reference orbit direction in the (x, z) floor plane.
+  c = cos(chord%theta_chord)
+  sn = sin(chord%theta_chord)
+  ! Subtract the floor coordinates, which can be large, once outside the loop so that roundoff does not
+  ! limit how small the Newton steps can get.
+  dr0 = [chord%floor0%r(1) - ref%r(1), chord%floor0%r(3) - ref%r(3)]
+  ds = 0
+
+  do i = 1, 20
+    x = spline1(chord%spline, s_chord)
+    xp = spline1(chord%spline, s_chord, 1)
+    dr = [x*c + s_chord*sn, -x*sn + s_chord*c] + dr0
+    f = dot_product(dr, t_vec)
+    ! df = sqrt(1 + x'^2) * cos(angle between centroid and reference orbit). This is near 1 unless something is very wrong.
+    df = dot_product([xp*c + sn, -xp*sn + c], t_vec)
+    if (abs(df) < 1d-3) exit
+    ds = -f / df
+    s_chord = s_chord + ds
+    if (abs(ds) < 1d-14 * abs(chord%L_chord) + 1d-15) exit
+  enddo
+
+  ! Use a looser tolerance here in case roundoff kept the last step above the tolerance used in the loop.
+  ! Also check that the solution is within the element.
+
+  if (abs(df) < 1d-3 .or. abs(ds) > 1d-10 * abs(chord%L_chord) + 1d-12 .or. &
+                      s_chord / chord%L_chord < -1d-6 .or. s_chord / chord%L_chord > 1 + 1d-6) then
+    call out_io (s_warn$, r_name, 'CANNOT FIND WHERE THE BEAM CENTROID CROSSES THE PLANE NORMAL TO THE REFERENCE ORBIT', &
+                                  'AT S = \es12.4\ (FROM THE ENTRANCE END) IN ELEMENT: ' // ele_full_name(ele), &
+                                  'A LINEAR ESTIMATE FOR THE KICK POINT WILL BE USED INSTEAD.', r_array = [s_ref])
+    s_chord = s_linear
+  endif
 endif
 
 end subroutine s_ref_to_s_chord
@@ -1904,25 +2135,77 @@ end subroutine s_ref_to_s_chord
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
 !+
+! Function csr_n_chord_seg (ele) result (n_sub)
+!
+! Routine to calculate the number of centroid chord segments used to represent an element in the 1D CSR calculation.
+!
+! The centroid orbit in a planar or helical model wiggler or undulator oscillates within the element, and a single
+! entrance-to-exit chord with a cubic spline cannot follow it. These elements are subdivided independent of the
+! setting of ele%csr_method since the element may be a source element when tracking through a downstream element.
+! The number of segments is the larger of:
+!   The number of CSR tracking steps for the element (if the step size is set).
+!   n_seg_per_period segments per wiggler period. With 8 segments per period, the error in the centroid
+!     path length is about 0.1% and the position error is about 0.1% of the oscillation amplitude.
+! All other elements have a single segment.
+!
+! Input:
+!   ele       -- ele_struct: Lattice element.
+!
+! Output:
+!   n_sub     -- integer: Number of chord segments.
+!-
+
+function csr_n_chord_seg (ele) result (n_sub)
+
+implicit none
+
+type (ele_struct), target :: ele
+type (ele_struct), pointer :: field_ele
+
+real(rp) ds, l_period
+integer n_sub
+integer, parameter :: n_seg_per_period = 8
+
+!
+
+n_sub = 1
+if (ele%key /= wiggler$ .and. ele%key /= undulator$) return
+if (ele%value(l$) <= 0) return
+field_ele => pointer_to_field_ele(ele, 1)
+if (field_ele%field_calc /= planar_model$ .and. field_ele%field_calc /= helical_model$) return
+
+ds = ele%value(csr_ds_step$)
+if (ds == 0) ds = space_charge_com%ds_track_step
+if (ds > 0) n_sub = max(1, nint(ele%value(l$) / ds))
+
+l_period = field_ele%value(l_period$)
+if (l_period > 0) n_sub = max(n_sub, ceiling(n_seg_per_period * ele%value(l$) / l_period - 1d-6))
+
+end function csr_n_chord_seg
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
 ! Subroutine set_chord (chord, ele, err_flag)
 !
 ! Routine to compute the geometry (theta_chord, L_chord, spline, dL_s) of a single centroid chord
-! segment given its entrance/exit centroid floor positions (chord%floor0, chord%floor1).
+! segment given the centroid floor positions at the segment ends.
 !
 ! Input:
-!   chord   -- csr_chord_struct: With %floor0 and %floor1 set.
-!   ele     -- ele_struct: Element the chord belongs to (for match/error handling).
+!   chord     -- csr_chord_struct: Chord segment with %floor0 and %floor1 set.
+!   ele       -- ele_struct: Element the chord segment belongs to.
 !
 ! Output:
-!   chord    -- csr_chord_struct: With %theta_chord, %L_chord, %spline, %dL_s set.
-!   err_flag -- logical: Set True on a fatal geometry inconsistency.
+!   chord     -- csr_chord_struct: With %theta_chord, %L_chord, %spline, and %dL_s set.
+!   err_flag  -- logical: Set True if there is an error. False otherwise.
 !-
 
 subroutine set_chord (chord, ele, err_flag)
 
 implicit none
 
-type (csr_chord_struct), target :: chord
+type (csr_chord_struct) chord
 type (ele_struct) ele
 
 real(rp) theta_chord, theta0, theta1
@@ -1938,10 +2221,10 @@ chord%theta_chord = theta_chord
 
 ! An element with a negative step length (EG off-center beam in a patch which just has an x-pitch), can
 ! have floor%theta and theta_chord 180 degress off. Hence, restrict theta0 & theta1 to be within [-pi/2,pi/2]
+! In this case, theta_chord is rotated by pi below.
 theta0 = modulo2(chord%floor0%theta - theta_chord, pi/2)
 theta1 = modulo2(chord%floor1%theta - theta_chord, pi/2)
 chord%L_chord = sqrt((chord%floor1%r(1)-chord%floor0%r(1))**2 + (chord%floor1%r(3)-chord%floor0%r(3))**2)
-
 if (abs(chord%L_chord) < 1d-8) then   ! 1d-8 is rather arbitrary.
   chord%spline = spline_struct()
   chord%dL_s = 0
@@ -1949,7 +2232,6 @@ if (abs(chord%L_chord) < 1d-8) then   ! 1d-8 is rather arbitrary.
 endif
 
 if (ele%key == match$) then  ! Match elements offsets are ignored so essentially they are like markers.
-  chord%spline = spline_struct()
   chord%dL_s = 0
   return
 endif
@@ -1963,7 +2245,16 @@ if (parallel0 .neqv. parallel1) then
   err_flag = .true.
   return
 endif
-if (.not. parallel0) chord%L_chord = -chord%L_chord
+
+! When the centroid takes a backstep, also rotate the chord frame by pi so that the frame s-axis points along
+! the direction of motion. Then s = %L_chord (negative) maps to the exit point, and the direction of motion at a
+! point on the spline is %theta_chord + x' as in a forward element. theta0 and theta1 are unchanged by
+! the rotation since modulo2 above uses a period of pi.
+
+if (.not. parallel0) then
+  chord%L_chord = -chord%L_chord
+  chord%theta_chord = theta_chord + pi
+endif
 
 chord%spline = create_a_spline ([0.0_rp, 0.0_rp], [chord%L_chord, 0.0_rp], theta0, theta1)
 chord%dL_s = dspline_len(0.0_rp, chord%L_chord, chord%spline)
@@ -1976,16 +2267,16 @@ end subroutine set_chord
 !+
 ! Function orbit_to_chord_floor (orbit, ele, s_ref) result (fl)
 !
-! Routine to compute the centroid floor position at longitudinal element-ref position s_ref given
-! the centroid orbit there.
+! Routine to compute the centroid floor position, projected onto the horizontal plane, given the centroid orbit
+! at the longitudinal position s_ref in a straight element or at the exit end of any element.
 !
 ! Input:
 !   orbit   -- coord_struct: Centroid orbit.
 !   ele     -- ele_struct: Element.
-!   s_ref   -- real(rp): Longitudinal position (element ref coords).
+!   s_ref   -- real(rp): Longitudinal position in element ref coords.
 !
 ! Output:
-!   fl      -- floor_position_struct: Centroid floor position (in the horizontal plane).
+!   fl      -- floor_position_struct: Centroid floor position.
 !-
 
 function orbit_to_chord_floor (orbit, ele, s_ref) result (fl)
@@ -1994,18 +2285,17 @@ implicit none
 
 type (coord_struct) orbit
 type (ele_struct) ele
-type (floor_position_struct) fl
+type (floor_position_struct) fl, local
 
-real(rp) s_ref, vec(6)
+real(rp) s_ref
 
 !
 
-vec = orbit%vec
-fl%r = [vec(1), vec(3), s_ref]
-fl = coords_local_curvilinear_to_floor (fl, ele)
+local%r = [orbit%vec(1), orbit%vec(3), s_ref]
+fl = coords_local_curvilinear_to_floor (local, ele)
 fl%r(2) = 0  ! Make sure in horizontal plane
 ! The 1d-14 is inserted to avoid 0/0 error at the beginning of an e_gun.
-fl%theta = ele%floor%theta + asin(vec(2) / (1.0_rp + 1d-14 + vec(6)))
+fl%theta = ele%floor%theta + asin(orbit%vec(2) / (1.0_rp + 1d-14 + orbit%vec(6)))
 
 end function orbit_to_chord_floor
 
@@ -2013,40 +2303,65 @@ end function orbit_to_chord_floor
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
 !+
-! Function ele_chord_len (eleinfo) result (L)
+! Function chord_ratio_ave (eleinfo, s0, s1) result (ratio)
 !
-! Routine to compute the total signed centroid chord length of an element (sum over its chord
-! segments). For an un-subdivided element this is just the single chord length.
+! Routine to calculate, for a subdivided element, the ratio of centroid chord length to element length
+! averaged over the range [s0, s1].
+!
+! Input:
+!   eleinfo   -- csr_ele_info_struct: Element info.
+!   s0, s1    -- real(rp): Range ends measured from the element entrance.
+!
+! Output:
+!   ratio     -- real(rp): Average ratio.
 !-
 
-function ele_chord_len (eleinfo) result (L)
+function chord_ratio_ave (eleinfo, s0, s1) result (ratio)
 
 implicit none
 
 type (csr_ele_info_struct) eleinfo
-real(rp) L
-integer j
+real(rp) s0, s1, ratio, ds
+integer i
 
 !
 
-L = 0
-do j = 1, size(eleinfo%sub)
-  L = L + eleinfo%sub(j)%L_chord
+if (s1 <= s0) then
+  ratio = sum(eleinfo%sub%L_chord) / eleinfo%ele%value(l$)
+  return
+endif
+
+ratio = 0
+do i = 1, size(eleinfo%sub)
+  ds = min(s1, eleinfo%sub(i)%s1_ref) - max(s0, eleinfo%sub(i)%s0_ref)
+  if (ds <= 0) cycle
+  ratio = ratio + ds * eleinfo%sub(i)%L_chord / (eleinfo%sub(i)%s1_ref - eleinfo%sub(i)%s0_ref)
 enddo
 
-end function ele_chord_len
+ratio = ratio / (s1 - s0)
+
+end function chord_ratio_ave
 
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
 !+
-! Subroutine prev_seg (csr, ie, isub) / next_seg (csr, ie, isub)
+! Subroutine prev_chord_seg (csr, ie, isub)
+! Subroutine next_chord_seg (csr, ie, isub)
 !
-! Routines to step the (element index, chord-segment index) pair to the previous/next chord segment
-! in the lattice. prev_seg leaves ie negative-safe (isub = 1) when stepping before element 0.
+! Routines to step the (element index, chord segment index) pair to the previous or next chord segment.
+!
+! Input:
+!   csr     -- csr_struct: 
+!   ie      -- integer: Element index.
+!   isub    -- integer: Chord segment index.
+!
+! Output:
+!   ie      -- integer: Element index of the previous/next segment.
+!   isub    -- integer: Chord segment index of the previous/next segment.
 !-
 
-subroutine prev_seg (csr, ie, isub)
+subroutine prev_chord_seg (csr, ie, isub)
 
 implicit none
 
@@ -2059,18 +2374,15 @@ if (isub > 1) then
   isub = isub - 1
 else
   ie = ie - 1
-  if (ie < 0) then
-    isub = 1
-  else
-    isub = size(csr%eleinfo(ie)%sub)
-  endif
+  isub = 1
+  if (ie >= 0) isub = size(csr%eleinfo(ie)%sub)
 endif
 
-end subroutine prev_seg
+end subroutine prev_chord_seg
 
 !----------------------------------------------------------------------------
 
-subroutine next_seg (csr, ie, isub)
+subroutine next_chord_seg (csr, ie, isub)
 
 implicit none
 
@@ -2086,45 +2398,7 @@ else
   isub = 1
 endif
 
-end subroutine next_seg
-
-!----------------------------------------------------------------------------
-!----------------------------------------------------------------------------
-!----------------------------------------------------------------------------
-!+
-! Function Ls_start_to_kick (csr) result (Lsz0)
-!
-! Routine to compute Ls (spline path length) from the lattice start to the kick point, summed over
-! all chord segments up to and including the (partial) kick segment.
-!-
-
-function Ls_start_to_kick (csr) result (Lsz0)
-
-implicit none
-
-type (csr_struct), target :: csr
-type (csr_chord_struct), pointer :: sk
-real(rp) Lsz0
-integer i, j
-
-!
-
-sk => csr%eleinfo(csr%ix_ele_kick)%sub(csr%ix_sub_kick)
-Lsz0 = dspline_len(0.0_rp, csr%s_chord_kick, sk%spline) + csr%s_chord_kick
-
-! Full chord segments of the kick element that precede the kick segment.
-do j = 1, csr%ix_sub_kick - 1
-  Lsz0 = Lsz0 + csr%eleinfo(csr%ix_ele_kick)%sub(j)%dL_s + csr%eleinfo(csr%ix_ele_kick)%sub(j)%L_chord
-enddo
-
-! Full chord segments of all elements before the kick element.
-do i = 1, csr%ix_ele_kick - 1
-  do j = 1, size(csr%eleinfo(i)%sub)
-    Lsz0 = Lsz0 + csr%eleinfo(i)%sub(j)%dL_s + csr%eleinfo(i)%sub(j)%L_chord
-  enddo
-enddo
-
-end function Ls_start_to_kick
+end subroutine next_chord_seg
 
 
 
@@ -2301,7 +2575,7 @@ do i_step = 0, n_step
     call convert_pc_to (p%p0c * (1 + p%vec(6)), p%species, beta = p%beta)
   enddo
 
-  call save_a_bunch_step (ele, bunch, bunch_track, s0_step+s_start)
+  call save_a_bunch_step (ele, bunch, bunch_track, s0_step)
 
 enddo
 

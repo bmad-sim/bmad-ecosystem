@@ -37,8 +37,8 @@ real(rp) value, sigma(6,6), merit
 real(rp), pointer :: ptr_attrib
 
 character(100) line, line2
-character(200) plot_file, data_file, var_file, file_name, startup_file, hook_init_file
-character(200) building_wall_file, beam_file, why_invalid, init_tao_file, str, files(20)
+character(n_file_max_len) plot_file, data_file, var_file, file_name, startup_file, hook_init_file
+character(n_file_max_len) building_wall_file, beam_file, why_invalid, init_tao_file, str, files(20)
 character(40) name1, name2
 character(16) :: r_name = 'tao_init'
 character(16) init_name
@@ -73,10 +73,12 @@ else
   call output_direct (-1, .false., s_blank$, s_success$) ! Do not print 
 endif
 
-! OpenMP info
+! OpenMP info. The -n_threads command line argument overrides OMP_NUM_THREADS.
 
+!$ if (s%init%n_threads_arg > 0) call omp_set_num_threads(s%init%n_threads_arg)
 !$ s%global%n_threads = omp_get_max_threads()
 !$ call out_io (s_important$, r_name, 'OpenMP active with number of threads: ' // int_str(s%global%n_threads))
+if (s%init%n_threads_arg > 0) call tao_set_openmp_n_threads(s%init%n_threads_arg) ! Error message if no OpenMP.
 
 ! Open the init file.
 ! If the init file name is *not* the default (that is, it has been set by
@@ -320,7 +322,6 @@ do i = lbound(s%u, 1), ubound(s%u, 1)
                                   tao_branch%modes_ri, tao_branch%ix_rad_int_cache, ib, tao_lat%rad_int_by_ele_ri)
 
       if (tao_branch%track_state == moving_forward$) then
-        if (s%global%rad_int_user_calc_on) call emit_6d(branch%ele(0), .false., tao_branch%modes_6d, sigma, tao_branch%orbit, tao_lat%rad_int_by_ele_6d)
         if (s%global%rad_int_user_calc_on) call emit_6d(branch%ele(0), .true., tao_branch%modes_6d, sigma, tao_branch%orbit, tao_lat%rad_int_by_ele_6d)
         call chrom_calc (tao_lat%lat, s%global%delta_e_chrom, branch%a%chrom, branch%b%chrom, err, tao_branch%orbit(0)%vec(6), &
                               tao_lat%low_E_lat, tao_lat%high_E_lat, tao_branch%low_E_orb, tao_branch%high_E_orb, ib, tao_branch%orbit(0))
@@ -591,7 +592,7 @@ end subroutine deallocate_everything
 subroutine set_this_file_name (file_name, default_name, arg_name, hook_name)
 
 character(*) file_name, default_name, arg_name, hook_name
-character(200) name
+character(n_file_max_len) name
 
 ! Order of preference. Highest used first:
 !   1) Name has been set on the command line.

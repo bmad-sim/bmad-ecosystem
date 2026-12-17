@@ -29,29 +29,36 @@ type (multipass_region_lat_struct), target :: mult_lat
 type (multipass_all_info_struct), target :: m_info
 type (multipass_region_ele_struct), pointer :: mult_ele(:), m_ele
 type (multipass_ele_info_struct), pointer :: e_info
-type (ele_pointer_struct), allocatable :: named_eles_ptr(:)  ! List of unique element names 
+type (ele_pointer_struct), allocatable :: named_eles_ptr(:)  ! List of unique element names
+type (ele_pointer_struct), allocatable :: ctl_slave(:)       ! Slaves of a controller being written
 type (lat_ele_order_struct) order
 type (ele_attribute_struct) info
 type (taylor_struct) taylor(6), spin_taylor(0:3)
 type (nametable_struct) var_nametab
 type (control_struct), pointer :: ctl
 type (control_struct) control
+type (control_var1_struct), pointer :: var
 
-real(rp) f, length, ang2
+real(rp) f, length, ang2, resid, factor(2)
 real(rp) a_pole(0:n_pole_maxx), b_pole(0:n_pole_maxx)
 
+integer n_pals, n_ctl, ixm
+integer, allocatable :: ctl_indx(:)
 integer n, i, j, k, ix, ib, ie, iu, is, n_names, ix_match, ix_pass, ix_r
 integer :: ix_lord, ix_super, ie1, ib1, id, id1, id2, id_del = 2
 integer, allocatable :: an_indexx(:), index_list(:)
 
-logical header_needed, has_been_added, in_multi_region, have_expand_lattice_line, err, is_added
-logical header_need1, header_need2
+logical header_needed, has_been_added, in_multi_region, have_expand_lattice_line, err, is_added, is_rf
 logical, optional :: err_flag
 
 character(*) pals_file
 character(1) prefix
 character(3), parameter :: unit_spin_map(0:3) = ['1.0', '0.0', '0.0', '0.0']
-character(100) :: name, look_for, ele_name, blank = ''
+character(40) pals_name(2)
+character(40), allocatable :: ctl_attrib(:)
+character(100), allocatable :: ctl_param(:)
+character(1000), allocatable :: ctl_expr(:)
+character(100) :: name, look_for, ele_name, attrib_name, blank = ''
 character(40), allocatable :: names(:)
 character(240) fname
 character(1000) line, bline
@@ -87,7 +94,7 @@ pals_ele_type(foil$)                 = 'Foil'
 pals_ele_type(fork$)                 = 'Fork'
 pals_ele_type(girder$)               = 'Girder'
 pals_ele_type(gkicker$)              = 'Kicker'
-pals_ele_type(group$)                = '??Group'
+pals_ele_type(group$)                = 'Controller'
 pals_ele_type(hkicker$)              = 'Kicker'
 pals_ele_type(hybrid$)               = 'Hybrid??'
 pals_ele_type(instrument$)           = 'Instrument'
@@ -103,7 +110,7 @@ pals_ele_type(multilayer_mirror$)    = 'MultilayerMirror'
 pals_ele_type(multipole$)            = 'Multipole'
 pals_ele_type(null_ele$)             = 'Placeholder'
 pals_ele_type(octupole$)             = 'Octupole'
-pals_ele_type(overlay$)              = '??Overlay'
+pals_ele_type(overlay$)              = 'Controller'
 pals_ele_type(patch$)                = 'Patch'
 pals_ele_type(photon_fork$)          = 'Fork'
 pals_ele_type(photon_init$)          = 'PhotonInit'
@@ -111,13 +118,13 @@ pals_ele_type(pickup$)               = 'Instrument'
 pals_ele_type(pipe$)                 = 'Drift'
 pals_ele_type(quadrupole$)           = 'Quadrupole'
 pals_ele_type(ramper$)               = 'Ramper'
-pals_ele_type(rbend$)                = 'SBend'
+pals_ele_type(rbend$)                = 'Bend'
 pals_ele_type(rcollimator$)          = 'Drift'
 pals_ele_type(rf_bend$)              = 'RFBend'
 pals_ele_type(rfcavity$)             = 'RFCavity'
 pals_ele_type(sad_mult$)             = 'SadMult'
 pals_ele_type(sample$)               = 'Sample'
-pals_ele_type(sbend$)                = 'SBend'
+pals_ele_type(sbend$)                = 'Bend'
 pals_ele_type(sextupole$)            = 'Sextupole'
 pals_ele_type(sol_quad$)             = 'Solenoid'
 pals_ele_type(solenoid$)             = 'Solenoid'
@@ -139,34 +146,12 @@ write (iu, '(a)')  'PALS:'
 write (iu, '(a)')  '  notes:'
 write (iu, '(4a)') '    - "Translated from Bmad lattice file: ', trim(lat%input_file_name), '"'
 write (iu, '(a)')  ''
-write (iu, '(a)')  '  extension_names:'
+write (iu, '(a)')  '  extension_labels:'
 write (iu, '(a)')  '    names:'
-write (iu, '(a)')  '      Bmad'
+write (iu, '(a)')  '      Bmad: Bmad specific data'
 write (iu, '(a)')  '    prefixes:'
-write (iu, '(a)')  '      Bmad_'
+write (iu, '(a)')  '      Bmad_: Bmad specific data'
 write (iu, '(a)')  ''
-
-!
-
-id = id_del
-
-header_need1 = .true.
-header_need2 = .true.
-do ie = lat%n_ele_track+1, lat%n_ele_max
-  ele => lat%ele(ie)
-  select case (ele%lord_status)
-  case (group_lord$, overlay_lord$)
-    line = ''
-    do j = 1, size(ele%control%var)
-      line = trim(line) // trim(ele%control%var(j)%name) // ','
-    enddo
-    if (ele%lord_status == group_lord$) then
-      call write_str_dict(id, 'Bmad_groups', ele%name, downcase(line), header_need1)
-    else
-      call write_str_dict(id, 'Bmad_overlays', ele%name, downcase(line), header_need2)
-    endif
-  end select
-enddo
 
 !
 
@@ -176,9 +161,22 @@ id2 = id + 2*id_del
 
 call write_str(0, '')
 call write_str(id_del, '#---------------------------------------------------------------------------------------')
-call write_str(id_del, '# Constants')
-call write_str(0, '')
 write (iu, '(a)')  '  facility:'
+
+!
+
+call write_str(0, '')
+call write_str(id, '#---------------------------------------------------------------------------------------')
+call write_str(id, '# Constants')
+
+if (allocated(lat%constant)) then
+  header_needed = .true.
+  call write_str(0, '')
+  do i = 1, size(lat%constant)
+    call write_real_list(id, '- constants', downcase(lat%constant(i)%name), lat%constant(i)%value, &
+                                                                                header_needed, .false.)
+  enddo
+endif
 
 !----------------------------
 ! Write element defs
@@ -186,16 +184,19 @@ write (iu, '(a)')  '  facility:'
 ! Note: Beamlines cannot currently handle multipass nor superimpose so ignore.
 ! Stuff that is commented out due to this is marked by "!!!"
 
+call write_str(0, '')
+call write_str(id, '#---------------------------------------------------------------------------------------')
+call write_str(id, '# Lattice Elements')
+
 n_names = 0
 n = lat%n_ele_max
 allocate (names(n), an_indexx(n), named_eles_ptr(n))
 
 do ib = 0, ubound(lat%branch, 1)
   branch => lat%branch(ib)
-  ele_loop: do ie = 0, branch%n_ele_track   !!! Note: Not n_ele_max since superimpose/multipass not handled
+  ele_loop: do ie = 0, branch%n_ele_track   !!! Note: Not n_ele_max since superimpose not handled
     ele => branch%ele(ie)
     length = ele%value(l$)
-    if (ele%key == overlay$ .or. ele%key == group$ .or. ele%key == ramper$ .or. ele%key == girder$) cycle   ! Not currently handled
     if (ele%key == null_ele$) cycle
 
     call init_ele (ele_dflt, ele%key)
@@ -210,18 +211,19 @@ do ib = 0, ubound(lat%branch, 1)
     call write_list_header(id, ele_name)
 
     call write_str_dict(id1, '', 'kind', pals_ele_type(ele%key))
-    call write_logic_dict(id1, '', 'is_on', ele%is_on, .false., .true.)
+    call write_logic_dict(id1, '', 'is_on', ele%is_on, default = .true.)
 
-    call write_str_dict(id1, '', 'label', quote(ele%type), header_needed)
-    call write_str_dict(id1, '', 'alias', quote(ele%alias), header_needed)
-    if (associated(ele%descrip)) call write_str_dict(id1, '', 'description', quote(ele%descrip))
+    header_needed = .true.
+    call write_str_dict(id2, 'MetaP', 'label', quote(ele%type), header_needed)
+    call write_str_dict(id2, 'MetaP', 'alias', quote(ele%alias), header_needed)
+    if (associated(ele%descrip)) call write_str_dict(id2, 'MetaP', 'description', quote(ele%descrip), header_needed)
 
     if (has_attribute(ele, 'L') .and. length /= 0) call write_real_dict(id1, '', 'length', length)
 
     if (ie == 0) then
       header_needed = .true.
       call write_real_dict(id2, 'ReferenceP', 'pc_ref', ele%value(p0c$), header_needed)
-      call write_str_dict(id2, 'ReferenceP', 'species_ref: ', quote(openpmd_species_name(ele%ref_species)), header_needed)
+      call write_str_dict(id2, 'ReferenceP', 'species_ref', quote(openpmd_species_name(ele%ref_species)), header_needed)
 
       header_needed = .true.
       call write_real_dict(id2, 'TwissP', 'beta_a',  ele%a%beta, header_needed)
@@ -236,6 +238,14 @@ do ib = 0, ubound(lat%branch, 1)
       call write_real_dict(id2, 'TwissP', 'c_mat12', ele%c_mat(1,2), header_needed)
       call write_real_dict(id2, 'TwissP', 'c_mat21', ele%c_mat(2,1), header_needed)
       call write_real_dict(id2, 'TwissP', 'c_mat22', ele%c_mat(2,2), header_needed)
+      call write_real_dict(id2, 'TwissP', 'dbeta_a_dpz',  ele%a%dbeta_dpz, header_needed)
+      call write_real_dict(id2, 'TwissP', 'dbeta_b_dpz',  ele%b%dbeta_dpz, header_needed)
+      call write_real_dict(id2, 'TwissP', 'dalpha_a_dpz', ele%a%dalpha_dpz, header_needed)
+      call write_real_dict(id2, 'TwissP', 'dalpha_b_dpz', ele%b%dalpha_dpz, header_needed)
+      call write_real_dict(id2, 'TwissP', 'deta_x_dpz',   ele%x%deta_dpz, header_needed)
+      call write_real_dict(id2, 'TwissP', 'deta_y_dpz',   ele%y%deta_dpz, header_needed)
+      call write_real_dict(id2, 'TwissP', 'detap_x_dpz',  ele%x%detap_dpz, header_needed)
+      call write_real_dict(id2, 'TwissP', 'detap_y_dpz',  ele%y%detap_dpz, header_needed)
 
       orb => lat%particle_start
       header_needed = .true.
@@ -258,8 +268,8 @@ do ib = 0, ubound(lat%branch, 1)
       call write_real_dict(id2, 'BendP', 'tilt_ref',  ele%value(ref_tilt$), header_needed)
       call write_real_dict(id2, 'BendP', 'h1',        ele%value(h1$), header_needed)
       call write_real_dict(id2, 'BendP', 'h2',        ele%value(h2$), header_needed)
-      call write_real_dict(id2, 'BendP', 'edge_int1', ele%value(fint$)*ele%value(hgap$), header_needed)
-      call write_real_dict(id2, 'BendP', 'edge_int2', ele%value(fintx$)*ele%value(hgapx$), header_needed)
+      call write_real_dict(id2, 'BendP', 'edge1_int', ele%value(fint$)*ele%value(hgap$), header_needed)
+      call write_real_dict(id2, 'BendP', 'edge2_int', ele%value(fintx$)*ele%value(hgapx$), header_needed)
       if (ele%sub_key == sbend$) then
         call write_real_dict(id2, 'BendP', 'e1',        ele%value(e1$), header_needed)
         call write_real_dict(id2, 'BendP', 'e2',        ele%value(e2$), header_needed)
@@ -316,7 +326,7 @@ do ib = 0, ubound(lat%branch, 1)
       call write_real_dict(id2,   'ApertureP', 'x_max',  ele%value(x2_limit$), header_needed)
       call write_real_dict(id2,   'ApertureP', 'y_min', -ele%value(y1_limit$), header_needed)
       call write_real_dict(id2,   'ApertureP', 'y_max',  ele%value(y2_limit$), header_needed)
-      if (header_needed) then
+      if (.not. header_needed) then
         call write_switch_dict(id2, 'ApertureP', 'shape', 1, [character(16):: 'Auto', 'RECTANGULAR', 'ELLIPTICAL'], ele%aperture_type, header_needed)
         call write_switch_dict(id2, 'ApertureP', 'location', 0, [character(16):: 'ENTRANCE_END', 'EXIT_END', 'BOTH_ENDS', 'NOWHERE', 'EVERYWHERE'], ele%aperture_at, header_needed)
         call write_logic_dict(id2,  'ApertureP', 'aperture_shifts_with_body', ele%offset_moves_aperture, header_needed, .false.)
@@ -388,34 +398,32 @@ do ib = 0, ubound(lat%branch, 1)
     if (has_attribute(ele, 'RF_FREQUENCY')) then
       header_needed = .true.
 
-      if (is_true(ele%value(harmon_master$))) then
-        call write_real_dict(id2, 'RFP', 'rf_frequency', ele%value(rf_frequency$), header_needed)
+      ! harmon_master$ shares its index with gradient_tot$ so only check where it is a valid attribute.
+      if (has_attribute(ele, 'HARMON_MASTER') .and. is_true(ele%value(harmon_master$))) then
+        call write_real_dict(id2, 'RFP', 'harmonic_number', ele%value(harmon$), header_needed)
       else
-        call write_real_dict(id2, 'RFP', 'rf_frequency', ele%value(rf_frequency$), header_needed)
+        call write_real_dict(id2, 'RFP', 'frequency', ele%value(rf_frequency$), header_needed)
       endif
 
-      if (ele%key == lcavity$) then
-        if (ele%field_master) then
-          call write_real_dict(id2, 'RFP', 'gradient', ele%value(gradient$) + ele%value(gradient_err$), header_needed)
-        else
-          call write_real_dict(id2, 'RFP', 'voltage', ele%value(voltage$) + ele%value(voltage_err$), header_needed)
-        endif
+      ! Bmad defines gradient = voltage / L while PALS defines gradient = voltage / L_active.
+      ! pals_rf_value takes care of this.
 
-        call write_real_dict(id2, 'RFP', 'phi0', ele%value(phi0$) + ele%value(phi0_err$), header_needed)
-        call write_real_dict(id2, 'RFP', 'num_cells', ele%value(n_rf_steps$), header_needed)
-        call write_real_dict(id2, 'RFP', 'L_active', ele%value(l_active$), header_needed)
-
-      else
-        if (ele%field_master) then
-          call write_real_dict(id2, 'RFP', 'gradient', ele%value(gradient$), header_needed)
-        else
-          call write_real_dict(id2, 'RFP', 'voltage', ele%value(voltage$), header_needed)
-        endif
-
-        call write_real_dict(id2, 'RFP', 'phi0', ele%value(phi0$), header_needed)
-        call write_str_dict(id2, 'RFP', 'zero_phase', 'ABOVE_TRANSITION', header_needed)
+      if (ele%field_master .and. pals_gradient_ok(ele)) then
+        call write_real_dict(id2, 'RFP', 'gradient', pals_rf_value(ele, 'RFP.gradient', is_rf), header_needed)
+      elseif (has_attribute(ele, 'VOLTAGE')) then
+        call write_real_dict(id2, 'RFP', 'voltage', pals_rf_value(ele, 'RFP.voltage', is_rf), header_needed)
       endif
 
+      if (has_attribute(ele, 'PHI0')) call write_real_dict(id2, 'RFP', 'phase', pals_rf_value(ele, 'RFP.phase', is_rf), header_needed)
+
+      if (has_attribute(ele, 'N_CELL')) then
+        ix = pals_num_cells(ele)
+        if (ix > -1) call write_str_dict(id2, 'RFP', 'num_cells', int_str(ix), header_needed)
+      endif
+
+      if (has_attribute(ele, 'L_ACTIVE')) call write_real_dict(id2, 'RFP', 'L_active', ele%value(l_active$), header_needed)
+
+      if (ele%key /= lcavity$) call write_str_dict(id2, 'RFP', 'zero_phase', 'ABOVE_TRANSITION', header_needed)
 
       if (has_attribute(ele, 'CAVITY_TYPE')) then
         call write_switch_dict(id2, 'RFP', 'cavity_type', 0, [character(20):: 'STANDING_WAVE', 'TRAVELING_WAVE', 'STANDING_WAVE'], nint(ele%value(cavity_type$)), header_needed)
@@ -423,11 +431,11 @@ do ib = 0, ubound(lat%branch, 1)
     endif
 
     header_needed = .true.
-    if (key_name(ele%key) /= pals_ele_type(ele%key)) call write_str_dict(id2, 'BmadP', 'Bmand_key', key_name(ele%key), header_needed)
+    if (key_name(ele%key) /= pals_ele_type(ele%key)) call write_str_dict(id2, 'Bmad', 'Bmad_key', key_name(ele%key), header_needed)
     if (has_attribute(ele, 'TRACKING_METHOD') .and. (ele%tracking_method /= ele_dflt%tracking_method)) &
-                                call write_str_dict(id2, 'BmadP', 'tracking_method', tracking_method_name(ele%key), header_needed)
+                                call write_str_dict(id2, 'Bmad', 'tracking_method', tracking_method_name(ele%key), header_needed)
     if (has_attribute(ele, 'MAT6_CALC_METHOD') .and. (ele%mat6_calc_method /= ele_dflt%mat6_calc_method)) &
-                                call write_str_dict(id2, 'BmadP', 'mat6_calc_method', mat6_calc_method_name(ele%key), header_needed)
+                                call write_str_dict(id2, 'Bmad', 'mat6_calc_method', mat6_calc_method_name(ele%key), header_needed)
 
   enddo ele_loop
 enddo
@@ -611,7 +619,7 @@ enddo
 
 call write_str(0, '')
 call write_str(id, '#---------------------------------------------------------------------------------------')
-call write_str(id, '# Constants')
+call write_str(id, '# Lord elements')
 call write_str(0, '')
 
 ! First print constants used in expressions.
@@ -620,51 +628,124 @@ call nametable_init(var_nametab)
 
 header_needed = .true.
 do ie = lat%n_ele_track+1, lat%n_ele_max
-  lord => lat%ele(ie)
-  if (lord%key == group$) then
-    print *, 'GROUP ELEMENTS CANNOT YET BE TRANSLATED!'
-    cycle
-  endif
+  ele => lat%ele(ie)
+  select case (ele%key)
 
-  if (lord%key == girder$) then
+  case (girder$)
     print *, 'GIRDER ELEMENTS CANNOT YET BE TRANSLATED!'
     cycle
-  endif
 
-  if (lord%key == overlay$) then
-    do is = 1, lord%n_slave
-      slave => pointer_to_slave(lord, is, ctl)
+  case (overlay$, group$)
+    ele_name = pals_ele_name(ele)
+    write (iu, '(a)')
+    call write_list_header(id, ele_name)
+    call write_str_dict(id1, '', 'kind', 'Controller')
+    if (ele%key == overlay$) then
+      call write_str_dict(id1, '', 'control_type', 'ABSOLUTE')
+    else
+      call write_str_dict(id1, '', 'control_type', 'RELATIVE')
+    endif
+
+    header_needed = .true.
+    do i = 1, size(ele%control%var)
+      var => ele%control%var(i)
+      call write_real_list(id2, 'variables', downcase(var%name), var%value, header_needed, .false.)
+    enddo
+
+    ! Note: A Bmad attribute may map to more than one PALS attribute (EG: HKICK of a tilted element
+    ! maps to both the normal and skew n = 0 multipole components) and multiple Bmad attributes may
+    ! map to a single PALS attribute. So the expressions are collected by PALS parameter name.
+
+    n_ctl = 0
+    if (allocated(ctl_param)) deallocate (ctl_param, ctl_attrib, ctl_expr, ctl_indx, ctl_slave)
+    n = max(1, 2*ele%n_slave)
+    allocate (ctl_param(n), ctl_attrib(n), ctl_expr(n), ctl_indx(n), ctl_slave(n))
+    ctl_param = ''; ctl_expr = ''
+
+    do is = 1, ele%n_slave
+      slave => pointer_to_slave(ele, is, ctl)
       control = ctl
       if (.not. allocated(control%stack)) then
-        print *, 'Overlay', trim(lord%name), ' uses knot points for the control curve. This cannot yet be translated!'
+        print '(3a)', 'Overlay ', trim(ele%name), ' uses knot points for the control curve. PALS has no equivalent so the controls are not translated!'
         exit
       endif
 
-      do k = 1, size(control%stack)
-        if (control%stack(k)%type /= variable$) cycle
-        call find_index(control%stack(k)%name, var_nametab, ix_match, add_to_list = .true., has_been_added = is_added)
-        if (is_added) call write_real_list (id, '- constants', control%stack(k)%name, control%stack(k)%value, header_needed)
+      call pals_attrib_name(ctl%attribute, slave, n_pals, pals_name, factor)
+      if (n_pals == 0) cycle   ! Attribute cannot be translated.
+      if (.not. super_lord_control_ok(ele, slave, ctl%attribute, n_pals, pals_name)) cycle
+
+      do i = 1, size(control%stack)
+        select case (control%stack(i)%type)
+        case (constant$)      ! Something like "c_light". Note: AtomicAndPhysicalConstants is uppercase by PALS is lower case
+          ! Constants not defined by PALS (EG: "e" = 2.718...) are written as numbers.
+          ! Note: A unary minus is included in the name and value.
+          attrib_name = downcase(control%stack(i)%name)
+          if (attrib_name(1:1) == '-') attrib_name = attrib_name(2:)
+          select case (attrib_name)
+          case ('pi', 'twopi', 'c_light', 'e_charge', 'h_planck', 'degrees')
+            control%stack(i)%name = downcase(control%stack(i)%name)
+          case default
+            control%stack(i)%name = adjustl(re_str(control%stack(i)%value))
+          end select
+        case default
+          control%stack(i)%name = downcase(control%stack(i)%name)
+        end select
+      enddo
+
+      bline = expression_stack_to_string(control%stack)
+
+      do k = 1, n_pals
+        name = trim(pals_ele_name(slave)) // '>' // trim(pals_name(k))
+
+        if (factor(k) == 1.0_rp) then
+          line = bline
+        else
+          line = re_str(factor(k)) // ' * (' // trim(bline) // ')'
+        endif
+
+        call find_index(name, ctl_param, ctl_indx, n_ctl, ixm)
+        if (ixm == 0) then
+          call find_index(name, ctl_param, ctl_indx, n_ctl, ixm, add_to_list = .true.)
+          ctl_attrib(ixm) = pals_name(k)
+          ctl_slave(ixm)%ele => slave
+        endif
+
+        if (ctl_expr(ixm) == '') then
+          ctl_expr(ixm) = line
+        else
+          ctl_expr(ixm) = trim(ctl_expr(ixm)) // ' + ' // trim(line)
+        endif
       enddo
     enddo
-  endif
-enddo
 
-!-------------------------------
-! Overlays and Groups
+    ! A PALS multipole component may have contributions from Bmad attributes that are not
+    ! controlled (EG: The bend angle contribution to Kn0). Such contributions are constant so
+    ! just add them in.
 
-call write_str(0, '')
-call write_str(id, '#---------------------------------------------------------------------------------------')
-call write_str(id, '# Bmad Overlay Translation.')
-call write_str(id, '# Note: Translated overlay parameter names use a double underscore of the form <Overlay-name>__<param-name>')
-call write_str(0, '')
+    header_needed = .true.
+    do i = 1, n_ctl
+      line = ctl_expr(i)
+      if (ele%key == overlay$) then
+        resid = pals_control_residual(ctl_slave(i)%ele, ele, ctl_attrib(i))
+        if (resid /= 0) line = trim(line) // ' + ' // re_str(resid)
+      endif
 
-lat%ele%select = .false.
+      ! Superposition is not translated so control of a super_lord becomes control of its super_slaves.
+      ! super_lord_control_ok has verified that the PALS value of the parameter is the same for all slaves.
 
-do ie = lat%n_ele_track+1, lat%n_ele_max
-  lord => lat%ele(ie)
-  if (lord%key == overlay$) then
-    call overlay_out(id, lord, lat)
-  endif
+      slave => ctl_slave(i)%ele
+      if (slave%lord_status == super_lord$) then
+        do j = 1, slave%n_slave
+          slave2 => pointer_to_slave(slave, j)
+          call write_str_dict(id2, 'controls', '- parameter', trim(pals_ele_name(slave2)) // '>' // ctl_attrib(i), header_needed)
+          call write_str_dict(id2+id_del, 'controls', 'expression', line, header_needed)
+        enddo
+      else
+        call write_str_dict(id2, 'controls', '- parameter', ctl_param(i), header_needed)
+        call write_str_dict(id2+id_del, 'controls', 'expression', line, header_needed)
+      endif
+    enddo
+  end select
 enddo
 
 ! cleanup
@@ -679,24 +760,18 @@ subroutine write_element_to_beamline (indnt, ele, lat, line)
 
 type (lat_struct), target :: lat
 type (ele_struct) :: ele
-type (ele_struct), pointer :: lord, m_lord, slave
+type (ele_struct), pointer :: lord
 
 character(*) line
-character(40) lord_name
 
-integer indnt, iu, ix, ii, ix_slave
+integer indnt
 
 !
 
-if (ele%slave_status == super_slave$) then
-  do ii = 1, slave%n_lord
-    lord => pointer_to_lord(ele, ii, ix_slave_back = ix_slave)
-    if (lord%lord_status /= super_lord$) cycle
-    if (ix_slave /= 1) cycle
-    line = trim(line) // ' ' // trim(pals_ele_name(lord)) // ', '
-  enddo
+! Superposition is not yet translated. Instead, the super_slave elements, which are the elements that
+! are actually tracked through, are used in the line. Element definitions for these slaves have been written.
 
-elseif (ele%slave_status == multipass_slave$) then
+if (ele%slave_status == multipass_slave$) then
   lord => pointer_to_lord(ele, 1)
   line = trim(line) // ' ' // trim(pals_ele_name(lord)) // ', '
 
@@ -839,7 +914,7 @@ integer ix
 name_out = downcase(ele%name)
 if (name_out == 'end') name_out = 'end_b' // int_str(ele%ix_branch)
 
-if (ele%ix_ele == 0) name_out = 'beginning_b' // int_str(ele%ix_branch)
+if (ele%ix_ele == 0) name_out = 'beginning_b' // int_str(ele%ix_branch+1)
 
 ix = index(name_out, '#')
 if (ix /= 0) name_out = name_out(1:ix-1) // '!s' // name_out(ix+1:)
@@ -867,248 +942,639 @@ end subroutine write_this_taylor
 !------------------------------------------------------
 ! contains
 
-recursive subroutine overlay_out(indnt, overlay, lat)
+! Return Pals attribute name(s) given Bmad attribute name.
+! Since a Bmad attribute may map to more than one PALS attribute (EG: HKICK of a tilted element
+! maps to both the normal and skew n = 0 multipole components), up to two names are returned.
+! n_pals = 0 => Attribute cannot be translated.
+! The value of the PALS attribute pals_name(i) is factor(i) times the value of the Bmad attribute.
+! no_print = True suppresses the error message for an attribute that cannot be translated.
 
-type (lat_struct), target :: lat
-type (ele_struct) overlay
-type (ele_struct), pointer :: lord, slave
-type (control_struct), pointer :: ctl
-type (control_struct) control
-
-integer indnt, ix, j, iv, it
-logical header_needed
-character(1000) c_str(40)
-
-! Output is top down.
-! Do not output if overlay is already outputted or has lords that have not yet been outputted.
-
-if (overlay%select) return
-do ix = 1, overlay%n_lord
-  lord => pointer_to_lord(overlay, ix)
-  if (.not. lord%select) return
-enddo
-
-! Output vars.
-
-overlay%select = .true.
-c_str = ''
-
-do ix = 1, overlay%n_lord
-  lord => pointer_to_lord(overlay, ix)
-  do j = 1, lord%n_slave
-    slave => pointer_to_slave(lord, j, ctl)
-    control = ctl
-    if (slave%ix_ele /= overlay%ix_ele) cycle
-    it = control%ix_attrib - var_offset$
-    if (c_str(it) == '') then
-      c_str(it) = this_expression(control%stack, lord)
-    else
-      c_str(it) = trim(c_str(it)) // ' + ' // this_expression(control%stack, lord)
-    endif
-  enddo
-enddo
-
-do iv = 1, size(overlay%control%var)
-  name = trim(overlay%name) // '__' // trim(downcase(overlay%control%var(iv)%name))
-  header_needed = .true.
-  if (c_str(iv) == '') then
-    call write_real_dict (indnt, '- constants', name, overlay%control%var(iv)%value, header_needed)
-  else
-    call write_str_dict (indnt, '- constants', name, c_str(iv), header_needed)
-  endif
-enddo
-
-! Now that this overlay has been outputted, check if any overlay slaves need outputting.
-
-do ix = 1, overlay%n_slave
-  slave => pointer_to_slave(overlay, ix)
-  if (slave%key == overlay$) then
-    call overlay_out(indnt, slave, lat)
-  else
-    call overlay_slave_out(indnt, slave, lat)
-  endif
-enddo
-
-end subroutine overlay_out
-
-!------------------------------------------------------
-! contains
-
-recursive subroutine overlay_slave_out(indnt, slave, lat)
-
-type (lat_struct), target :: lat
-type (ele_struct) slave
-type (ele_struct), pointer :: lord
-type (control_struct), pointer :: ctl
-type (control_struct)  control
-
-real(rp) f
-integer indnt, ix, j, iv, it, n_contl, indx(40), ixm
-logical header_needed
-character(40) pals_name, attrib_names(40)
-character(100) name
-character(1000) :: c_str(40)
-
-! Do not output if slave is already outputted or has overlay lords that have not yet been outputted.
-
-if (slave%select) return
-do ix = 1, slave%n_lord
-  lord => pointer_to_lord(slave, ix)
-  if (.not. lord%key == overlay$) cycle
-  if (.not. lord%select) return
-enddo
-
-! Output slave dependentcies.
-
-slave%select = .true.
-
-c_str = ''
-attrib_names = ''
-n_contl = 0
-
-do ix = 1, slave%n_lord
-  lord => pointer_to_lord(slave, ix, ctl)
-  control = ctl
-  call find_index(control%attribute, attrib_names, indx, n_contl, ixm)
-  if (ixm == 0) call find_index(control%attribute, attrib_names, indx, n_contl, ixm, add_to_list = .true.)
-
-  if (c_str(ixm) == '') then
-    c_str(ixm) = '(' // trim(this_expression(control%stack, lord)) // ')'
-  else
-    c_str(ixm) = trim(c_str(ixm)) // ' + (' // trim(this_expression(control%stack, lord)) // ')'
-  endif
-enddo
-
-do iv = 1, n_contl
-  pals_name = pals_attrib_name(attrib_names(iv), slave, f)
-  name = trim(downcase(slave%name)) // '.' // trim(pals_name)
-  if (f /= 1.0_rp) c_str(iv) = re_str(f) // ' * ' // trim(c_str(iv))
-  header_needed = .true.
-  call write_str_list(indnt, '- sets', name, c_str(iv), header_needed)
-enddo
-
-end subroutine overlay_slave_out
-
-!------------------------------------------------------
-! contains
-
-recursive function this_expression(stack, lord) result(expr)
-
-type (expression_atom_struct) :: stack(:)
-type (ele_struct) lord
-
-integer ix_match
-character(1000) expr
-
-!
-
-do i = 1, size(stack)
-  select case (stack(i)%type)
-  case (constant$)      ! Something like "c_light"
-    stack(i)%name = upcase(stack(i)%name)
-  case (variable$)
-
-  case default
-    if (stack(i)%type > var_offset$ .and. stack(i)%type < var_offset$ + n_var_max$) then
-      stack(i)%name = trim(lord%name) // '__' // downcase(stack(i)%name)
-    endif
-  end select
-enddo
-
-expr = expression_stack_to_string(stack)
-
-end function this_expression
-
-!------------------------------------------------------
-! contains
-
-! Return Pals attribute name given Bmad attribute name.
-
-function pals_attrib_name(bmad_name, ele, factor) result (pals_name)
+subroutine pals_attrib_name(bmad_name, ele, n_pals, pals_name, factor, no_print)
 
 type (ele_struct) ele
 
+integer n_pals
 character(*) bmad_name
-character(40) pals_name
-real(rp) factor
+character(40) pals_name(2)
+real(rp) factor(2)
+integer n, i
+logical, optional :: no_print
 
 ! factor is the conversion factor from Bmad parameter to PALS parameter.
 ! For example, accounting for a length normalization.
 
+n_pals = 1
+pals_name = ''
 factor = 1.0_rp
+n = len_trim(bmad_name)
+
+! A controller variable controlled by another controller. PALS syntax is "{controller-name}>{variable-name}".
+
+if (ele%key == overlay$ .or. ele%key == group$) then
+  do i = 1, size(ele%control%var)
+    if (upcase(ele%control%var(i)%name) /= bmad_name) cycle
+    pals_name(1) = downcase(ele%control%var(i)%name)
+    return
+  enddo
+endif
+
+if ((bmad_name(1:1) == 'A' .or. bmad_name(1:1) == 'B') .and. n >= 7 .and. bmad_name(max(1,n-4):n) == '_ELEC' .and. is_integer(bmad_name(2:max(2,n-5)), ix)) then
+  pals_name(1) = 'ElectricMultipoleP.E'
+  if (bmad_name(1:1) == 'A') then
+    pals_name(1) = trim(pals_name(1)) // 's'
+  else
+    pals_name(1) = trim(pals_name(1)) // 'n'
+  endif
+
+  pals_name(1) = trim(pals_name(1)) // bmad_name(2:n-5)
+  factor(1) = factorial(ix) * pals_ab_scale(ele, ix, electric$)
+  return
+endif
+
+!
 
 if ((bmad_name(1:1) == 'A' .or. bmad_name(1:1) == 'B') .and. is_integer(bmad_name(2:), ix)) then
+  ! With field_master = T, the Bmad multipole is in field units so no conversion is needed for the PALS
+  ! Bn/Bs field. Otherwise the multipole is normalized as is the PALS Kn/Ks.
+
   if (ele%field_master) then
-    pals_name = 'B'
-    factor = ele%value(p0c$) / (charge_of(ele%ref_species) * c_light)
+    pals_name(1) = 'MagneticMultipoleP.B'
   else
-    pals_name = 'K'
-    factor = 1
+    pals_name(1) = 'MagneticMultipoleP.K'
   endif
 
   if (bmad_name(1:1) == 'A') then
-    pals_name = pals_name(1:1) // 's'
+    pals_name(1) = trim(pals_name(1)) // 's'
   else
-    pals_name = pals_name(1:1) // 'n'
+    pals_name(1) = trim(pals_name(1)) // 'n'
   endif
 
-  pals_name = trim(pals_name) // bmad_name(2:)
-  factor = factor * factorial(ix)
+  pals_name(1) = trim(pals_name(1)) // bmad_name(2:)
+  factor(1) = factorial(ix) * pals_ab_scale(ele, ix, magnetic$)
+
+  ! Note: The element definition writes the integrated multipole (with an "L" suffix) only if the
+  ! element has zero length. Otherwise the length normalized multipole is written.
 
   if (ele%value(l$) == 0) then
-    pals_name = trim(pals_name) // 'L'
+    pals_name(1) = trim(pals_name(1)) // 'L'
   else
-    factor = factor / ele%value(l$)
+    factor(1) = factor(1) / ele%value(l$)
   endif
 
   return
 endif
 
+! Kick attributes translate to n = 0 multipole components.
+
 select case (bmad_name)
-case ('BL_KICK');       pals_name = 'Bn0L'
-case ('BL_HKICK');      pals_name = 'Bn0L'
-case ('BL_VKICK');      pals_name = 'Bs0L'
-case ('B1_GRADIENT');   pals_name = 'Bn1'
-case ('B2_GRADIENT');   pals_name = 'Bn2'
-case ('B3_GRADIENT');   pals_name = 'Bn3'
-case ('K1');            pals_name = 'Kn1'
-case ('K2');            pals_name = 'Kn2'
-case ('K3');            pals_name = 'Kn3'
-case ('E1');            pals_name = 'e1'
-case ('E2');            pals_name = 'e2'
-case ('G');             pals_name = 'g_ref'
-case ('ANGLE');         pals_name = 'g_ref'
-case ('L');             pals_name = 'L'
+case ('KICK', 'HKICK', 'VKICK', 'BL_KICK', 'BL_HKICK', 'BL_VKICK')
+  call pals_kick_attrib_name(bmad_name, ele, n_pals, pals_name, factor)
+  return
+end select
+
+!
+
+select case (bmad_name)
+case ('B1_GRADIENT');   pals_name(1) = 'MagneticMultipoleP.Bn1'
+case ('B2_GRADIENT');   pals_name(1) = 'MagneticMultipoleP.Bn2'
+case ('B3_GRADIENT');   pals_name(1) = 'MagneticMultipoleP.Bn3'
+case ('K1');            pals_name(1) = 'MagneticMultipoleP.Kn1'
+case ('K2');            pals_name(1) = 'MagneticMultipoleP.Kn2'
+case ('K3');            pals_name(1) = 'MagneticMultipoleP.Kn3'
+
+case ('L');             pals_name(1) = 'length'
+
+case ('E1');            pals_name(1) = 'BendP.e1'
+case ('E2');            pals_name(1) = 'BendP.e2'
+case ('G');             pals_name(1) = 'BendP.g_ref'
+case ('ANGLE');         pals_name(1) = 'BendP.angle'
+case ('TILT_REF');      pals_name(1) = 'BendP.tilt_ref'
+
+case ('X1_LIMIT');      pals_name(1) = 'ApertureP.x_min'
+case ('X2_LIMIT');      pals_name(1) = 'ApertureP.x_max'; factor(1) = -1
+case ('Y1_LIMIT');      pals_name(1) = 'ApertureP.y_min'
+case ('Y2_LIMIT');      pals_name(1) = 'ApertureP.y_max'; factor(1) = -1
+
+! The PALS RF voltage, gradient and phase include the Bmad error attributes. See pals_rf_value.
+! Bmad gradient = voltage / L while PALS gradient = voltage / L_active.
+! To be consistent with the element definition, the gradient is controlled if field_master = T and
+! the voltage is controlled otherwise.
+
+case ('VOLTAGE', 'VOLTAGE_ERR', 'GRADIENT', 'GRADIENT_ERR')
+  if (bmad_name(1:1) == 'G') factor(1) = ele%value(l$)   ! Convert to voltage
+  if (ele%field_master .and. pals_gradient_ok(ele)) then
+    pals_name(1) = 'RFP.gradient'
+    factor(1) = factor(1) * pals_gradient_factor(ele) / ele%value(l$)
+  else
+    pals_name(1) = 'RFP.voltage'
+  endif
+case ('PHI0', 'PHI0_ERR');         pals_name(1) = 'RFP.phase'; factor(1) = twopi
+case ('RF_FREQUENCY');             pals_name(1) = 'RFP.frequency'
+
+case ('T_OFFSET');      pals_name(1) = 't_offset'
+case ('KS');            pals_name(1) = 'Ksol'
+case ('BS_FIELD');      pals_name(1) = 'Bsol'
+
 case ('X_OFFSET', 'Y_OFFSET', 'Z_OFFSET', 'X_PITCH', 'Y_PITCH', 'TILT')
   if (ele%key == patch$) then
     select case (bmad_name)
-    case ('X_OFFSET');      pals_name = 'dx'
-    case ('Y_OFFSET');      pals_name = 'dy'
-    case ('Z_OFFSET');      pals_name = 'dz'
-    case ('X_PITCH');       pals_name = 'dy_rot'
-    case ('Y_PITCH');       pals_name = 'dx_rot'; factor = -1
-    case ('TILT');          pals_name = 'dz_rot'
+    case ('X_OFFSET');      pals_name(1) = 'PatchP.dx'
+    case ('Y_OFFSET');      pals_name(1) = 'PatchP.dy'
+    case ('Z_OFFSET');      pals_name(1) = 'PatchP.dz'
+    case ('X_PITCH');       pals_name(1) = 'PatchP.dy_rot'
+    case ('Y_PITCH');       pals_name(1) = 'PatchP.dx_rot'; factor(1) = -1
+    case ('TILT');          pals_name(1) = 'PatchP.dz_rot'
+    end select
+  elseif (ele%key == floor_shift$ .or. ele%key == fiducial$) then
+    select case (bmad_name)
+    case ('X_OFFSET');      pals_name(1) = 'CoordinateSetP.dx'
+    case ('Y_OFFSET');      pals_name(1) = 'CoordinateSetP.dy'
+    case ('Z_OFFSET');      pals_name(1) = 'CoordinateSetP.dz'
+    case ('X_PITCH');       pals_name(1) = 'CoordinateSetP.dy_rot'
+    case ('Y_PITCH');       pals_name(1) = 'CoordinateSetP.dx_rot'; factor(1) = -1
+    case ('TILT');          pals_name(1) = 'CoordinateSetP.dz_rot'
     end select
   else
     select case (bmad_name)
-    case ('X_OFFSET');      pals_name = 'x_offset'
-    case ('Y_OFFSET');      pals_name = 'y_offset'
-    case ('Z_OFFSET');      pals_name = 'z_offset'
-    case ('X_PITCH');       pals_name = 'y_rot'
-    case ('Y_PITCH');       pals_name = 'x_rot'; factor = -1
-    case ('TILT');          pals_name = 'z_rot'
+    case ('X_OFFSET');      pals_name(1) = 'BodyShiftP.x_offset'
+    case ('Y_OFFSET');      pals_name(1) = 'BodyShiftP.y_offset'
+    case ('Z_OFFSET');      pals_name(1) = 'BodyShiftP.z_offset'
+    case ('X_PITCH');       pals_name(1) = 'BodyShiftP.y_rot'
+    case ('Y_PITCH');       pals_name(1) = 'BodyShiftP.x_rot'; factor(1) = -1
+    case ('TILT');          pals_name(1) = 'BodyShiftP.z_rot'
     end select
   endif
 
-case ('T_OFFSET');      pals_name = 't_offset'
-case ('KS');            pals_name = 'Ksol'
-case ('BS_FIELD');      pals_name = 'Bsol'
 case default
-  print *, 'Attribute not yet coded for translation', trim(bmad_name)
-  print *, 'Please report this.'
+  n_pals = 0
+  if (.not. logic_option(.false., no_print)) then
+    print *, 'Attribute not yet coded for translation: ' // trim(bmad_name)
+    print *, 'Please report this.'
+  endif
 end select
 
-end function pals_attrib_name
+end subroutine pals_attrib_name
+
+!------------------------------------------------------
+! contains
+
+! Return PALS attribute name(s) for the Bmad kick attributes KICK, HKICK, VKICK and the
+! corresponding integrated field attributes BL_KICK, BL_HKICK, BL_VKICK.
+! In PALS a kick is represented by the n = 0 multipole components so a kick attribute of a
+! tilted element must be distributed between the normal and skew components.
+! The conversion mirrors what multipole_ele_to_ab does with the kick attributes (which is what is
+! used when writing the element definitions) so that controlled values are consistent with the
+! element definition values.
+
+subroutine pals_kick_attrib_name(bmad_name, ele, n_pals, pals_name, factor)
+
+type (ele_struct) ele
+
+integer n_pals, key, i
+real(rp) factor(2), f0, tilt, coef(2)
+character(*) bmad_name
+character(40) pals_name(2)
+character(1) prefix
+logical is_hkick
+
+! is_hkick = True if the attribute gives a kick in the horizontal plane (in the element body frame).
+
+key = ele%key
+is_hkick = (index(bmad_name, 'VKICK') == 0)
+if (key == vkicker$) is_hkick = .false.
+if (key == hkicker$) is_hkick = .true.
+
+! coef(1) is the normal (Kn0/Bn0) coefficient and coef(2) is the skew (Ks0/Bs0) coefficient.
+! Note: For kicker type elements the kick is defined in the element body frame so there is no
+! rotation by the element tilt.
+
+select case (key)
+case (hkicker$, vkicker$, kicker$, ac_kicker$)
+  if (is_hkick) then
+    coef = [-1.0_rp, 0.0_rp]
+  else
+    coef = [0.0_rp, 1.0_rp]
+  endif
+
+case (elseparator$)   ! Kick is electric
+  if (ele%value(l$) == 0) then
+    n_pals = 0
+    return
+  endif
+
+  if (is_hkick) then
+    pals_name(1) = 'ElectricMultipoleP.En0'
+    factor(1) = -ele%value(p0c$) / ele%value(l$)
+  else
+    pals_name(1) = 'ElectricMultipoleP.Es0'
+    factor(1) = ele%value(p0c$) / ele%value(l$)
+  endif
+  n_pals = 1
+  return
+
+case default
+  if (key == sbend$ .or. key == rf_bend$) then
+    tilt = ele%value(ref_tilt_tot$)
+  else
+    tilt = ele%value(tilt_tot$)
+  endif
+
+  if (is_hkick) then
+    coef = [-cos(tilt), -sin(tilt)]
+  else
+    coef = [-sin(tilt), cos(tilt)]
+  endif
+end select
+
+! BL_KICK, BL_HKICK and BL_VKICK are integrated field values so no scaling by the reference momentum.
+
+if (bmad_name(1:3) == 'BL_') then
+  prefix = 'B'
+  f0 = 1
+elseif (ele%field_master) then
+  prefix = 'B'
+  f0 = ele%value(p0c$) / (charge_of(ele%ref_species) * c_light)
+else
+  prefix = 'K'
+  f0 = 1
+endif
+
+if (ele%value(l$) /= 0) f0 = f0 / ele%value(l$)
+
+!
+
+n_pals = 0
+
+if (coef(1) /= 0) then
+  n_pals = n_pals + 1
+  pals_name(n_pals) = 'MagneticMultipoleP.' // prefix // 'n0'
+  factor(n_pals) = f0 * coef(1)
+endif
+
+if (coef(2) /= 0) then
+  n_pals = n_pals + 1
+  pals_name(n_pals) = 'MagneticMultipoleP.' // prefix // 's0'
+  factor(n_pals) = f0 * coef(2)
+endif
+
+if (ele%value(l$) == 0) then
+  do i = 1, n_pals
+    pals_name(i) = trim(pals_name(i)) // 'L'
+  enddo
+endif
+
+end subroutine pals_kick_attrib_name
+
+!------------------------------------------------------
+! contains
+
+! Return the constant (not controlled) part of the PALS multipole or RF attribute pals_name of slave.
+! Zero is returned if pals_name is not a multipole or RF attribute or if there is nothing to add.
+! Example: An overlay controlling GRADIENT_ERR of an lcavity controls PALS RFP.gradient which also
+! gets a contribution from the Bmad GRADIENT.
+! Since several controllers may control a given component, and each controller writes its own
+! expression for it, the constant part is only returned for the first controller of the component.
+! Note: Group elements are ignored here since a group control is relative (a delta).
+
+function pals_control_residual(slave, lord, pals_name) result (resid)
+
+type (ele_struct) slave, lord
+type (ele_struct), pointer :: this_lord
+type (control_struct), pointer :: this_ctl
+
+type (all_pointer_struct) a_ptr
+
+real(rp) resid, tot, sum_ctl, fact(2)
+integer ix1, il, kk, np, n_done
+character(*) pals_name
+character(40) nam(2), name_done(40)
+logical is_mult, is_new, contributes, err
+
+!
+
+resid = 0
+tot = pals_multipole_value(slave, pals_name, is_mult)
+if (.not. is_mult) then
+  tot = pals_rf_value(slave, pals_name, is_mult)
+  if (.not. is_mult) return
+endif
+
+! sum_ctl is the present value of the part of the component that is controlled.
+! Multiple controllers may control a given attribute. In this case the attribute value is the sum
+! of the contributions of all the controllers so only count the attribute value once.
+
+sum_ctl = 0
+n_done = 0
+ix1 = 0
+
+do il = 1, slave%n_lord
+  this_lord => pointer_to_lord(slave, il, this_ctl)
+  if (this_lord%key /= overlay$) cycle
+  call pals_attrib_name(this_ctl%attribute, slave, np, nam, fact, no_print = .true.)
+
+  is_new = .true.
+  do kk = 1, n_done
+    if (name_done(kk) == this_ctl%attribute) is_new = .false.
+  enddo
+
+  ! Note: Multipole attributes (A0, B1, etc.) are not stored in slave%value so use pointer_to_attribute.
+
+  contributes = .false.
+  do kk = 1, np
+    if (nam(kk) /= pals_name) cycle
+    contributes = .true.
+    if (.not. is_new) cycle
+    call pointer_to_attribute(slave, this_ctl%attribute, .false., a_ptr, err, .false.)
+    if (err .or. .not. associated(a_ptr%r)) cycle
+    sum_ctl = sum_ctl + fact(kk) * a_ptr%r
+  enddo
+
+  if (.not. contributes) cycle
+  if (ix1 == 0) ix1 = this_lord%ix_ele    ! First controller of this component.
+  if (is_new .and. n_done < size(name_done)) then
+    n_done = n_done + 1
+    name_done(n_done) = this_ctl%attribute
+  endif
+enddo
+
+! Only the first controller of the component gets the constant part.
+
+if (ix1 /= lord%ix_ele) return
+if (abs(tot - sum_ctl) > 1e-14_rp * max(abs(tot), abs(sum_ctl))) resid = tot - sum_ctl
+
+end function pals_control_residual
+
+!------------------------------------------------------
+! contains
+
+! Return the factor that converts a Bmad An, Bn (or An_elec, Bn_elec) multipole of order n to the
+! corresponding a(n), b(n) used when writing the element definition (see multipole_ele_to_ab).
+! This is unity unless the element has scale_multipoles = T in which case the multipole is scaled
+! by the element's reference strength and the measurement radius.
+! Note: Any field_master conversion is not included here since it is undone when writing B-type PALS values.
+
+function pals_ab_scale(ele, n, pole_type) result (scale)
+
+type (ele_struct) ele
+type (ele_struct) ele2
+
+real(rp) scale, a_p(0:n_pole_maxx), b_p(0:n_pole_maxx)
+real(rp), pointer :: a0(:), b0(:), ksl0(:)
+integer n, pole_type, ixp
+
+!
+
+scale = 1
+if (.not. ele%scale_multipoles) return
+
+ele2 = ele
+ele2%slave_status = free$
+ele2%field_master = .false.
+ele2%is_on = .true.
+ele2%multipoles_on = .true.
+call multipole_init(ele2, pole_type, zero = .true.)
+call pointer_to_ele_multipole(ele2, a0, b0, ksl0, pole_type)
+b0(n) = 1
+
+call multipole_ele_to_ab(ele2, .false., ixp, a_p, b_p, pole_type)
+scale = b_p(n)
+call deallocate_ele_pointers(ele2)
+
+end function pals_ab_scale
+
+!------------------------------------------------------
+! contains
+
+! Return the value of the PALS multipole attribute pals_name as computed when writing the
+! element definition. is_multipole is set False if pals_name is not a multipole attribute.
+! This is needed since a given PALS multipole component may get contributions from several Bmad
+! attributes (EG: Kn0 of a bend gets contributions from HKICK, VKICK, DG and the bend angle) and
+! the part not controlled by a controller must be added in when writing a controlled value.
+
+function pals_multipole_value(ele, pals_name, is_multipole) result (value)
+
+type (ele_struct) ele
+
+real(rp) value, ff, a_p(0:n_pole_maxx), b_p(0:n_pole_maxx)
+integer nlen, nord, ixp
+character(*) pals_name
+character(40) nam
+logical is_multipole
+
+!
+
+value = 0
+is_multipole = .false.
+
+ixp = index(pals_name, '.')
+if (ixp == 0) return
+nam = pals_name(ixp+1:)
+if (nam(2:2) /= 'n' .and. nam(2:2) /= 's') return
+
+! Electric multipoles are not scaled by the element length.
+
+if (pals_name(1:ixp) == 'ElectricMultipoleP.') then
+  if (.not. is_integer(nam(3:), nord)) return
+  if (nord > n_pole_maxx) return
+  call multipole_ele_to_ab(ele, .false., ixp, a_p, b_p, electric$, include_kicks$)
+  ff = 1
+
+elseif (pals_name(1:ixp) == 'MagneticMultipoleP.') then
+  if ((nam(1:1) == 'B') .neqv. ele%field_master) return   ! Prefix is 'B' if and only if field_master.
+
+  nlen = len_trim(nam)
+  if (nam(nlen:nlen) == 'L') then
+    if (ele%value(l$) /= 0) return
+    nam = nam(1:nlen-1)
+  else
+    if (ele%value(l$) == 0) return
+  endif
+
+  if (.not. is_integer(nam(3:), nord)) return
+  if (nord > n_pole_maxx) return
+
+  call multipole_ele_to_ab(ele, .false., ixp, a_p, b_p, magnetic$, include_kicks$)
+  if (ele%key == sbend$) b_p(0) = b_p(0) + ele%value(angle$)
+
+  if (ele%field_master) then
+    ff = ele%value(p0c$) / (charge_of(ele%ref_species) * c_light)
+  else
+    ff = 1
+  endif
+
+  if (ele%value(l$) /= 0) ff = ff / ele%value(l$)
+
+else
+  return
+endif
+
+!
+
+if (nam(2:2) == 's') then
+  value = ff * factorial(nord) * a_p(nord)
+else
+  value = ff * factorial(nord) * b_p(nord)
+endif
+
+is_multipole = .true.
+
+end function pals_multipole_value
+
+!------------------------------------------------------
+! contains
+
+! Return the value of the PALS RF attribute pals_name ('RFP.voltage', 'RFP.gradient', or 'RFP.phase') as
+! computed when writing the element definition. is_rf is set False if pals_name is not one of these.
+! Note: Bmad gradient = voltage / L while PALS gradient = voltage / L_active.
+
+function pals_rf_value(ele, pals_name, is_rf) result (value)
+
+type (ele_struct) ele
+real(rp) value
+character(*) pals_name
+logical is_rf
+
+!
+
+value = 0
+is_rf = .true.
+
+select case (pals_name)
+case ('RFP.voltage')
+  if (.not. has_attribute(ele, 'VOLTAGE')) return
+  value = ele%value(voltage$)
+  if (ele%key == lcavity$) value = value + ele%value(voltage_err$)
+
+case ('RFP.gradient')
+  if (.not. has_attribute(ele, 'GRADIENT')) return
+  value = ele%value(gradient$)
+  if (ele%key == lcavity$) value = value + ele%value(gradient_err$)
+  value = value * pals_gradient_factor(ele)
+
+case ('RFP.phase')
+  if (.not. has_attribute(ele, 'PHI0')) return
+  value = ele%value(phi0$)
+  if (ele%key == lcavity$) value = value + ele%value(phi0_err$)
+  value = twopi * value
+
+case default
+  is_rf = .false.
+end select
+
+end function pals_rf_value
+
+!------------------------------------------------------
+! contains
+
+! Return True if the RF gradient of ele can be expressed in PALS.
+! Since PALS gradient = voltage / L_active, this is not possible if L_active is zero.
+
+function pals_gradient_ok(ele) result (is_ok)
+
+type (ele_struct) ele
+logical is_ok
+
+!
+
+is_ok = has_attribute(ele, 'GRADIENT')
+if (.not. is_ok) return
+if (has_attribute(ele, 'L_ACTIVE')) is_ok = (ele%value(l_active$) > 0)
+
+end function pals_gradient_ok
+
+!------------------------------------------------------
+! contains
+
+! Return the factor to convert from Bmad gradient (= voltage / L) to PALS gradient (= voltage / L_active).
+
+function pals_gradient_factor(ele) result (factor)
+
+type (ele_struct) ele
+real(rp) factor
+
+!
+
+factor = 1
+if (.not. has_attribute(ele, 'L_ACTIVE')) return
+if (ele%value(l_active$) <= 0) return
+factor = ele%value(l$) / ele%value(l_active$)
+
+end function pals_gradient_factor
+
+!------------------------------------------------------
+! contains
+
+! Return the number of physical RF cells (not the number of integration steps n_rf_steps).
+! With the bmad_standard field model, this is the number of half-wavelength cells in L_active.
+! Otherwise this is the value of n_cell. -1 is returned if the number is not known.
+
+function pals_num_cells(ele) result (n_cell)
+
+type (ele_struct) ele
+integer n_cell
+
+!
+
+if (ele%value(rf_wavelength$) > 0 .and. ele%field_calc == bmad_standard$) then
+  n_cell = nint(2.0_rp * ele%value(l_active$) / ele%value(rf_wavelength$))
+else
+  n_cell = max(-1, nint(ele%value(n_cell$)))
+endif
+
+end function pals_num_cells
+
+!------------------------------------------------------
+! contains
+
+! Superposition is not yet translated (the super_slaves are written instead). So control of a super_lord
+! attribute is translated as control of the attribute in each of the super_slaves. This is only valid
+! if the PALS value is the same for all slaves (EG: Length normalized multipoles) and if no slave has
+! multiple super_lords. Return False (and print a message) if this is not the case.
+
+function super_lord_control_ok(ctl_ele, lord, bmad_name, n_pals, pals_name) result (is_ok)
+
+type (ele_struct) ctl_ele, lord
+type (ele_struct), pointer :: slave
+type (ele_struct), pointer :: lord2
+integer n_pals, k, j, jj, n_super
+character(*) bmad_name
+character(*) pals_name(:)
+character(40) pn
+logical is_ok
+
+!
+
+is_ok = .true.
+if (lord%lord_status /= super_lord$) return
+
+do k = 1, n_pals
+  pn = pals_name(k)
+  if (pn(1:19) == 'MagneticMultipoleP.' .or. pn(1:19) == 'ElectricMultipoleP.') then
+    if (lord%value(l$) == 0) is_ok = .false.   ! Integrated "L" type multipoles do not split.
+  elseif (pn(1:10) == 'ApertureP.') then
+  else
+    select case (pn)
+    case ('Ksol', 'Bsol', 'BendP.g_ref', 'BendP.tilt_ref', 'RFP.frequency')
+    case default
+      is_ok = .false.
+    end select
+  endif
+enddo
+
+do j = 1, lord%n_slave
+  slave => pointer_to_slave(lord, j)
+  n_super = 0
+  do jj = 1, slave%n_lord
+    lord2 => pointer_to_lord(slave, jj)
+    if (lord2%lord_status == super_lord$) n_super = n_super + 1
+  enddo
+  if (n_super > 1) is_ok = .false.
+enddo
+
+if (.not. is_ok) print '(6a)', 'Control by ', trim(ctl_ele%name), ' of ', trim(bmad_name), ' of superimposed element ', &
+                  trim(lord%name) // ' cannot be translated since superposition is not yet supported!'
+
+end function super_lord_control_ok
 
 !------------------------------------------------------
 ! contains
@@ -1175,17 +1641,17 @@ end subroutine write_str_list
 !------------------------------------------------------
 ! contains
 
-subroutine write_real_list(indnt, group_name, name, value, header_needed)
+subroutine write_real_list(indnt, group_name, name, value, header_needed, ignore_zero)
 
 real(rp) value
 integer indnt, ind
-logical, optional :: header_needed
+logical, optional :: header_needed, ignore_zero
 character(*) group_name, name
 character(100) :: blank = ''
 
 !
 
-if (value == 0) return
+if (value == 0 .and. logic_option(.true., ignore_zero)) return
 if (logic_option(.false., header_needed) .and. group_name /= '' .and. group_name /= '-') write (iu, '(4a)') blank(1:indnt), trim(group_name), ':'  
 ind = indent_tot(group_name, indnt+id_del)
 write (iu, '(5a)') blank(1:ind), '- ', trim(name), ': ', re_str(value)
@@ -1295,17 +1761,17 @@ end subroutine write_str_dict
 !------------------------------------------------------
 ! contains
 
-subroutine write_real_dict(indnt, group_name, name, value, header_needed)
+subroutine write_real_dict(indnt, group_name, name, value, header_needed, ignore_zero)
 
 real(rp) value
 integer indnt, ind
-logical, optional :: header_needed
+logical, optional :: header_needed, ignore_zero
 character(*) group_name, name
 character(100) :: blank = ''
 
 !
 
-if (value == 0) return
+if (value == 0 .and. logic_option(.true., ignore_zero)) return
 if (logic_option(.false., header_needed) .and. group_name /= '' .and. group_name /= '-') write (iu, '(4a)') blank(1:indnt), trim(group_name), ':'  
 ind = indent_tot(group_name, indnt+id_del)
 write (iu, '(5a)') blank(1:ind), trim(name), ': ', re_str(value)

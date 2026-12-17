@@ -49,9 +49,11 @@ logical do_tilt, err, no_wall, inside, old_inside
 logical, optional :: check_momentum
 character(*), parameter :: r_name = 'check_aperture_limit'
 
-! Care must be taken with OpenMP since param%unstable_factor is common to all threads.
+! Care must be taken with OpenMP since a caller may pass a param shared by all threads.
+! Write param%unstable_factor only when its value changes; unconditional stores on every
+! aperture check take the cache line that holds param from the other threads.
 
-param%unstable_factor = 0
+if (param%unstable_factor /= 0) param%unstable_factor = 0
 unstable_factor = 0
 
 ! Check p_x and p_y
@@ -66,13 +68,27 @@ if (.not. bmad_com%aperture_limit_on) return
 ! In such cases, query the lord element(s).
 ! Note: Somethimes a program will modify ele%aperture_at or ele%aperture_type so check both.
 
-physical_end = physical_ele_end (particle_at, orb, ele%orientation)
-
 if (ele%aperture_at == lord_defined$ .or. ele%aperture_type == lord_defined$) then
   do i = 1, ele%n_lord
     lord => pointer_to_lord(ele, i)
     if (lord%lord_status /= super_lord$) cycle
-    if (.not. lord_edge_aligned (ele, physical_end, lord) .and. lord%aperture_at /= continuous$) cycle
+
+    if (orb%s == lord%s_start) then
+      select case (lord%orientation)
+      case (1);  physical_end = entrance_end$
+      case (-1); physical_end = exit_end$
+      end select
+    else if (orb%s == lord%s) then
+      select case (lord%orientation)
+      case (1);  physical_end = exit_end$
+      case (-1); physical_end = entrance_end$
+      end select
+    else
+      physical_end = in_between$   ! Particle is in the interior of this lord.
+    endif
+
+    if (.not. lord_edge_aligned (ele, physical_end, lord) .and. &
+        lord%aperture_at /= continuous$ .and. lord%aperture_at /= wall_transition$) cycle
     call check_aperture_limit (orb, lord, particle_at, param, old_orb, check_momentum = .false.)
     if (orb%state /= alive$) return
   enddo
@@ -93,6 +109,7 @@ endif
 
 ! Check if there is an aperture here. If not, simply return.
 
+physical_end = physical_ele_end (particle_at, orb, ele%orientation)
 if (.not. at_this_ele_end (physical_end, ele%aperture_at)) return
 
 ! Check momentum limits
@@ -184,7 +201,7 @@ y2_lim =  ele%value(y2_limit$)
 
 if (ele%aperture_at == wall_transition$) then
   if (.not. present(old_orb)) then
-    param%unstable_factor = unstable_factor
+    if (unstable_factor /= 0) param%unstable_factor = unstable_factor
     return
   endif
 
@@ -246,7 +263,7 @@ if (ele%aperture_at == wall_transition$) then
     if (global_com%exit_on_error) call err_exit
   end select
 
-  param%unstable_factor = unstable_factor
+  if (unstable_factor /= 0) param%unstable_factor = unstable_factor
   return
 endif
 
@@ -259,7 +276,7 @@ case (elliptical$)
   call elliptical_params_setup(ele, y1_lim, y2_lim, y_particle, y_width2, y0, err); if (err) return
   r = (x_particle / x_width2)**2 + (y_particle / y_width2)**2
   if (r < 1) then
-    param%unstable_factor = unstable_factor
+    if (unstable_factor /= 0) param%unstable_factor = unstable_factor
     return
   endif
 
@@ -321,7 +338,7 @@ case default
   if (global_com%exit_on_error) call err_exit
 end select
 
-param%unstable_factor = unstable_factor
+if (unstable_factor /= 0) param%unstable_factor = unstable_factor
 
 !----------------------------------------------------------------------------------
 contains

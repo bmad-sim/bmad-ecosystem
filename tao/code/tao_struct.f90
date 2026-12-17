@@ -47,6 +47,7 @@ character(24), parameter :: tao_wave_data_name(27) = [character(40):: 'orbit.x',
     'ping_b.amp_sin_x', 'ping_b.amp_cos_x', 'ping_b.amp_sin_rel_x', 'ping_b.amp_cos_rel_x']
 
 integer, parameter :: n_char_show = 1000
+integer, parameter :: n_file_max_len = 400   ! Max length of file names including path.
 
 logical, save, target :: forever_true$ = .true.  ! Used for pointer init.
 
@@ -97,7 +98,7 @@ end type
 
 type tao_eval_node_struct
   integer :: type = 0                 
-  character(120) :: name = ''
+  character(200) :: name = ''
   real(rp) :: scale = 1               ! Scale factor for ping data
   real(rp), allocatable :: value(:)
   type (tao_expression_info_struct), allocatable :: info(:)
@@ -151,9 +152,9 @@ integer, parameter :: var_num$ = 101, lat_num$ = 102, data_num$ = 103, ele_num$ 
 
 type tao_title_struct
   character(100) :: string = ''      ! title character string.
-  real(rp) :: x = 0.5, y = 0.97      ! x, y rwt lower left corner
+  real(rp) :: x = 0.5, y = 0.99      ! x, y rwt lower left corner
   character(16) :: units = '%PAGE'   ! %BOX, POINTS, etc...
-  character(2) :: justify = 'CC'     ! Left, Center, or Right justification.
+  character(2) :: justify = 'CT'     ! Horizontal (L, C, R) and vertical (B, C, T) justification.
   logical :: draw_it = .true.        ! draw the title?
 end type
 
@@ -335,7 +336,7 @@ integer, parameter :: n_curve_pts_init$ = 4001
 
 type tao_plot_page_struct
   type (tao_title_struct) :: title = tao_title_struct()          ! Title  at top of page.
-  type (tao_title_struct) :: subtitle = tao_title_struct()       ! Subtitle below title at top of page.
+  type (tao_title_struct) :: subtitle = tao_title_struct(y = 0.96) ! Subtitle below title at top of page.
   type (qp_rect_struct) :: border = qp_rect_struct()             ! Border around plots edge of page.
   type (tao_drawing_struct) :: floor_plan = tao_drawing_struct(null())
   type (tao_drawing_struct) :: lat_layout = tao_drawing_struct(null())
@@ -489,8 +490,8 @@ end type
 
 type tao_d2_data_struct
   character(40) :: name = ''             ! Name to be used with commands.
-  character(400) :: data_file_name = ''  ! Data file name .
-  character(400) :: ref_file_name = ''   ! Reference file name.
+  character(n_file_max_len) :: data_file_name = ''  ! Data file name .
+  character(n_file_max_len) :: ref_file_name = ''   ! Reference file name.
   character(24) :: data_date = ''        ! Data measurement date.
   character(24) :: ref_date = ''         ! Reference data measurement date.
   character(80) :: descrip(10) = ''      ! Array for descriptive information.
@@ -677,7 +678,7 @@ type tao_global_struct
   character(16) :: optimizer     = 'lm'          ! optimizer to use.
   character(40) :: print_command = 'lpr'
   character(80) :: var_out_file  = 'var#.out'
-  character(100) :: history_file = '~/.history_tao'
+  character(200) :: history_file = '~/.history_tao'
   logical :: beam_timer_on = .false.                  ! For timing the beam tracking calculation.
   logical :: box_plots = .false.                      ! For debugging plot layout issues.
   logical :: blank_line_between_commands = .true.     ! Add a blank line between command output?
@@ -723,8 +724,8 @@ end type
 ! Note: A multi-command string is treated as a "command file".
 
 type tao_command_file_struct
-  character(400) :: full_name = ''
-  character(400) :: dir = './'
+  character(n_file_max_len) :: full_name = ''
+  character(n_file_max_len) :: dir = './'
   integer :: ix_unit
   character(40) :: cmd_arg(9) = ''  ! Command file arguments.
   character(12) :: quiet = 'off'
@@ -733,7 +734,7 @@ type tao_command_file_struct
   logical :: reset_at_end = .true.  ! Reset lattice_calc_on and plot_on at end of file?
   logical :: lattice_calc_save = .true.
   logical :: plot_save = .true.
-  character(200) :: multi_cmd = ''  ! Commands not yet executed when there are mulitple commands on a line
+  character(1000) :: multi_cmd = ''  ! Commands not yet executed when there are mulitple commands on a line
 end type
 
 character(20), parameter :: multi_cmd_file_name = '! Multi-Command'
@@ -804,26 +805,26 @@ type tao_init_struct
   logical :: debug_switch = .false.                  ! Is the "-debug" switch present?
   logical :: external_plotting_switch = .false.      ! Is "-external_plotting" switch present?
   character(16) :: init_name = 'Tao'                 ! label for initialization
-  character(400) :: hook_init_file = ''              ! 
-  character(400) :: hook_lat_file = ''               ! To be set by tao_hook_parse_command_args
-  character(400) :: hook_beam_file = ''              ! To be set by tao_hook_parse_command_args
-  character(400) :: hook_data_file = ''              ! To be set by tao_hook_parse_command_args
-  character(400) :: hook_plot_file = ''              ! To be set by tao_hook_parse_command_args
-  character(400) :: hook_startup_file = ''           ! To be set by tao_hook_parse_command_args
-  character(400) :: hook_var_file = ''               ! To be set by tao_hook_parse_command_args
-  character(400) :: hook_building_wall_file = ''     ! To be set by tao_hook_parse_command_args
-  character(400) :: init_file_arg_path = ''          ! Path part of init_tao_file
-  character(400) :: lattice_file_arg = ''            ! -lattice_file        command line argument.
-  character(400) :: hook_init_file_arg = ''          ! -hook_init_file      command line argument
-  character(400) :: init_file_arg = ''               ! -init_file           command line argument.
-  character(400) :: beam_file_arg = ''               ! -beam_file           command line argument.
-  character(400) :: beam_init_position_file_arg = '' ! -beam_init_position_file command line argument.
+  character(n_file_max_len) :: hook_init_file = ''              ! 
+  character(n_file_max_len) :: hook_lat_file = ''               ! To be set by tao_hook_parse_command_args
+  character(n_file_max_len) :: hook_beam_file = ''              ! To be set by tao_hook_parse_command_args
+  character(n_file_max_len) :: hook_data_file = ''              ! To be set by tao_hook_parse_command_args
+  character(n_file_max_len) :: hook_plot_file = ''              ! To be set by tao_hook_parse_command_args
+  character(n_file_max_len) :: hook_startup_file = ''           ! To be set by tao_hook_parse_command_args
+  character(n_file_max_len) :: hook_var_file = ''               ! To be set by tao_hook_parse_command_args
+  character(n_file_max_len) :: hook_building_wall_file = ''     ! To be set by tao_hook_parse_command_args
+  character(n_file_max_len) :: init_file_arg_path = ''          ! Path part of init_tao_file
+  character(n_file_max_len) :: lattice_file_arg = ''            ! -lattice_file        command line argument.
+  character(n_file_max_len) :: hook_init_file_arg = ''          ! -hook_init_file      command line argument
+  character(n_file_max_len) :: init_file_arg = ''               ! -init_file           command line argument.
+  character(n_file_max_len) :: beam_file_arg = ''               ! -beam_file           command line argument.
+  character(n_file_max_len) :: beam_init_position_file_arg = '' ! -beam_init_position_file command line argument.
   character(500) :: command_arg = ''                 ! -command             command line argument.
-  character(400) :: data_file_arg = ''               ! -data_file           command line argument.
-  character(400) :: plot_file_arg = ''               ! -plot_file           command line argument.
-  character(400) :: startup_file_arg = ''            ! -startup_file        command line argument.
-  character(400) :: var_file_arg = ''                ! -var_file            command line argument.
-  character(400) :: building_wall_file_arg = ''      ! -building_wall_file  command line argument.
+  character(n_file_max_len) :: data_file_arg = ''               ! -data_file           command line argument.
+  character(n_file_max_len) :: plot_file_arg = ''               ! -plot_file           command line argument.
+  character(n_file_max_len) :: startup_file_arg = ''            ! -startup_file        command line argument.
+  character(n_file_max_len) :: var_file_arg = ''                ! -var_file            command line argument.
+  character(n_file_max_len) :: building_wall_file_arg = ''      ! -building_wall_file  command line argument.
   character(16) :: geometry_arg = ''                 ! -geometry            command line argument.
   character(80) :: slice_lattice_arg = ''            ! -slice_lattice       command line argument.
   character(40) :: start_branch_at_arg = ''          ! -start_branch_at     command line argument.
@@ -840,6 +841,7 @@ type tao_init_struct
   character(12) :: noinit_arg = ''                   ! -noinit              command line argument
   character(12) :: nostartup_arg = ''                ! -nostartup           command line argument
   character(12) :: symbol_import_arg = ''            ! -symbol_import       command line argument
+  integer :: n_threads_arg = -1                      ! -n_threads           command line argument. -1 => not set.
   character(100) :: unique_name_suffix = ''
 end type
 
@@ -1014,9 +1016,9 @@ end type
 ! Beam information for a universe 
 
 type tao_beam_uni_struct
-  character(200) :: saved_at = ''
-  character(400) :: dump_file = ''
-  character(200) :: dump_at = ''
+  character(400) :: saved_at = ''
+  character(n_file_max_len) :: dump_file = ''
+  character(400) :: dump_at = ''
   logical :: track_beam_in_universe = .false.    ! Beam tracking enabled in this universe?
   logical :: always_reinit = .false.
 end type

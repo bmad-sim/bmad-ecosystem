@@ -49,6 +49,7 @@ recursive subroutine em_field_calc (ele, param, s_pos, orbit, local_ref_frame, f
 use super_recipes_mod
 use em_field_mod, dummy => em_field_calc
 use multipole_mod, dummy2 => em_field_calc
+use gen_gradients_mod
 
 implicit none
 
@@ -65,7 +66,7 @@ type (cartesian_map_struct), pointer :: ct_map
 type (cartesian_map_term1_struct), pointer :: ct_term
 type (cylindrical_map_struct), pointer :: cl_map
 type (cylindrical_map_term1_struct), pointer :: cl_term
-type (gen_grad_map_struct), pointer :: gg_map
+type (gen_gradients_struct), pointer :: gg_map
 type (grid_field_struct), pointer :: g_field, g_field_ptr
 type (grid_field_pt1_struct) g_pt
 type (floor_position_struct) lab_position, global_position, lord_position
@@ -631,7 +632,9 @@ case (bmad_standard$)
   ! Add multipoles
 
   if (ele%key == sbend$ .and. nint(ele%value(exact_multipoles$)) /= off$ .and. ele%value(g$) /= 0) then
-    call bend_exact_multipole_field (ele, param, orbit, local_ref_frame, field2, do_df_calc, calc_potential)
+    ! Like the rest of the field, compute in body coords. If local_ref_frame = F, the field is converted
+    ! to lab coords at the end of em_field_calc.
+    call bend_exact_multipole_field (ele, param, local_orb, .true., field2, do_df_calc, calc_potential)
     field%e = field%e + field2%e
     field%b = field%b + field2%b
     if (do_df_calc) then
@@ -642,86 +645,24 @@ case (bmad_standard$)
 
   ! Everything but exact bend multipoles
   else
-    ! First magnetic
     ! This should be cleaned up so that include_kicks is always present.
     ! Do do this, the code above which puts in the kick, dg, k1, k2, k3 kicks needs to be removed.
     if (ele%key == sbend$) then
-      call multipole_ele_to_ab(ele, .false., ix_pole_max, a_pole, b_pole, magnetic$, include_kicks$)
+      call add_multipole_fields(include_kicks$, err)
       add_kicks = .false.
     else
-      call multipole_ele_to_ab(ele, .false., ix_pole_max, a_pole, b_pole, magnetic$)
+      call add_multipole_fields(no$, err)
       add_kicks = .true.
     endif
 
-    if (ix_pole_max > -1) then
-
-      if (ele%value(l$) == 0) then
-        call out_io (s_fatal$, r_name, 'CANNOT COMPUTE FIELD OF ZERO LENGTH ELEMENT WITH MULTIPOLES. FOR: ' // ele%name)
-        if (global_com%exit_on_error) call err_exit
-        if (present(err_flag)) err_flag = .true.
-        return
-      endif
-
-      ! Note: The spin_integration routine assumes that the field is zero outside of the active region.
-      select case (ele%key)
-      case (lcavity$, rfcavity$, crab_cavity$)
-        length = ele%value(l_active$)
-      case default
-        length = ele%value(l$)
-      end select
-
-      do i = 0, ix_pole_max
-        if (a_pole(i) == 0 .and. b_pole(i) == 0) cycle
-        if (do_df_calc) then
-          call ab_multipole_kick(a_pole(i), b_pole(i), i, ele%ref_species, 0, local_orb, kx, ky, dkm)
-        else
-          call ab_multipole_kick(a_pole(i), b_pole(i), i, ele%ref_species, 0, local_orb, kx, ky)
-        endif
-        field%B(1) = field%B(1) + f_p0c * ky / length
-        field%B(2) = field%B(2) - f_p0c * kx / length
-        if (do_df_calc) then
-          field%dB(1,1) = field%dB(1,1) + f_p0c * dkm(2,1) / length
-          field%dB(1,2) = field%dB(1,2) + f_p0c * dkm(2,2) / length
-          field%dB(2,1) = field%dB(2,1) - f_p0c * dkm(1,1) / length
-          field%dB(2,2) = field%dB(2,2) - f_p0c * dkm(1,2) / length
-        endif
-      enddo
+    if (err) then
+      if (present(err_flag)) err_flag = .true.
+      return
     endif
 
-    ! Add electric multipoles
-
-    call multipole_ele_to_ab(ele, .not. local_ref_frame, ix_pole_max, a_pole, b_pole, electric$)
-    do i = 0, ix_pole_max
-      if (a_pole(i) == 0 .and. b_pole(i) == 0) cycle
-      call elec_multipole_field(a_pole(i), b_pole(i), i, local_orb, Ex, Ey, dkm, do_df_calc)
-      field%E(1) = field%E(1) + Ex
-      field%E(2) = field%E(2) + Ey
-      if (do_df_calc) field%dE(1:2,1:2) = field%dE(1:2,1:2) + dkm
-    enddo
-
   endif
 
-  !-------------------------------
-  ! Add kicks. Since the kick field is not rotated by a tilt then we have to unrotate if in the local_ref_frame
-
-  if (add_kicks .and. has_hkick_attributes(ele%key) .and. (ele%value(hkick$) /= 0 .or. ele%value(vkick$) /= 0)) then
-    select case (ele%key)
-    ! Kickers and elsep handled above
-    case (ac_kicker$, kicker$, hkicker$, vkicker$, elseparator$)  
-    ! Everything else...
-    case default
-      if (.not. local_ref_frame .or. ele%value(tilt_tot$) == 0) then
-        field%b(1) = field%b(1) + ele%value(Vkick$) * f_p0c / ele%value(l$)
-        field%b(2) = field%b(2) - ele%value(Hkick$) * f_p0c / ele%value(l$)
-      else
-        ! Rotate from lab to local
-        tilt = ele%value(tilt_tot$)
-        if (ele%key == sbend$) tilt = ele%value(ref_tilt_tot$)
-        field%b(1) = field%b(1) + (ele%value(Vkick$) * cos(tilt) - ele%value(hkick$) * sin(tilt)) * f_p0c / ele%value(l$)
-        field%b(2) = field%b(2) - (ele%value(Hkick$) * cos(tilt) + ele%value(vkick$) * sin(tilt)) * f_p0c / ele%value(l$)
-      endif
-    end select
-  endif
+  if (add_kicks) call add_hvkick_field()
 
 !----------------------------------------------------------------------------------------------
 ! planar_model
@@ -760,6 +701,13 @@ case(planar_model$)
     field%db(3,3) = -kz * by * c_x * ch_y * c_z
   endif
 
+  call add_multipole_fields(no$, err)
+  if (err) then
+    if (present(err_flag)) err_flag = .true.
+    return
+  endif
+  call add_hvkick_field()
+
 !----------------------------------------------------------------------------------------------
 ! helical_model
 
@@ -788,12 +736,19 @@ case(helical_model$)
     field%db(3,3) =  kz * ele%value(b_max$) * (sh_x * s_z - sh_y * c_z)
   endif
 
+  call add_multipole_fields(no$, err)
+  if (err) then
+    if (present(err_flag)) err_flag = .true.
+    return
+  endif
+  call add_hvkick_field()
+
 !----------------------------------------------------------------------------------------------
 ! FieldMap
 
 case(fieldmap$)
   if (.not. associated(ele%cylindrical_map) .and. .not. associated(ele%cartesian_map) .and. &
-      .not. associated(ele%gen_grad_map) .and. .not. associated(ele%grid_field)) then
+      .not. associated(ele%gen_gradients) .and. .not. associated(ele%grid_field)) then
     call out_io (s_fatal$, r_name, 'No associated fieldmap (cartesican_map, grid_field, etc) FOR: ' // ele%name) 
     if (global_com%exit_on_error) call err_exit
     if (present(err_flag)) err_flag = .true.
@@ -1286,18 +1241,17 @@ case(fieldmap$)
   !------------------------------------
   ! Gen grid map calc 
 
-  if (associated(ele%gen_grad_map)) then
+  if (associated(ele%gen_gradients)) then
 
-    do i = 1, size(ele%gen_grad_map)
-      gg_map => ele%gen_grad_map(i)
-
-      call to_fieldmap_coords (ele, local_orb, s_body, gg_map%ele_anchor_pt, gg_map%r0, gg_map%curved_ref_frame, x, y, z, cos_ang, sin_ang, err)
+    do i = 1, size(ele%gen_gradients)
+      gg_map => ele%gen_gradients(i)
+      call to_fieldmap_coords (ele, local_orb, s_body, gg_map%ele_anchor_pt, gg_map%r0, gg_map%g_ref /= 0, x, y, z, cos_ang, sin_ang, err)
       if (err) then
         if (present(err_flag)) err_flag = .true.
         return
       endif
 
-      call gen_grad_add_em_field (ele, gg_map, [x,y,z], s_body, field)
+      call gen_gradients_add_em_field (ele, gg_map, [x,y,z], s_body, field)
     enddo
   endif
 
@@ -1521,6 +1475,134 @@ if (.not. local_ref_frame) call convert_field_ele_to_lab (ele, s_body, .true., f
 !----------------------------------------------------------------------------
 contains
 
+! Add the field of the magnetic and electric a_n/b_n multipoles.
+! include_kick is passed to multipole_ele_to_ab for the magnetic multipoles.
+
+subroutine add_multipole_fields(include_kick, err)
+
+real(rp) a_pole(0:n_pole_maxx), b_pole(0:n_pole_maxx), kx, ky, Ex, Ey, dkm(2,2), length
+integer include_kick, i, ix_pole_max
+logical err
+
+! First magnetic
+
+err = .false.
+call multipole_ele_to_ab(ele, .false., ix_pole_max, a_pole, b_pole, magnetic$, include_kick)
+
+if (ix_pole_max > -1) then
+
+  if (ele%value(l$) == 0) then
+    call out_io (s_fatal$, r_name, 'CANNOT COMPUTE FIELD OF ZERO LENGTH ELEMENT WITH MULTIPOLES. FOR: ' // ele%name)
+    if (global_com%exit_on_error) call err_exit
+    err = .true.
+    return
+  endif
+
+  ! Note: The spin_integration routine assumes that the field is zero outside of the active region.
+  select case (ele%key)
+  case (lcavity$, rfcavity$)
+    length = ele%value(l_active$)
+  case default
+    length = ele%value(l$)
+  end select
+
+  do i = 0, ix_pole_max
+    if (a_pole(i) == 0 .and. b_pole(i) == 0) cycle
+    if (do_df_calc) then
+      call ab_multipole_kick(a_pole(i), b_pole(i), i, ele%ref_species, 0, local_orb, kx, ky, dkm)
+    else
+      call ab_multipole_kick(a_pole(i), b_pole(i), i, ele%ref_species, 0, local_orb, kx, ky)
+    endif
+    field%B(1) = field%B(1) + f_p0c * ky / length
+    field%B(2) = field%B(2) - f_p0c * kx / length
+    if (do_df_calc) then
+      field%dB(1,1) = field%dB(1,1) + f_p0c * dkm(2,1) / length
+      field%dB(1,2) = field%dB(1,2) + f_p0c * dkm(2,2) / length
+      field%dB(2,1) = field%dB(2,1) - f_p0c * dkm(1,1) / length
+      field%dB(2,2) = field%dB(2,2) - f_p0c * dkm(1,2) / length
+    endif
+  enddo
+endif
+
+! Add electric multipoles.
+! Like the magnetic multipoles, these are in body coords. If local_ref_frame = F, the field is converted
+! to lab coords at the end of em_field_calc.
+! The field of a cavity is zero outside the active region so the field is scaled by l / l_active
+! to give the same integrated kick as the element length times the multipole field.
+
+call multipole_ele_to_ab(ele, .false., ix_pole_max, a_pole, b_pole, electric$)
+if (ix_pole_max > -1 .and. ele%value(l_active$) /= 0) then
+  select case (ele%key)
+  case (lcavity$, rfcavity$)
+    a_pole = a_pole * ele%value(l$) / ele%value(l_active$)
+    b_pole = b_pole * ele%value(l$) / ele%value(l_active$)
+  end select
+endif
+do i = 0, ix_pole_max
+  if (a_pole(i) == 0 .and. b_pole(i) == 0) cycle
+  call elec_multipole_field(a_pole(i), b_pole(i), i, local_orb, Ex, Ey, dkm, do_df_calc)
+  field%E(1) = field%E(1) + Ex
+  field%E(2) = field%E(2) + Ey
+  if (do_df_calc) field%dE(1:2,1:2) = field%dE(1:2,1:2) + dkm
+enddo
+
+end subroutine add_multipole_fields
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+! contains
+
+! Add the uniform field of hkick/vkick.
+! For historical reasons, hkick and vkick are not rotated by the element tilt (ref_tilt for a bend),
+! except for kicker and elseparator elements, whose kick field is computed in the bmad_standard field calc.
+! They do follow the element offsets and pitches. The field here is computed in body coords, so the
+! kick is rotated by -tilt into body coords. If local_ref_frame = F, the conversion to lab coords at the
+! end of em_field_calc rotates it back by +tilt, so the lab frame kick field is independent of the tilt.
+
+subroutine add_hvkick_field()
+
+real(rp) kick_len, tilt
+
+!
+
+if (.not. has_hkick_attributes(ele%key) .or. (ele%value(hkick$) == 0 .and. ele%value(vkick$) == 0)) return
+
+! The field is zero outside the active region of a cavity so the kick is spread over l_active.
+select case (ele%key)
+case (lcavity$, rfcavity$)
+  kick_len = ele%value(l_active$)
+case default
+  kick_len = ele%value(l$)
+end select
+if (kick_len == 0) return
+
+select case (ele%key)
+! Kickers and elsep handled in the bmad_standard field calc
+case (ac_kicker$, kicker$, hkicker$, vkicker$, elseparator$)  
+! Everything else...
+case default
+  if (ele%key == sbend$) then
+    tilt = ele%value(ref_tilt_tot$)
+  else
+    tilt = ele%value(tilt_tot$)
+  endif
+
+  if (tilt == 0) then
+    field%b(1) = field%b(1) + ele%value(Vkick$) * f_p0c / kick_len
+    field%b(2) = field%b(2) - ele%value(Hkick$) * f_p0c / kick_len
+  else
+    ! Rotate from untilted to body coords
+    field%b(1) = field%b(1) + (ele%value(Vkick$) * cos(tilt) - ele%value(hkick$) * sin(tilt)) * f_p0c / kick_len
+    field%b(2) = field%b(2) - (ele%value(Hkick$) * cos(tilt) + ele%value(vkick$) * sin(tilt)) * f_p0c / kick_len
+  endif
+end select
+
+end subroutine add_hvkick_field
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+! contains
+
 ! restore_curvilinear_field(field_a, field_b)
 !
 ! For sbend with Grid calculation.
@@ -1550,16 +1632,18 @@ end subroutine restore_curvilinear_field
 !----------------------------------------------------------------------------
 ! contains
 
-subroutine gen_grad_add_em_field (ele, gg_map, r_pos, s_body, field)
+subroutine gen_gradients_add_em_field (ele, gg_map, r_pos, s_body, field)
 
 type (ele_struct) ele
-type (gen_grad_map_struct), target :: gg_map
-type (gen_grad1_struct), pointer :: gg
+type (gen_gradients_struct), target :: gg_map
+type (gen_grad_curve_struct), pointer :: crv
 type (em_field_struct) field
 
-real(rp) r_pos(3), z_rel, theta, rho, s_body
-real(rp), allocatable :: d0(:), d1(:), der(:)
-integer iz0, j, id, nd
+real(rp) r_pos(3), z_rel, s_body, scale
+real(rp) bfield(3), avec(3), da_mat(3,3)
+real(rp) gval(3, 0:gg_coef_max_n$, 0:gg_coef_max_m$+1)
+integer iz0, j, m
+logical calc_pot
 
 !
 
@@ -1570,7 +1654,7 @@ if (iz0 >= gg_map%iz1) iz0 = iz0 - 1 ! Allow one dz width out-of-bounds.
 if (iz0 < gg_map%iz0 .or. iz0 >= gg_map%iz1) then
   if (.not. logic_option(.false., grid_allow_s_out_of_bounds)) then
     call out_io (s_error$, r_name, 'PARTICLE Z  \F10.3\ POSITION OUT OF BOUNDS.', &
-                                   'FOR GEN_GRAD_MAP IN ELEMENT: ' // ele%name, r_array = [s_body])
+                                   'FOR GEN_GRADIENTS IN ELEMENT: ' // ele%name, r_array = [s_body])
   endif
   return
 endif
@@ -1578,26 +1662,30 @@ endif
 !
 
 z_rel = r_pos(3) - iz0 * gg_map%dz
+calc_pot = logic_option(.false., calc_potential)
 
-theta = atan2(r_pos(2), r_pos(1))
-rho = norm2(r_pos(1:2))
+! Interpolate each GG derivative tower to (iz0, z_rel) to build the value array, then
+! evaluate B (and, if requested, A) from the coefficient table (gen_gradients_mod).
 
-do j = 1, size(gg_map%gg)
-  gg => gg_map%gg(j)
-  nd = gg%n_deriv_max
-
-  call re_allocate2(der, 0, nd, .false.)
-  do id = 0, nd
-    der(id) = poly_eval(gg%deriv(iz0, id:), z_rel, diff_coef=.true.)
+gval = 0
+do j = 1, size(gg_map%curve)
+  crv => gg_map%curve(j)
+  do m = 0, crv%m_max
+    gval(crv%kind, crv%n, m) = poly_eval(crv%deriv(iz0, m:), z_rel, diff_coef=.true.)
   enddo
-
-  if (gg_map%field_type == magnetic$) then
-    field%B = field%B + gen_grad_field (der, gg, rho, theta) * (gg_map%field_scale * master_parameter_value(gg_map%master_parameter, ele))
-  else
-    field%E = field%E + gen_grad_field (der, gg, rho, theta) * (gg_map%field_scale * master_parameter_value(gg_map%master_parameter, ele))
-  endif
 enddo
 
-end subroutine gen_grad_add_em_field
+call gg_field_potential_calc (gg_map%g_ref, gval, r_pos(1), r_pos(2), .true., calc_pot, bfield, avec, da_mat)
+
+scale = gg_map%field_scale * master_parameter_value(gg_map%master_parameter, ele)
+
+if (gg_map%field_type == magnetic$) then
+  field%B = field%B + bfield * scale
+  if (calc_pot) field%A = field%A + avec * scale
+else
+  field%E = field%E + bfield * scale
+endif
+
+end subroutine gen_gradients_add_em_field
 
 end subroutine em_field_calc 

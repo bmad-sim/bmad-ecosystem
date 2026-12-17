@@ -100,7 +100,9 @@ lord_ptr => lat%branch(ctl%lord%ix_branch)%ele(ctl%lord%ix_ele)
 if (present(control)) control => ctl
 if (present(ix_control)) ix_control = icon
 if (present(ix_ic)) ix_ic = slave%ic1_lord + ix - 1
-if (present(ix_slave_back)) ix_slave_back = icon - lord_ptr%ix1_slave + 1
+! Note: For a slice_slave, ix_slave_back is left at -1 (as documented) since the slice_slave is not a slave of the lord.
+! The index found here would be that of the super_slave that the slice_slave is a slice of.
+if (present(ix_slave_back) .and. slave%slave_status /= slice_slave$) ix_slave_back = icon - lord_ptr%ix1_slave + 1
 
 end function pointer_to_super_lord
 

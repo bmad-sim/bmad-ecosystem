@@ -117,11 +117,13 @@ type (coord_struct), pointer :: particle
 type (wake_lr_mode_struct), pointer :: mode
 
 real(rp) t0, dt, dt_phase, kx0, ky0, ff0, w_norm, w_skew
-real(rp) omega, f_exp, ff, c_dt, s_dt, kx, ky, vec(6)
+real(rp) omega, f_damp, f_exp, ff, c_dt, s_dt, kx, ky, vec(6)
 real(rp) c_a, s_a, kxx, exp_shift, a_sin, b_sin, t_cut
 real(rp) da_sin, da_cos, db_sin, db_cos
 
 integer n_mode, i, j, k, i0, n
+
+character(*), parameter :: r_name = 'track1_lr_wake'
 
 ! Check to see if we need to do any calc
 
@@ -147,9 +149,9 @@ do i = 1, size(ele%wake%lr%mode)
   mode => ele%wake%lr%mode(i)
 
   omega = twopi * mode%freq
-  f_exp = mode%damp
+  f_damp = mode%damp
   dt = ele%wake%lr%time_scale * (t0 - ele%wake%lr%t_ref)
-  exp_shift = exp(-dt * f_exp)
+  exp_shift = exp(-dt * f_damp)
 
   mode%b_sin = exp_shift * mode%b_sin
   mode%b_cos = exp_shift * mode%b_cos
@@ -178,7 +180,7 @@ do i = 1, size(ele%wake%lr%mode)
   mode => ele%wake%lr%mode(i)
 
   omega = twopi * mode%freq
-  f_exp = mode%damp
+  f_damp = mode%damp
 
   if (mode%polarized) then
     c_a = cos(twopi*mode%angle)
@@ -195,6 +197,15 @@ do i = 1, size(ele%wake%lr%mode)
     ff0 = ele%wake%lr%amp_scale * abs(particle%charge) * mode%r_over_q
 
     dt = ele%wake%lr%time_scale * (particle%t - ele%wake%lr%t_ref)
+    f_exp = dt * f_damp
+    if (abs(f_exp) > 100) then
+      call out_io(s_error$, r_name, 'LR wake damping factor times the bunch width is large enough to cause floating point overflow.', &
+                                    'For element: ' // ele_full_name(ele) // ', Mode # ' // int_str(i) // ', damping factor: ' // real_str(f_damp), &
+                                    'All particles will be marked as lost.')
+      bunch%particle%state = lost$
+      return
+    endif
+
     dt_phase = dt
     if (mode%freq_in < 0 .and. .not. bmad_com%absolute_time_tracking) then
       dt_phase = dt_phase + ele%value(phi0_multipass$) / omega ! Fundamental mode phase shift
@@ -208,7 +219,7 @@ do i = 1, size(ele%wake%lr%mode)
     ! longitudinal self-wake
 
     if (ele%wake%lr%self_wake_on) then
-      ff = ff0 * omega / (2 * ele%value(p0c$))
+      ff = ff0 * omega / (2 * particle%p0c)
 
       kx = ff * kx0
       ky = ff * ky0
@@ -226,12 +237,12 @@ do i = 1, size(ele%wake%lr%mode)
 
     ! Longitudinal non-self-wake kick
 
-    ff = exp(-dt * f_exp) / ele%value(p0c$)
+    ff = exp(-f_exp) / particle%p0c
     c_dt = cos (dt_phase * omega + twopi * mode%phi)
     s_dt = sin (dt_phase * omega + twopi * mode%phi)
 
-    w_norm = (mode%b_sin * ff * (-f_exp * s_dt + omega * c_dt) + mode%b_cos * ff * (f_exp * c_dt + omega * s_dt)) / c_light
-    w_skew = (mode%a_sin * ff * (-f_exp * s_dt + omega * c_dt) + mode%a_cos * ff * (f_exp * c_dt + omega * s_dt)) / c_light
+    w_norm = (mode%b_sin * ff * (-f_damp * s_dt + omega * c_dt) + mode%b_cos * ff * (f_damp * c_dt + omega * s_dt)) / c_light
+    w_skew = (mode%a_sin * ff * (-f_damp * s_dt + omega * c_dt) + mode%a_cos * ff * (f_damp * c_dt + omega * s_dt)) / c_light
 
     particle%vec(6) = particle%vec(6) + w_norm * kx0 + w_skew * ky0
 
@@ -249,7 +260,7 @@ do i = 1, size(ele%wake%lr%mode)
 
     ! Update wake amplitudes
 
-    ff = ff0 * c_light * exp(dt * f_exp) 
+    ff = ff0 * c_light * exp(f_exp) 
 
     if (mode%polarized) then
       kx = ff * (kx0 * c_a * c_a + ky0 * s_a * c_a)
@@ -310,7 +321,7 @@ if (ele%wake%sr%amp_scale == 0) return
 dz = ele%wake%sr%z_scale * (orbit%vec(5) - ele%wake%sr%z_ref_long) ! Should be negative
 ele%wake%sr%z_ref_long = orbit%vec(5)
 
-f0 = ele%wake%sr%amp_scale * abs(orbit%charge) / ele%value(p0c$)
+f0 = ele%wake%sr%amp_scale * abs(orbit%charge) / orbit%p0c
 if (ele%wake%sr%scale_with_length) f0 = f0 * ele%value(l$) 
 
 ! Loop over wakes
@@ -406,7 +417,7 @@ if (ele%wake%sr%amp_scale == 0) return
 dz = ele%wake%sr%z_scale * (orbit%vec(5) - ele%wake%sr%z_ref_trans) ! Should be negative
 ele%wake%sr%z_ref_trans = orbit%vec(5)
 
-f0 = ele%wake%sr%amp_scale * abs(orbit%charge) / ele%value(p0c$)
+f0 = ele%wake%sr%amp_scale * abs(orbit%charge) / orbit%p0c
 if (ele%wake%sr%scale_with_length) f0 = f0 * ele%value(l$) 
 
 ! Loop over all wakes
@@ -524,7 +535,7 @@ if (sr%amp_scale == 0) return
 srz => sr%z_long
 if (srz%dz == 0) return
 
-f0 = sr%amp_scale / ele%value(p0c$)
+f0 = sr%amp_scale
 if (sr%scale_with_length) f0 = f0 * ele%value(l$) 
 
 ! Compute binned bunch distribution and wake
@@ -587,13 +598,15 @@ do i = 1, size(bunch%particle)
   r2 = MOD(rz_rel, 1.0_rp)
   r1 = 1 - r2
 
+  kick = (r1 * srz%w_out(ix1) + r2 * srz%w_out(ix2)) / p%p0c
+
   select case (srz%position_dependence)
   case (none$, x_leading$, y_leading$)
-    p%vec(6) = p%vec(6) - (r1 * srz%w_out(ix1) + r2 * srz%w_out(ix2))
+    p%vec(6) = p%vec(6) - kick
   case (x_trailing$)
-    p%vec(6) = p%vec(6) - (r1 * srz%w_out(ix1) + r2 * srz%w_out(ix2)) * p%vec(1)
+    p%vec(6) = p%vec(6) - kick * p%vec(1)
   case (y_trailing$)
-    p%vec(6) = p%vec(6) - (r1 * srz%w_out(ix1) + r2 * srz%w_out(ix2)) * p%vec(3)
+    p%vec(6) = p%vec(6) - kick * p%vec(3)
   end select
 enddo
 
@@ -608,6 +621,7 @@ end subroutine sr_z_long_wake
 ! Routine to order the particles longitudinally in terms of decreasing %vec(5).
 ! That is from large z (head of bunch) to small z.
 ! Only live particles are ordered.
+! The relative order of particles with equal %vec(5) is arbitrary and may change from call to call.
 !
 ! Input:
 !   bunch     -- Bunch_struct: collection of particles.
@@ -628,58 +642,45 @@ implicit none
 
 type (bunch_struct), target :: bunch
 type (coord_struct), pointer :: particle(:)
-type (coord_struct) temp
-integer ix, k, nm, i0, i1, n_max, kk
-real(rp) z1, z2
+real(rp), allocatable :: z_key(:)
+integer ix, nm, n_max
 
-! Init if needed. 
+!
 
 particle => bunch%particle
 n_max = size(particle)
-nm = n_max
 
-! If first time through
+! bunch%ix_z can be stale if the particle array has been reallocated (for example, by
+! remove_dead_from_bunch) without ix_z being resized to match. re_allocate is a no-op
+! when ix_z is already the right size.
 
-if (bunch%ix_z(1) < 1) then
-  call indexer (bunch%particle%vec(5), bunch%ix_z)
-  bunch%ix_z(1:nm) = bunch%ix_z(nm:1:-1)
-endif
+call re_allocate(bunch%ix_z, n_max)
 
-! Order is from large z (head of bunch) to small z.
-! This ordering calc is efficient when the particles are already more-or-less ordered to start with.  
+! Sort all particles from large z (head of bunch) to small z.
+! A full n*log(n) sort is used rather than an incremental sort. The incremental sort is order n
+! when the particles are already nearly ordered but degrades to order n^2 when the particles are far
+! from ordered (which happens, for example, after tracking a bunch through a bend with dispersion),
+! and it churns heap allocations on every move. The full sort avoids both problems.
+!
+! The sort keys are gathered into a contiguous array since sorting on the strided particle%vec(5)
+! section directly would touch one cache line per comparison. The key is -vec(5) so that an
+! ascending sort gives the head-to-tail order directly. Dead particles are given a key of huge()
+! so they sort to the end without their coordinates (which may not even be finite) entering the
+! comparisons of the live particles.
 
-ix = 1
-do
-  if (ix > nm) exit
-  i0 = bunch%ix_z(ix)
+allocate (z_key(n_max))
 
-  if (particle(i0)%state /= alive$) then
-    bunch%ix_z(ix:nm) = [bunch%ix_z(ix+1:nm), i0]
-    nm = nm - 1
-    cycle
+nm = 0
+do ix = 1, n_max
+  if (particle(ix)%state == alive$) then
+    nm = nm + 1
+    z_key(ix) = -particle(ix)%vec(5)
+  else
+    z_key(ix) = huge(0.0_rp)
   endif
-
-  if (ix >= nm) exit
-  i1 = bunch%ix_z(ix+1)
-
-  if (particle(i1)%state /= alive$) then
-    bunch%ix_z(ix+1:nm) = [bunch%ix_z(ix+2:nm), i1]
-    nm = nm - 1
-    cycle
-  endif
-
-  if (particle(i0)%vec(5) < particle(i1)%vec(5)) then
-    do k = ix-1, 1, -1
-      kk = bunch%ix_z(k)
-      if (particle(kk)%vec(5) >= particle(i1)%vec(5)) exit
-    enddo
-  
-    bunch%ix_z(k+1:ix+1) = [bunch%ix_z(ix+1), bunch%ix_z(k+1:ix)]
-  endif
-
-  ix = ix + 1
 enddo
 
+call indexer (z_key, bunch%ix_z)
 bunch%n_live = nm
 
 end subroutine order_particles_in_z
@@ -691,6 +692,9 @@ end subroutine order_particles_in_z
 ! Subroutine track1_sr_wake (bunch, ele)
 !
 ! Subroutine to apply the short range wake fields to a bunch. 
+!
+! Note: If ele has short range mode wakes, bunch%ix_z must first be set by calling order_particles_in_z.
+! The z_long wake does not use bunch%ix_z.
 !
 ! Input:
 !   bunch         -- bunch_struct: Bunch of particles.
@@ -720,14 +724,17 @@ character(16) :: r_name = 'track1_sr_wake'
 if (.not. bmad_com%sr_wakes_on) return
 if (.not. associated(ele%wake)) return
 
-n_live = bunch%n_live
-if (n_live == 0) return    ! No one left alive.
 p => bunch%particle
+n_live = count(p%state == alive$)
+if (n_live == 0) return    ! No one left alive.
 
-! error check and zero wake sums and order particles in z
+! Head (i1) and tail (i2) particles.
+! These are found directly since bunch%ix_z is only set if the mode wakes need it.
 
-i1 = bunch%ix_z(1)
-i2 = bunch%ix_z(n_live)
+i1 = maxloc(p%vec(5), 1, mask = (p%state == alive$))
+i2 = minloc(p%vec(5), 1, mask = (p%state == alive$))
+
+! Error check and zero wake sums
 
 if (ele%wake%sr%z_max > 0 .and. p(i1)%vec(5) - p(i2)%vec(5) > ele%wake%sr%z_max) then
   call out_io (s_error$, r_name, &
@@ -755,6 +762,8 @@ ele%wake%sr%z_ref_trans = p(i1)%vec(5)
 call sr_z_long_wake(ele, bunch, p((i1+i2)/2)%vec(5))
 
 ! Loop over all particles in the bunch and apply the mode wakes
+
+if (size(ele%wake%sr%long) == 0 .and. size(ele%wake%sr%trans) == 0) return
 
 do j = 1, n_live
   particle => p(bunch%ix_z(j))  ! Particle to kick

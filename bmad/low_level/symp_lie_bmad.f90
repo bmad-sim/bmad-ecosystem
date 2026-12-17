@@ -112,7 +112,14 @@ ds2 = 0.5_rp * ds
 
 ! element offset 
 
-call multipole_ele_to_ab (ele, .false., ix_mag_max, an,      bn,      magnetic$, include_kicks$, b1)
+! Only the quadrupole and sol_quad bodies fold b1 into their focusing. For all other elements b1
+! is left in bn and applied with the other multipoles.
+if ((ele%key == quadrupole$ .or. ele%key == sol_quad$) .and. ele%value(l$) /= 0) then
+  call multipole_ele_to_ab (ele, .false., ix_mag_max, an,      bn,      magnetic$, include_kicks$, b1)
+else
+  call multipole_ele_to_ab (ele, .false., ix_mag_max, an,      bn,      magnetic$, include_kicks$)
+  b1 = 0
+endif
 call multipole_ele_to_ab (ele, .false., ix_elec_max, an_elec, bn_elec, electric$)
 
 if (do_offset) call offset_particle (ele, set$, orbit, set_hvkicks = .false., set_spin = .true., mat6 = mat6, make_matrix = calculate_mat6)
@@ -150,7 +157,7 @@ Case (wiggler$, undulator$)
 
   field_ele => pointer_to_field_ele(ele, 1, z_offset)
 
-  if (associated(field_ele%cylindrical_map) .or. associated(field_ele%gen_grad_map) .or. &
+  if (associated(field_ele%cylindrical_map) .or. associated(field_ele%gen_gradients) .or. &
                                                          associated(field_ele%grid_field)) then
     call out_io (s_fatal$, r_name, 'ELEMENT: ' // ele%name, 'CYLINDRICAL, GEN_GRAD OR GRID_FIELD MAP BUT SYMP_LIE_PTC CAN ONLY HANDLE CARTESIAN.')
     if (global_com%exit_on_error) call err_exit

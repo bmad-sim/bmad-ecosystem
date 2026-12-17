@@ -85,7 +85,7 @@
 
 \title{Long Term Tracking Program}
 \author{}
-\date{David Sagan \\ February 28, 2026}
+\date{David Sagan \\ July 31, 2026}
 
 \begin{document}
 \pdfbookmark[1]{Contents}{contents}
@@ -739,7 +739,7 @@ Example:
   ltt%tracking_method                 = "BMAD"
   ltt%ele_start                       = ""
   ltt%ele_stop                        = ""  ! Used for "CHECK" simulation_mode.
-  ltt%ele_write_at                    = ""  ! Used with extraction lines.
+  ltt%ele_write_at                    = ""  ! Elements to write beam files at.
   ltt%n_turns                         = 1000
   ltt%ix_turn_start                   = 0
   ltt%ix_turn_end                     = -1
@@ -751,7 +751,7 @@ Example:
   ltt%exclude_from_maps               = "beambeam::*"
   ltt%action_angle_calc_uses_1turn_matrix = F
   ltt%split_bends_for_stochastic_rad  = F
-  ltt%symplectic_map_tracking         = F
+  ltt%symplectic_map_tracking         = T
   ltt%set_beambeam_crossing_time      = F
   ltt%space_charge_emit_calc_every_n_turns = -1
   ltt%space_charge_core_cutoff        = 0.8
@@ -892,8 +892,22 @@ point for tracking to be the downstream edge of the element. Also see \vn{ltt%el
 if not set or set to a blank string is for \vn{ltt%ele_stop} to be equal to \vn{tll%ele_start}.
 %
 \item[ltt\%ele_write_at] \Newline
-List of elements to write beam distributions at when doing extraction tracking (\sref{s:extract}).
-See the section in the Bmad manual ``Matching to Lattice Element Names'' for details of how elements
+List of elements to write beam distributions at. When doing extraction tracking (\sref{s:extract}),
+beam files are written at matching elements as the beam is tracked through the extraction line.
+When not doing extraction tracking (\vn{ltt%extraction_method} set to blank), beam files are written
+at matching elements in the ring. In this case, \vn{ltt%simulation_mode} must be \vn{"BEAM"} and
+\vn{ltt%tracking_method} must be \vn{"BMAD"}. MPI may be used. Beam files at the matching
+elements are written on the same turns that end-of-turn beam files are written (see
+\vn{ltt%beam_output_file} and \vn{ltt%beam_output_every_n_turns}). On these turns, the beam
+at each matching element is held in memory until the end of the turn, so memory use scales with
+the number of matching elements. If a matching element is a \vn{super_lord}, the beam is written
+at the end of its last \vn{super_slave}. The beam file name in this case has the form
+\begin{code}
+  <ix_branch>.<ix_ele>_<ele_name>-<file_name>
+\end{code}
+where \vn{<file_name>} is the end-of-turn beam file name (which includes the turn number). Note: If
+\vn{ltt%split_bends_for_stochastic_rad} is set True, element indexes will be those of the tracking lattice
+which has extra elements inserted. See the section in the Bmad manual ``Matching to Lattice Element Names'' for details of how elements
 are matched to match strings. For example, the string "\vn{q*, marker::*}" will match to all
 elements whose name begins with ``\vn{Q}'' and all \vn{marker} elements.
 %
@@ -983,8 +997,8 @@ radiation effects in the transport maps (\sref{s:map})? Default is False. For te
 used with non-map tracking.
 %
 \item[ltt\%symplectic_map_tracking]\Newline
-If False (the default), the maps used for tracking will be a set of truncated Taylor series
-polynomials. If True, the tracking maps will be derived from the Taylor map by partially inverting
+If False, the maps used for tracking will be a set of truncated Taylor series
+polynomials. If True (the default), the tracking maps will be derived from the Taylor map by partially inverting
 it forming an implicit symplectic map. The advantage of the symplectic map is that it is symplectic.
 The disadvantage is that, being an implicit map, the computation time will be longer.
 %
@@ -1053,6 +1067,7 @@ present. When doing extraction tracking, the created_beam file name will have th
   name = <ix_branch>.<ix_ele>_<ele_name>-lttp%beam_output_file
 \end{code}
 where \vn{<ix_branch>} is the element branch index and \vn{<ix_ele>} is the element index.
+Beam files can also be written at elements in the ring. See \vn{ltt%ele_write_at}.
 
 If \vn{ltt%beam_output_file} has a "\vn{.h5}" or "\vn{.hdf5}" suffix, the beam file will have a
 binary format for minimal file size.  Otherwise the format is ASCII. To translate existing files

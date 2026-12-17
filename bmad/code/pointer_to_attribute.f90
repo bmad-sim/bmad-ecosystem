@@ -52,7 +52,7 @@ type (cartesian_map_term_struct), pointer :: ct_ptr
 type (cartesian_map_term1_struct), pointer :: ct_term
 type (cylindrical_map_struct), pointer :: cl_map
 type (grid_field_struct), pointer :: g_field
-type (gen_grad_map_struct), pointer :: gg_map
+type (gen_gradients_struct), pointer :: gg_map
 type (all_pointer_struct) a_ptr
 type (branch_struct), pointer :: branch
 type (lat_struct), pointer :: lat
@@ -99,6 +99,8 @@ if (ele%key == def_ptc_com$) then
   case ('EXACT_MODEL', 'PTC_EXACT_MODEL');            a_ptr%l => ptc_com%exact_model
   case ('EXACT_MISALIGN', 'PTC_EXACT_MISALIGN');      a_ptr%l => ptc_com%exact_misalign
   case ('MAX_FRINGE_ORDER', 'PTC_MAX_FRINGE_ORDER');  a_ptr%i => ptc_com%max_fringe_order
+  case ('PANCAKE_SYMPLECTIC');                        a_ptr%l => ptc_com%pancake_symplectic
+  case ('PANCAKE_CANONICAL');                         a_ptr%l => ptc_com%pancake_canonical
   case default; goto 9000
   end select
   err_flag = .false.
@@ -341,17 +343,18 @@ if (a_name(1:16) == 'CYLINDRICAL_MAP(') then
 endif
 
 !--------------------
-! gen_grad_map
+! gen_gradients
 
-if (a_name(1:13) == 'GEN_GRAD_MAP(') then
-  if (.not. associated(ele%gen_grad_map)) goto 9130
-  n_cc = get_this_index(a_name, 13, err, 1, size(ele%gen_grad_map))
+if (a_name(1:14) == 'GEN_GRADIENTS(') then
+  if (.not. associated(ele%gen_gradients)) goto 9130
+  n_cc = get_this_index(a_name, 14, err, 1, size(ele%gen_gradients))
   if (err) goto 9140
-  gg_map => ele%gen_grad_map(n_cc)
+  gg_map => ele%gen_gradients(n_cc)
 
   select case (a_name)
   case ('%FIELD_SCALE');      a_ptr%r => gg_map%field_scale
   case ('%DZ');               a_ptr%r => gg_map%dz
+  case ('%G_REF');            a_ptr%r => gg_map%g_ref
   case ('%R0(1)');            a_ptr%r => gg_map%r0(1)
   case ('%R0(2)');            a_ptr%r => gg_map%r0(2)
   case ('%R0(3)');            a_ptr%r => gg_map%r0(3)
@@ -510,11 +513,17 @@ case ('ETAP_X');          a_ptr%r => ele%x%etap
 case ('ETAP_Y');          a_ptr%r => ele%y%etap
 case ('ETAP_Z');          a_ptr%r => ele%z%etap
 
-case ('DETA_A_DS');       a_ptr%r => ele%a%deta_ds
-case ('DETA_B_DS');       a_ptr%r => ele%b%deta_ds
-case ('DETA_X_DS');       a_ptr%r => ele%x%deta_ds
-case ('DETA_Y_DS');       a_ptr%r => ele%y%deta_ds
-case ('DETA_Z_DS');       a_ptr%r => ele%z%deta_ds
+case ('DETA_A_DS');       a_ptr%r => ele%a%deta_ds  ! Old style
+case ('DETA_B_DS');       a_ptr%r => ele%b%deta_ds  ! Old style
+case ('DETA_X_DS');       a_ptr%r => ele%x%deta_ds  ! Old style
+case ('DETA_Y_DS');       a_ptr%r => ele%y%deta_ds  ! Old style
+case ('DETA_Z_DS');       a_ptr%r => ele%z%deta_ds  ! Old style
+
+case ('DETA_DS_A');       a_ptr%r => ele%a%deta_ds
+case ('DETA_DS_B');       a_ptr%r => ele%b%deta_ds
+case ('DETA_DS_X');       a_ptr%r => ele%x%deta_ds
+case ('DETA_DS_Y');       a_ptr%r => ele%y%deta_ds
+case ('DETA_DS_Z');       a_ptr%r => ele%z%deta_ds
 
 case ('DETA_DPZ_A');      a_ptr%r => ele%a%deta_dpz
 case ('DETA_DPZ_B');      a_ptr%r => ele%b%deta_dpz
@@ -794,13 +803,6 @@ endif
 ! Special cases.
 
 select case (a_name)
-! attrib_type = is_real$
-! attrib_type = is_logical$
-case ('MATRIX');                         a_ptr%r => ele%value(matrix$)
-case ('KICK0');                          a_ptr%r => ele%value(kick0$)
-case ('FLEXIBLE');                       a_ptr%r => ele%value(flexible$)
-case ('MODE_FLIP0');                     a_ptr%r => ele%value(mode_flip0$)
-case ('MODE_FLIP1');                     a_ptr%r => ele%value(mode_flip1$)
 case ('X_REF');                          a_ptr%r => ele%taylor(1)%ref
 case ('PX_REF');                         a_ptr%r => ele%taylor(2)%ref
 case ('Y_REF');                          a_ptr%r => ele%taylor(3)%ref
@@ -816,36 +818,15 @@ case ('FIELD_MASTER');                   a_ptr%l => ele%field_master
 case ('SCALE_MULTIPOLES');               a_ptr%l => ele%scale_multipoles
 case ('MULTIPOLES_ON');                  a_ptr%l => ele%multipoles_on
 case ('IS_ON');                          a_ptr%l => ele%is_on
-!  attrib_type = is_integer$
-case ('N_SLICE');                        a_ptr%r => ele%value(n_slice$)
-case ('MULTIPASS_REF_ENERGY');           a_ptr%r => ele%value(multipass_ref_energy$)
-case ('DIRECTION');                      a_ptr%r => ele%value(direction$)
-case ('N_CELL');                         a_ptr%r => ele%value(n_cell$)
-case ('IX_TO_BRANCH');                   a_ptr%r => ele%value(ix_to_branch$)
-case ('IX_TO_ELEMENT');                  a_ptr%r => ele%value(ix_to_element$)
-case ('NUM_STEPS');                      a_ptr%r => ele%value(num_steps$)
-case ('INTEGRATOR_ORDER');               a_ptr%r => ele%value(integrator_order$)
 !  attrib_type = is_switch$
 case ('APERTURE_AT');                    a_ptr%i => ele%aperture_at
 case ('APERTURE_TYPE');                  a_ptr%i => ele%aperture_type
-case ('COUPLER_AT');                     a_ptr%r => ele%value(coupler_at$)
 case ('CSR_METHOD');                     a_ptr%i => ele%csr_method
 case ('DEFAULT_TRACKING_SPECIES');       a_ptr%i => branch%param%default_tracking_species
 case ('FIELD_CALC');                     a_ptr%i => ele%field_calc
-case ('FRINGE_TYPE');                    a_ptr%r => ele%value(fringe_type$)
-case ('GEOMETRY');                       a_ptr%r => ele%value(geometry$)
-case ('LIVE_BRANCH');                    a_ptr%r => ele%value(live_branch$)
-case ('FRINGE_AT');                      a_ptr%r => ele%value(fringe_at$)
 case ('MAT6_CALC_METHOD');               a_ptr%i => ele%mat6_calc_method
-case ('MODE');                           a_ptr%r => ele%value(mode$)
-case ('ORIGIN_ELE_REF_PT');              a_ptr%r => ele%value(origin_ele_ref_pt$)
 case ('PARSER_MAKE_XFER_MATS');          a_ptr%l => branch%lat%parser_make_xfer_mats
 case ('PTC_INTEGRATION_TYPE');           a_ptr%i => ele%ptc_integration_type
-case ('PTC_FRINGE_GEOMETRY');            a_ptr%r => ele%value(ptc_fringe_geometry$)
-case ('PTC_FIELD_GEOMETRY');             a_ptr%r => ele%value(ptc_field_geometry$)
-case ('REF_ORBIT_FOLLOWS');              a_ptr%r => ele%value(ref_orbit_follows$)
-case ('REF_COORDS');                     a_ptr%r => ele%value(ref_coords$)
-case ('SCATTER_METHOD');                 a_ptr%r => ele%value(scatter_method$)
 case ('SPACE_CHARGE_METHOD');            a_ptr%i => ele%space_charge_method
 case ('SPIN_TRACKING_METHOD');           a_ptr%i => ele%spin_tracking_method
 case ('TRACKING_METHOD');                a_ptr%i => ele%tracking_method
