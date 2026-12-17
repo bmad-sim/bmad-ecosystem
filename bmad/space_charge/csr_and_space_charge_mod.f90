@@ -1533,7 +1533,7 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
 
   ! CSR-only kick (no space charge): each particle reads shared slice data and updates only its own vec(6).
   if (ele%csr_method == one_dim$ .and. ele%space_charge_method /= slice$) then
-    !$OMP parallel do default(none) shared(particle, csr, space_charge_com, global_com) private(ip, zp, i0, r1, r0)
+    !$OMP parallel do default(none) shared(particle, csr, space_charge_com, global_com) private(ip, zp, i0, r1, r0, beta0)
     do ip = 1, size(particle)
       if (particle(ip)%state /= alive$) cycle
       zp = particle(ip)%vec(5)
@@ -1545,6 +1545,10 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
         if (global_com%exit_on_error) call err_exit
       endif
       particle(ip)%vec(6) = particle(ip)%vec(6) + r0 * csr%slice(i0)%kick_csr + r1 * csr%slice(i0+1)%kick_csr
+      ! Must update beta and z due to the energy change
+      beta0 = particle(ip)%beta
+      call convert_pc_to ((1 + particle(ip)%vec(6)) * particle(ip)%p0c, particle(ip)%species, beta = particle(ip)%beta)
+      particle(ip)%vec(5) = particle(ip)%vec(5) * particle(ip)%beta / beta0
     enddo
     !$OMP end parallel do
 
@@ -1596,12 +1600,6 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
       p%vec(6) = p%vec(6) + r0 * csr%slice(i0)%kick_lsc + r1 * csr%slice(i0+1)%kick_lsc
     endif
 
-    ! Must update beta and z due to the energy change
-
-    beta0 = p%beta
-    call convert_pc_to ((1+p%vec(6))* p%p0c, p%species, beta = p%beta)
-    p%vec(5) = p%vec(5) * p%beta / beta0
-
     ! Transverse space charge. Like the beam-beam interaction but in this case the particles are going
     ! in the same direction longitudinally. In this case, the kicks due to the electric and magnetic fields
     ! tend to cancel instead of add as in the bbi case.
@@ -1635,6 +1633,12 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
     p%vec(2) = p%vec(2) + dpx
     p%vec(4) = p%vec(4) + dpy
     p%vec(6) = p%vec(6) + 0.5_rp * (dpx*p%vec(2) + dpy*p%vec(4))
+
+    ! Must update beta and z due to the energy change (CSR, longitudinal and transverse space charge kicks).
+
+    beta0 = p%beta
+    call convert_pc_to ((1+p%vec(6))* p%p0c, p%species, beta = p%beta)
+    p%vec(5) = p%vec(5) * p%beta / beta0
   endif
 
 

@@ -8,14 +8,14 @@ implicit none
 type (lat_struct), target :: lat
 type (branch_struct), pointer :: branch
 type (ele_struct), pointer :: ele0, ele, zele
-type (ele_struct) ele1, ele2a, ele2b, end_ele, ele2
+type (ele_struct) ele1, ele2a, ele2b, end_ele, ele2, slice1, slice2
 type (coord_struct), allocatable :: ref_orb(:)
 type (coord_struct) orb1, orb2a, orb2b, orb2c, orb2d
 type (coord_struct) start_orb, end_orb, end_orb2, orbit, split_orb, orb_out
 type (taylor_struct) t_map(6)
 type (em_field_struct) field
 
-real(rp) s0, s1, s2, s_end
+real(rp) s0, s1, s2, s_end, pc1, pc2
 real(rp) xmat_c(6,6), vec0_c(6), xmat_d(6,6), vec0_d(6), xmat(6,6), xmat2(6,6)
 
 integer i, j, idum, nargs, is, n_slice
@@ -375,6 +375,35 @@ call em_field_calc (ele, branch%param, 0.1_rp, orb1, .true., field)
 write (1, *)
 write (1, '(a, 3f14.8)') '"Field%E"  ABS  1e-12', field%e
 write (1, '(a, 3f14.8)') '"Field%B"  ABS  1e-12', field%b
+
+!------------------------------------------------
+! Test slice_test3.bmad: Ref energy and tracking through a partial slice of an lcavity super_slave (issue #2313).
+! Compare at s = 1.5 m in the unsplit cavity (branch 0) with the cavity split at s = 1 m (branch 1).
+
+call bmad_parser ('slice_test3.bmad', lat, .false.)
+
+branch => lat%branch(0)
+ele => branch%ele(1)
+call init_coord (orb1, ele = ele, element_end = upstream_end$)
+call create_element_slice (slice1, ele, 1.0_rp, 0.0_rp, branch%param, .true., .false., err, branch%ele(0))
+call track1 (orb1, slice1, branch%param, orb1)
+call create_element_slice (slice1, ele, 0.5_rp, 1.0_rp, branch%param, .false., .false., err, slice1)
+call track1 (orb1, slice1, branch%param, orb1)
+pc1 = (1 + orb1%vec(6)) * orb1%p0c
+
+branch => lat%branch(1)
+ele => branch%ele(3)   ! Second super_slave of the cavity.
+call init_coord (orb2a, ele = branch%ele(1), element_end = upstream_end$)
+call track1 (orb2a, branch%ele(1), branch%param, orb2a)
+call track1 (orb2a, branch%ele(2), branch%param, orb2a)
+call create_element_slice (slice2, ele, 0.5_rp, 0.0_rp, branch%param, .true., .false., err, branch%ele(2))
+call track1 (orb2a, slice2, branch%param, orb2a)
+pc2 = (1 + orb2a%vec(6)) * orb2a%p0c
+
+write (1, *)
+write (1, '(a, 2es22.12)') '"lcav-slice:p0c"  REL  1e-12', slice1%value(p0c$), slice2%value(p0c$)
+write (1, '(a, 2es22.12)') '"lcav-slice:pc"   REL  1e-12', pc1, pc2
+write (1, '(a, 2es22.12)') '"lcav-slice:dp0c" ABS  1e-4 ', slice2%value(p0c$) - slice1%value(p0c$), pc2 - pc1
 
 !------------------------------------------------
 
