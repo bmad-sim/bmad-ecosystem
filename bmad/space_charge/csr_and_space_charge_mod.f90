@@ -77,12 +77,12 @@ end type
 
 type csr_struct           ! Structurture for binning particle averages
   real(rp) gamma, gamma2        ! Relativistic gamma factor.
-  real(rp) rel_mass             ! m_particle / m_electron
   real(rp) beta                 ! Relativistic beta factor.
   real(rp) :: dz_slice = 0      ! Bin width
   real(rp) ds_track_step        ! True step size
   real(rp) s_kick               ! Kick point longitudinal location (element ref coords) from entrance end
   real(rp) s_chord_kick         ! Kick point along beam centroid line
+  real(rp) dL_s_kick            ! = dspline_len(0, s_chord_kick, kick element spline). Ls - L_chord up to the kick pt.
   real(rp) y_source             ! Height of source particle.
   real(rp) kick_factor          ! Coefficient to scale the kick
   real(rp) actual_track_step    ! ds_track_step scalled by Length_centroid_chord / Length_element ratio
@@ -275,7 +275,10 @@ do i = 0, n
     cycle
   endif
 
-  if (s_ele%key == match$) cycle  ! Match elements offsets are ignored so essentially they are like markers.
+  if (s_ele%key == match$) then  ! Match elements offsets are ignored so essentially they are like markers.
+    eleinfo%dL_s = 0
+    cycle
+  endif
 
   ! With a negative step length, %L_chord is negative
   parallel0 = (abs(modulo2(eleinfo%floor0%theta - theta_chord, pi)) < pi/2)
@@ -352,12 +355,12 @@ do i_step = 0, n_step
   e_tot = (1 - f1) * branch%ele(ele%ix_ele-1)%value(e_tot$) + f1 * ele%value(e_tot$)
   call convert_total_energy_to (e_tot, branch%param%particle, csr%gamma, beta = csr%beta)
   csr%gamma2 = csr%gamma**2
-  csr%rel_mass = mass_of(branch%param%particle) / m_electron 
 
   call csr_bin_particles (ele, bunch%particle, csr, err_flag); if (err_flag) return
 
   csr%s_kick = s0_step
   csr%s_chord_kick = s_ref_to_s_chord (s0_step, csr%eleinfo(ele%ix_ele))
+  csr%dL_s_kick = dspline_len(0.0_rp, csr%s_chord_kick, csr%eleinfo(ele%ix_ele)%spline)
   z = csr%s_chord_kick
   x = spline1(csr%eleinfo(ele%ix_ele)%spline, z)
   theta_chord = csr%eleinfo(ele%ix_ele)%theta_chord
@@ -795,7 +798,7 @@ else
   enddo
 endif
 
-! Note: classical_radius(species) already contains the factor of 1/rel_mass.
+! Note: classical_radius(species) already contains the factor of 1/mass. There is no separate mass factor.
 
 coef = csr%actual_track_step * classical_radius(csr%species) / &
                               (e_charge * abs(charge_of(csr%species)) * csr%gamma)
@@ -940,7 +943,7 @@ do
     ! L_z is the z-component from lat start to the kick point.
     Lz = (fk%r(1) - f0%r(1)) * sin(f0%theta) + (fk%r(3) - f0%r(3)) * cos(f0%theta) 
     ! Lsz0 is Ls from the lat start to the kick point
-    Lsz0 = dspline_len(0.0_rp, csr%s_chord_kick, csr%eleinfo(csr%ix_ele_kick)%spline) + csr%s_chord_kick
+    Lsz0 = csr%dL_s_kick + csr%s_chord_kick
     do i = 1, csr%ix_ele_kick - 1
       Lsz0 = Lsz0 + csr%eleinfo(i)%dL_s + csr%eleinfo(i)%L_chord
     enddo
@@ -1118,13 +1121,14 @@ else
   ! This is why pi/2 is used with modulo2 to make sure angles are in the range [-pi/2, pi/2]
   theta_L = csr_kick1_ptr%theta_L
   dL = dspline_len(s0, csr_einfo_s_ptr%L_chord, csr_einfo_s_ptr%spline, modulo2(theta_L-csr_einfo_s_ptr%theta_chord, pi/2))
+  ! For whole elements and for the kick element part, the quadrature in dspline_len has been done beforehand.
   do i = csr_kick1_ptr%ix_ele_source+1, csr_csr_ptr%ix_ele_kick-1
     ce => csr_csr_ptr%eleinfo(i)
     if (ce%ele%key == match$) cycle  ! Match elements are adjusted to give zero displacement.
-    dL = dL + dspline_len(0.0_rp, ce%L_chord, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2))
+    dL = dL + dspline_len(0.0_rp, ce%L_chord, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2), ce%dL_s)
   enddo
   ce => csr_csr_ptr%eleinfo(csr_csr_ptr%ix_ele_kick)
-  dL = dL + dspline_len(0.0_rp, s1, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2))
+  dL = dL + dspline_len(0.0_rp, s1, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2), csr_csr_ptr%dL_s_kick)
   ! theta_L is a true angle so use the angle, atan(x'), of the spline tangent.
   csr_kick1_ptr%theta_sl = modulo2((atan(spline1(csr_einfo_s_ptr%spline, s0, 1)) + csr_einfo_s_ptr%theta_chord) - theta_L, pi/2)
   csr_kick1_ptr%theta_lk = modulo2(theta_L - (atan(spline1(ce%spline, s1, 1)) + ce%theta_chord), pi/2)
@@ -1199,7 +1203,7 @@ if (ele%space_charge_method /= slice$) return
 
 n_bin = space_charge_com%n_bin
 
-! Note: classical_radius(species) already contains the factor of 1/rel_mass.
+! Note: classical_radius(species) already contains the factor of 1/mass. There is no separate mass factor.
 factor = csr%kick_factor * csr%actual_track_step * classical_radius(csr%species) / &
                               (e_charge * abs(charge_of(csr%species)) * csr%gamma)
 
@@ -1736,7 +1740,7 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
     ! in the same direction longitudinally. In this case, the kicks due to the electric and magnetic fields
     ! tend to cancel instead of add as in the bbi case.
 
-    ! Note: classical_radius(species) already contains the factor of 1/rel_mass.
+    ! Note: classical_radius(species) already contains the factor of 1/mass. There is no separate mass factor.
     f0 = csr%kick_factor * csr%actual_track_step * classical_radius(csr%species) / (twopi * &
              csr%dz_slice * e_charge * abs(charge_of(p%species)) * (1 + p%vec(6)) * csr%gamma**3)
 
@@ -1909,19 +1913,21 @@ end subroutine apply_fft_3d_kicks
 !   spline      -- spline_struct: Spline of x-position as a function of s.
 !   dtheta_ref  -- real(rp), optional: angle to rotate the reference line from the centroid chord.
 !                    Default is 0.
+!   dlen0       -- real(rp), optional: The value of dspline_len(s_chord0, s_chord1, spline), that is, with
+!                    dtheta_ref = 0, if already known. EG: %dL_s of an element. If present, the quadrature is skipped.
 !
 ! Output:
 !   dlen -- real(rp): L_spline - L_projection
 !-
 
-function dspline_len (s_chord0, s_chord1, spline, dtheta_ref) result (dlen)
+function dspline_len (s_chord0, s_chord1, spline, dtheta_ref, dlen0) result (dlen)
 
 implicit none
 
 type (spline_struct) spline
 
 real(rp) s_chord0, s_chord1, dlen
-real(rp), optional :: dtheta_ref
+real(rp), optional :: dtheta_ref, dlen0
 real(rp) s_mid, ds, xp, dth
 real(rp), parameter :: gl_x(4) = [-0.8611363115940526_rp, -0.3399810435848563_rp, 0.3399810435848563_rp, 0.8611363115940526_rp]
 real(rp), parameter :: gl_w(4) = [ 0.3478548451374538_rp,  0.6521451548625461_rp, 0.6521451548625461_rp, 0.3478548451374538_rp]
@@ -1929,15 +1935,19 @@ integer i
 
 !
 
-s_mid = (s_chord0 + s_chord1) / 2
 ds = s_chord1 - s_chord0
 
-dlen = 0
-do i = 1, 4
-  xp = spline1(spline, s_mid + gl_x(i) * ds / 2, 1)
-  dlen = dlen + gl_w(i) * xp**2 / (1 + sqrt(1 + xp**2))
-enddo
-dlen = dlen * ds / 2
+if (present(dlen0)) then
+  dlen = dlen0
+else
+  s_mid = (s_chord0 + s_chord1) / 2
+  dlen = 0
+  do i = 1, 4
+    xp = spline1(spline, s_mid + gl_x(i) * ds / 2, 1)
+    dlen = dlen + gl_w(i) * xp**2 / (1 + sqrt(1 + xp**2))
+  enddo
+  dlen = dlen * ds / 2
+endif
 
 if (present(dtheta_ref)) then
   dth = dtheta_ref
@@ -1956,6 +1966,7 @@ end function dspline_len
 !
 ! For a bend, s_chord is the chord coordinate where the centroid spline crosses the plane that is 
 ! normal to the reference orbit at s_ref. This is solved for using Newton's method.
+! If Newton's method fails, a warning is issued and the linear estimate s_ref * L_chord / L_element is used.
 !
 ! Input:
 !   s_ref     -- real(rp): s-position along element ref coords.
@@ -1973,14 +1984,17 @@ type (csr_ele_info_struct), target :: eleinfo
 type (ele_struct), pointer :: ele
 type (floor_position_struct) local, ref
 
-real(rp) s_ref, s_chord, g, x, xp, c, sn, t_vec(2), dr(2), f, df, ds
+real(rp) s_ref, s_chord, s_linear, g, x, xp, c, sn, t_vec(2), dr0(2), dr(2), f, df, ds
 integer i
+
+character(*), parameter :: r_name = 's_ref_to_s_chord'
 
 !
 
 ele => eleinfo%ele
 g = ele%value(g$)
-s_chord = s_ref * eleinfo%L_chord /ele%value(l$)
+s_linear = s_ref * eleinfo%L_chord /ele%value(l$)
+s_chord = s_linear
 
 ! The ends are handled exactly since I_csr checks for s_chord == 0.
 
@@ -1994,17 +2008,34 @@ elseif ((ele%key == sbend$ .or. ele%key == rf_bend$) .and. abs(g) > 1d-5) then
   t_vec = [sin(ref%theta), cos(ref%theta)]  ! Reference orbit direction in the (x, z) floor plane.
   c = cos(eleinfo%theta_chord)
   sn = sin(eleinfo%theta_chord)
+  ! Subtract the floor coordinates, which can be large, once outside the loop so that roundoff does not
+  ! limit how small the Newton steps can get.
+  dr0 = [eleinfo%floor0%r(1) - ref%r(1), eleinfo%floor0%r(3) - ref%r(3)]
+  ds = 0
 
   do i = 1, 20
     x = spline1(eleinfo%spline, s_chord)
     xp = spline1(eleinfo%spline, s_chord, 1)
-    dr = [x*c + s_chord*sn, -x*sn + s_chord*c] + [eleinfo%floor0%r(1), eleinfo%floor0%r(3)] - [ref%r(1), ref%r(3)]
+    dr = [x*c + s_chord*sn, -x*sn + s_chord*c] + dr0
     f = dot_product(dr, t_vec)
+    ! df = sqrt(1 + x'^2) * cos(angle between centroid and reference orbit). This is near 1 unless something is very wrong.
     df = dot_product([xp*c + sn, -xp*sn + c], t_vec)
+    if (abs(df) < 1d-3) exit
     ds = -f / df
     s_chord = s_chord + ds
     if (abs(ds) < 1d-14 * abs(eleinfo%L_chord) + 1d-15) exit
   enddo
+
+  ! Use a looser tolerance here in case roundoff kept the last step above the tolerance used in the loop.
+  ! Also check that the solution is within the element.
+
+  if (abs(df) < 1d-3 .or. abs(ds) > 1d-10 * abs(eleinfo%L_chord) + 1d-12 .or. &
+                      s_chord / eleinfo%L_chord < -1d-6 .or. s_chord / eleinfo%L_chord > 1 + 1d-6) then
+    call out_io (s_warn$, r_name, 'CANNOT FIND WHERE THE BEAM CENTROID CROSSES THE PLANE NORMAL TO THE REFERENCE ORBIT', &
+                                  'AT S = \es12.4\ (FROM THE ENTRANCE END) IN ELEMENT: ' // ele_full_name(ele), &
+                                  'A LINEAR ESTIMATE FOR THE KICK POINT WILL BE USED INSTEAD.', r_array = [s_ref])
+    s_chord = s_linear
+  endif
 endif
 
 end function s_ref_to_s_chord
