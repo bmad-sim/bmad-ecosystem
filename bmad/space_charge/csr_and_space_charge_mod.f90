@@ -29,7 +29,17 @@ type csr_ele_info_struct
   real(rp) theta_chord                         ! Reference angle of chord in z-x plane
   real(rp) L_chord                             ! Chord Length. Negative if bunch moves backwards in element.
   real(rp) dL_s                                ! L_s(of element) - L_chord
+  logical :: large_angle = .false.             ! Centroid end angle beyond csr_spline_theta_max? See csr_spline_slope.
 end type
+
+! Beyond this angle between the centroid direction at an element end and the centroid chord, the spline
+! end slope is not tan(angle). See csr_spline_slope. If changed, also change the warning in csr_large_angle_warn.
+
+real(rp), parameter, private :: csr_spline_theta_max = pi / 6
+
+! Elements already warned about in csr_large_angle_warn. Used so the warning is only issued once per element.
+
+character(60), allocatable, private :: csr_large_angle_warned(:)
 
 type csr_bunch_slice_struct  ! Structure for a single particle bin.
   real(rp) :: x0 = 0, y0 = 0 ! Transverse center of the particle distrubution
@@ -85,7 +95,7 @@ type csr_struct           ! Structurture for binning particle averages
   real(rp) dL_s_kick            ! = dspline_len(0, s_chord_kick, kick element spline). Ls - L_chord up to the kick pt.
   real(rp) y_source             ! Height of source particle.
   real(rp) kick_factor          ! Coefficient to scale the kick
-  real(rp) actual_track_step    ! ds_track_step scalled by Length_centroid_chord / Length_element ratio
+  real(rp) actual_track_step    ! ds_track_step scaled by Length_centroid_orbit / Length_element ratio
   real(rp) x0_bunch, y0_bunch   ! Bunch centroid
   type(floor_position_struct) floor_k   ! Floor coords at kick point
   integer species                       ! Particle type
@@ -105,6 +115,8 @@ type (csr_struct), pointer, private :: csr_csr_ptr
 type (csr_ele_info_struct), pointer, private :: csr_einfo_s_ptr
 real(rp), pointer, private :: csr_dr_match_ptr(:)
 !$OMP THREADPRIVATE(csr_kick1_ptr, csr_csr_ptr, csr_einfo_s_ptr, csr_dr_match_ptr)
+
+private csr_spline_slope, csr_large_angle_warn
 
 contains
 
@@ -298,17 +310,12 @@ do i = 0, n
     eleinfo%theta_chord = theta_chord + pi
   endif
 
-  ! The spline end slopes are x' = tan(theta) so that the spline matches the centroid direction at the element ends
-  ! and the centroid curve has no kinks at element boundaries.
-  ! A cubic is a poor fit to the centroid orbit if the orbit bends by more than about 90 degrees in one element.
+  ! The spline end slopes are x' = tan(theta), except for large angles, so that the spline matches the centroid
+  ! direction at the element ends and the centroid curve has no kinks at element boundaries. See csr_spline_slope.
+  ! %large_angle is used to issue a warning if the element is used in the calculation. See s_source_calc.
 
-  if (i == ele%ix_ele .and. max(abs(theta0), abs(theta1)) > pi/4) then
-    call out_io (s_warn$, r_name, 'THE BEAM CENTROID ORBIT BENDS BY MORE THAN ABOUT 90 DEGREES IN ELEMENT: ' // ele_full_name(ele), &
-                                  'CSR AND SLICE SPACE CHARGE TRACKING USE A CUBIC SPLINE FIT FOR THE CENTROID ORBIT IN EACH ELEMENT', &
-                                  'WHICH WILL BE INACCURATE HERE. CONSIDER SPLITTING THIS ELEMENT.')
-  endif
-
-  eleinfo%spline = create_a_spline ([0.0_rp, 0.0_rp], [eleinfo%L_chord, 0.0_rp], tan(theta0), tan(theta1))
+  eleinfo%large_angle = (max(abs(theta0), abs(theta1)) > csr_spline_theta_max)
+  eleinfo%spline = create_a_spline ([0.0_rp, 0.0_rp], [eleinfo%L_chord, 0.0_rp], csr_spline_slope(theta0), csr_spline_slope(theta1))
   eleinfo%dL_s = dspline_len(0.0_rp, eleinfo%L_chord, eleinfo%spline)
 enddo
 
@@ -328,7 +335,10 @@ endif
 
 csr%species = bunch%particle(1)%species
 csr%ix_ele_kick = ele%ix_ele
-csr%actual_track_step = csr%ds_track_step * (csr%eleinfo(ele%ix_ele)%L_chord / ele%value(l$))
+! The kicks are per unit length along the centroid orbit. So the step length is scaled by the ratio of the
+! centroid orbit length (as given by the spline) to the element length.
+csr%actual_track_step = csr%ds_track_step * &
+            ((csr%eleinfo(ele%ix_ele)%L_chord + csr%eleinfo(ele%ix_ele)%dL_s) / ele%value(l$))
 
 call save_a_bunch_step (ele, bunch, bunch_track, s_start)
 
@@ -896,9 +906,11 @@ end subroutine csr_bin_kicks
 !   kick1         -- csr_kick1_struct:
 !   err_flag      -- logical: Set True if there is an error. Untouched otherwise.
 !   dr_match(3)   -- real(rp): Discontinuity factor if there is a match element between source and kick elements.
-!   source_ahead  -- logical, optional: Set True if the source point is downstream of the element containing the kick point.
+!   source_ahead  -- logical, optional: Set True if the source point is to be ignored. This is the case if the source
+!                      point is ahead of the kick point and outside of the kick element for CSR (csr%y_source = 0). For image
+!                      charges this is the case if the source point is beyond the downstream elements where csr%eleinfo
+!                      has been computed, beyond a floor_shift element, or beyond where the centroid is lost.
 !                      In this case the source point is not computed and kick1 does not hold a valid source geometry.
-!                      The caller should ignore this source point.
 !-
 
 function s_source_calc (kick1, csr, err_flag, dr_match, source_ahead) result (s_source)
@@ -915,8 +927,8 @@ real(rp) a, b, c, dz, s_source, beta2, L0, Lz, ds_source
 real(rp) z0, z1, sz_kick, sz0, Lsz0, ddz0, ddz1
 real(rp), target :: dr_match(3)
 
-integer i, last_step, status
-logical err_flag
+integer i, ix, last_step, status
+logical err_flag, ignore
 logical, optional :: source_ahead
 
 character(*), parameter :: r_name = 's_source_calc'
@@ -940,6 +952,14 @@ do
 
   einfo_s => csr%eleinfo(kick1%ix_ele_source)
   csr_einfo_s_ptr => einfo_s
+
+  ! Every element that the source point search passes through is used in the calculation.
+  ! Reset %large_angle so that the list of warned elements is only checked once per call to track1_bunch_csr.
+
+  if (einfo_s%large_angle) then
+    call csr_large_angle_warn (einfo_s%ele)
+    einfo_s%large_angle = .false.
+  endif
 
   ! If at beginning of lattice assume an infinite drift.
   ! s_source will be negative
@@ -1019,27 +1039,51 @@ do
     einfo_s => csr%eleinfo(kick1%ix_ele_source)
     csr_einfo_s_ptr => einfo_s
     if (einfo_s%ele%key == match$) then
-      dr_match = einfo_s%floor1%r - einfo_s%floor0%r ! discontinuity in x.
+      ! Upstream of a match element, positions are shifted to remove the orbit discontinuity.
+      ! There is no shift for (image charge) source points between the kick element and a downstream match element.
+      if (kick1%ix_ele_source < csr%ix_ele_kick) then
+        dr_match = einfo_s%floor1%r - einfo_s%floor0%r ! discontinuity in x.
+      else
+        dr_match = 0
+      endif
       kick1%ix_ele_source = kick1%ix_ele_source - 1
     endif
 
     cycle
   endif
 
+  ! The source point is downstream of this element.
+  ! A CSR source point ahead of the kick point is ignored. For image charges, the downstream elements
+  ! (where csr%eleinfo has been computed) are searched. The search stops at a floor_shift element and where
+  ! the centroid is lost.
+
   if (ddz0 > 0 .and. ddz1 > 0) then
-    if (kick1%ix_ele_source == csr%ix_ele_kick) then  ! Source ahead of kick pt => ignore.
-      if (present(source_ahead)) source_ahead = .true.
-      return
+    ix = kick1%ix_ele_source + 1
+    if (ix <= ubound(csr%eleinfo, 1)) then
+      if (csr%eleinfo(ix)%ele%key == match$) ix = ix + 1
     endif
+
+    if (kick1%ix_ele_source >= csr%ix_ele_kick) then
+      ignore = (csr%y_source == 0 .or. ix > ubound(csr%eleinfo, 1))
+      if (.not. ignore) ignore = (csr%eleinfo(ix)%ele%key == floor_shift$ .or. csr%eleinfo(ix)%orbit1%state /= alive$)
+      if (ignore) then
+        if (present(source_ahead)) source_ahead = .true.
+        return
+      endif
+    endif
+
     if (last_step == -1) exit      ! Round off error can cause problems
     last_step = 1
-    kick1%ix_ele_source = kick1%ix_ele_source + 1
 
-    if (csr%eleinfo(kick1%ix_ele_source)%ele%key == match$) then
-      dr_match = 0
-      kick1%ix_ele_source = kick1%ix_ele_source + 1
+    if (ix == kick1%ix_ele_source + 2) then  ! Stepped over a match element.
+      if (ix-1 < csr%ix_ele_kick) then
+        dr_match = 0
+      else
+        dr_match = -(csr%eleinfo(ix-1)%floor1%r - csr%eleinfo(ix-1)%floor0%r)
+      endif
     endif
 
+    kick1%ix_ele_source = ix
     cycle
   endif
 
@@ -1088,7 +1132,7 @@ implicit none
 type (csr_ele_info_struct), pointer :: ce
 real(rp), intent(in) :: s_chord_source
 real(rp) ddz_this, x, z, c, s, dtheta_L
-real(rp) s0, s1, ds, theta_L, dL
+real(rp) s0, s1, ds, theta_L, dL, Ls
 
 integer status
 integer i
@@ -1125,6 +1169,24 @@ if (csr_kick1_ptr%ix_ele_source == csr_csr_ptr%ix_ele_kick) then
   if (ds < 0) dL = dL - 2 * sqrt(csr_kick1_ptr%L_vec(1)**2 + csr_kick1_ptr%L_vec(3)**2)
   csr_kick1_ptr%theta_sl = atan(spline1(csr_einfo_s_ptr%spline, s0, 1)) - dtheta_L
   csr_kick1_ptr%theta_lk = dtheta_L - atan(spline1(csr_einfo_s_ptr%spline, s1, 1))
+
+elseif (csr_kick1_ptr%ix_ele_source > csr_csr_ptr%ix_ele_kick) then
+  ! Image charge source pt in an element downstream of the kick element. See s_source_calc.
+  ! Ls is negative and is minus the length of the centroid orbit from the kick pt to the source pt.
+  ! L is always positive. Here L is the length in the horizontal plane. The y_source correction is applied below.
+  ! The kick element orbit length from the kick pt to the element end is (L_chord + dL_s) - (s1 + dL_s_kick).
+  ce => csr_csr_ptr%eleinfo(csr_csr_ptr%ix_ele_kick)
+  Ls = (s1 + csr_csr_ptr%dL_s_kick) - (ce%L_chord + ce%dL_s)
+  do i = csr_csr_ptr%ix_ele_kick+1, csr_kick1_ptr%ix_ele_source-1
+    if (csr_csr_ptr%eleinfo(i)%ele%key == match$) cycle  ! Match elements are adjusted to give zero displacement.
+    Ls = Ls - (csr_csr_ptr%eleinfo(i)%L_chord + csr_csr_ptr%eleinfo(i)%dL_s)
+  enddo
+  Ls = Ls - (s0 + dspline_len(0.0_rp, s0, csr_einfo_s_ptr%spline))
+  dL = Ls - sqrt(csr_kick1_ptr%L_vec(1)**2 + csr_kick1_ptr%L_vec(3)**2)
+  ! theta_L is reversed (off by pi) since the L vector points against the direction of motion.
+  theta_L = csr_kick1_ptr%theta_L
+  csr_kick1_ptr%theta_sl = modulo2((atan(spline1(csr_einfo_s_ptr%spline, s0, 1)) + csr_einfo_s_ptr%theta_chord) - theta_L, pi/2)
+  csr_kick1_ptr%theta_lk = modulo2(theta_L - (atan(spline1(ce%spline, s1, 1)) + ce%theta_chord), pi/2)
 
 else
   ! theta_L is reversed (off by pi) if the L vector points against the direction of motion.
@@ -1965,6 +2027,89 @@ if (present(dtheta_ref)) then
 endif
 
 end function dspline_len
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Function csr_spline_slope (theta) result (slope)
+!
+! Routine to calculate the slope at an end of the centroid spline of an element given the angle theta
+! between the centroid direction and the centroid chord at that end.
+!
+! For |theta| <= csr_spline_theta_max, slope = tan(theta) so that the spline matches the centroid direction.
+! For larger |theta|, a single cubic is a poor fit to the centroid orbit whatever the end slopes are and, compared
+! to a heavily split element, tan(theta) gives worse results than a slope that grows linearly with theta.
+! Also tan(theta) diverges as |theta| -> pi/2. So beyond csr_spline_theta_max, the slope grows linearly with theta,
+! continuous with tan(theta) at csr_spline_theta_max.
+!
+! Input:
+!   theta   -- real(rp): Angle between the centroid direction and the chord. In the range [-pi/2, pi/2].
+!
+! Output:
+!   slope   -- real(rp): Spline slope dx/ds.
+!-
+
+function csr_spline_slope (theta) result (slope)
+
+implicit none
+
+real(rp) theta, slope
+
+!
+
+if (abs(theta) <= csr_spline_theta_max) then
+  slope = tan(theta)
+else
+  slope = sign(tan(csr_spline_theta_max) + (abs(theta) - csr_spline_theta_max), theta)
+endif
+
+end function csr_spline_slope
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Subroutine csr_large_angle_warn (ele)
+!
+! Routine to issue a warning that the centroid spline for an element is inaccurate since the centroid direction
+! at an end of the element is more than csr_spline_theta_max from the centroid chord.
+! The warning is only issued once for each element.
+!
+! Input:
+!   ele     -- ele_struct: Element to warn about.
+!-
+
+subroutine csr_large_angle_warn (ele)
+
+implicit none
+
+type (ele_struct) ele
+character(60) id
+logical warn
+character(*), parameter :: r_name = 'csr_large_angle_warn'
+
+! Identify the element by name and lattice location.
+
+id = trim(ele%name) // ' ' // ele_loc_name(ele)
+warn = .false.
+
+!$OMP CRITICAL (csr_large_angle_warn_list)
+if (.not. allocated(csr_large_angle_warned)) allocate (csr_large_angle_warned(0))
+if (.not. any(csr_large_angle_warned == id)) then
+  csr_large_angle_warned = [csr_large_angle_warned, id]
+  warn = .true.
+endif
+!$OMP END CRITICAL (csr_large_angle_warn_list)
+
+if (.not. warn) return
+
+call out_io (s_warn$, r_name, 'THE BEAM CENTROID DIRECTION AT AN END OF ELEMENT: ' // ele_full_name(ele), &
+      'IS MORE THAN 30 DEGREES FROM THE CHORD JOINING THE CENTROID END POINTS. EG: A BEND OF MORE THAN ABOUT 60 DEGREES.', &
+      'THE CUBIC SPLINE FIT TO THE CENTROID ORBIT USED BY THE 1D CSR AND SLICE SPACE CHARGE CALCULATIONS', &
+      'WILL BE INACCURATE HERE. CONSIDER SPLITTING THIS ELEMENT. (THIS WARNING IS ONLY GIVEN ONCE FOR EACH ELEMENT.)')
+
+end subroutine csr_large_angle_warn
 
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
