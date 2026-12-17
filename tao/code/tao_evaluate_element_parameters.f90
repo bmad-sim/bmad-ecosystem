@@ -7,6 +7,11 @@
 ! or to evaluate at the middle of the element
 !     <universe>@ele_mid::{<ele_class>}::<ele_name_or_num>[<parameter>]{|<component>}
 ! Note: size(values) can be zero without an error.
+!
+! If the element list matches both a super_lord or multipass_lord and its slaves, the slaves are dropped so 
+! that each physical element is counted once. For example, if bend B has a marker superimposed in its middle,
+! "ele::b*[angle]" matches B along with its super_slaves B#1 and B#2. Only B will be used. If the lord
+! is not matched, the slaves are kept. For example, "ele::b#*[angle]" will return the angles of B#1 and B#2.
 ! 
 ! Input:
 !   param_name      -- character(*): parameter name.
@@ -49,7 +54,8 @@ integer i, j, ix, num, ix1, ios, n_tot, ix_start, where
 
 logical err, valid, use_dflt_ele
 logical :: print_err
-logical, allocatable :: this_u(:)
+logical, allocatable :: this_u(:), in_list(:)
+integer, allocatable :: ix_offset(:)
 
 !
 
@@ -145,6 +151,7 @@ else
     u => s%u(i)
     call tao_locate_elements (class_ele, u%ix_uni, eles, err)
     if (err) return
+    call drop_slaves_of_listed_lords(eles)
     call re_allocate (values, n_tot + size(eles))
     if (present(info)) call tao_re_allocate_expression_info(info, n_tot+size(eles))
 
@@ -158,6 +165,91 @@ endif
 
 !-------------------------------------------------------------------------------
 contains
+
+! Remove from eles(:) any super_slave or multipass_slave element that has a super_lord or multipass_lord
+! (possibly indirectly, EG: multipass_lord -> super_lord -> super_slave) that is also in eles(:).
+! This prevents double counting when, for example, summing over element parameters.
+
+subroutine drop_slaves_of_listed_lords(eles)
+
+type (ele_pointer_struct), allocatable :: eles(:)
+type (lat_struct), pointer :: lat
+integer ib, j, n
+logical has_slave
+
+!
+
+has_slave = .false.
+do j = 1, size(eles)
+  if (eles(j)%ele%slave_status == super_slave$ .or. eles(j)%ele%slave_status == multipass_slave$) has_slave = .true.
+enddo
+if (.not. has_slave) return
+
+lat => eles(1)%ele%branch%lat
+call re_allocate (ix_offset, ubound(lat%branch, 1)+1, .false.)
+n = 0
+do ib = 0, ubound(lat%branch, 1)
+  ix_offset(ib+1) = n
+  n = n + lat%branch(ib)%n_ele_max + 1
+enddo
+
+call re_allocate (in_list, n, .false.)
+in_list = .false.
+do j = 1, size(eles)
+  in_list(ele_key(eles(j)%ele)) = .true.
+enddo
+
+n = 0
+do j = 1, size(eles)
+  if (has_listed_ancestor(eles(j)%ele)) cycle
+  n = n + 1
+  eles(n) = eles(j)
+enddo
+
+if (n < size(eles)) eles = eles(1:n)
+
+end subroutine drop_slaves_of_listed_lords
+
+!-------------------------------------------------------------------------------
+! Index of ele in the in_list(:) array.
+
+function ele_key(ele) result (ix)
+type (ele_struct) ele
+integer ix
+ix = ix_offset(ele%ix_branch+1) + ele%ix_ele + 1
+end function ele_key
+
+!-------------------------------------------------------------------------------
+! Is any super_lord or multipass_lord ancestor of ele in in_list(:)?
+
+recursive function has_listed_ancestor(ele) result (found)
+
+type (ele_struct) ele
+type (ele_struct), pointer :: lord
+integer i
+logical found
+
+!
+
+found = .false.
+if (ele%slave_status /= super_slave$ .and. ele%slave_status /= multipass_slave$) return
+
+do i = 1, ele%n_lord
+  lord => pointer_to_lord(ele, i)
+  if (lord%lord_status /= super_lord$ .and. lord%lord_status /= multipass_lord$) cycle
+  if (in_list(ele_key(lord))) then
+    found = .true.
+    return
+  endif
+  if (has_listed_ancestor(lord)) then
+    found = .true.
+    return
+  endif
+enddo
+
+end function has_listed_ancestor
+
+!-------------------------------------------------------------------------------
 
 subroutine evaluate_this_parameter(ele, parameter, component, where, u, n_tot, values, err)
 

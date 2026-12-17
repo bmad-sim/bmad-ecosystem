@@ -60,6 +60,9 @@ q4: quad, L = 0.1, superimpose, ref = p3, offset = .2, k1 = 0.004
 q5: quad, L = 0.1, superimpose, ref = p4, offset = -.2, k1 = 0.005
 q6: quad, L = 0.1, superimpose, ref = p4, offset = .2, k1 = 0.006
 
+! Splits b1 into super_slaves. Used to check that ele:: sums do not double count lords and slaves (#1974).
+b1_mid: marker, superimpose, ref = b1
+
 lat: line = (chicane)
 
 use, lat
