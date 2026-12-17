@@ -265,6 +265,7 @@ do i = 0, n
 
   ! An element with a negative step length (EG off-center beam in a patch which just has an x-pitch), can
   ! have floor%theta and theta_chord 180 degress off. Hence, restrict theta0 & theta1 to be within [-pi/2,pi/2]
+  ! In this case, theta_chord is rotated by pi below.
   theta0 = modulo2(eleinfo%floor0%theta - theta_chord, pi/2)
   theta1 = modulo2(eleinfo%floor1%theta - theta_chord, pi/2)
   eleinfo%L_chord = sqrt((eleinfo%floor1%r(1)-eleinfo%floor0%r(1))**2 + (eleinfo%floor1%r(3)-eleinfo%floor0%r(3))**2)
@@ -284,11 +285,31 @@ do i = 0, n
     if (global_com%exit_on_error) call err_exit
     return
   endif
-  if (.not. parallel0) eleinfo%L_chord = -eleinfo%L_chord
+  ! When the centroid takes a backstep, also rotate the chord frame by pi so that the frame s-axis points along
+  ! the direction of motion. Then s = %L_chord (negative) maps to the exit point, and the direction of motion at a
+  ! point on the spline is %theta_chord + x' as in a forward element. theta0 and theta1 are unchanged by
+  ! the rotation since modulo2 above uses a period of pi.
+
+  if (.not. parallel0) then
+    eleinfo%L_chord = -eleinfo%L_chord
+    eleinfo%theta_chord = theta_chord + pi
+  endif
 
   eleinfo%spline = create_a_spline ([0.0_rp, 0.0_rp], [eleinfo%L_chord, 0.0_rp], theta0, theta1)
   eleinfo%dL_s = dspline_len(0.0_rp, eleinfo%L_chord, eleinfo%spline)
 enddo
+
+! The 1-dim CSR and slice space charge calculations assume that the centroid moves forward through
+! the element where the kick is applied. An element where the centroid takes a backstep (EG an off-center beam
+! in a patch with a pitch) is treated like a zero length element.
+
+if (csr%eleinfo(ele%ix_ele)%L_chord < 0) then
+  call out_io (s_warn$, r_name, 'BEAM CENTROID TAKES A BACKSTEP THROUGH ELEMENT: ' // ele_full_name(ele), &
+                                'NO CSR OR SPACE CHARGE KICKS WILL BE APPLIED IN THIS ELEMENT.')
+  call track1_bunch_hom (bunch, ele)
+  err = .false.
+  return
+endif
 
 !
 
@@ -710,7 +731,7 @@ type (csr_kick1_struct), pointer :: kick1
 real(rp) ds_kick_pt, coef, dr_match(3)
 
 integer i, n_bin, m_fft
-logical err_flag
+logical err_flag, source_ahead
 
 ! Contiguous arrays for vectorized convolution
 real(rp), allocatable :: I_int_arr(:), edge_dcharge_arr(:), image_kick_arr(:), charge_arr(:)
@@ -740,10 +761,15 @@ if (csr%y_source == 0) then
       kick1%ix_ele_source = csr%kick1(i-1)%ix_ele_source
     endif
 
-    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, dr_match)
+    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, dr_match, source_ahead)
     if (err_flag) return
-    call I_csr (kick1, i, csr, err_flag)
-    if (err_flag) return
+    if (source_ahead) then
+      kick1%I_csr = 0
+      kick1%I_int_csr = 0
+    else
+      call I_csr (kick1, i, csr, err_flag)
+      if (err_flag) return
+    endif
   enddo
 
 else
@@ -759,9 +785,13 @@ else
       kick1%ix_ele_source = csr%kick1(i-1)%ix_ele_source
     endif
 
-    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, dr_match)
+    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, dr_match, source_ahead)
     if (err_flag) return
-    call image_charge_kick_calc (kick1, csr)
+    if (source_ahead) then
+      kick1%image_kick_csr = 0
+    else
+      call image_charge_kick_calc (kick1, csr)
+    endif
   enddo
 endif
 
@@ -839,7 +869,7 @@ end subroutine csr_bin_kicks
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
 !+
-! Function s_source_calc (kick1, csr, err_flag, dr_match) result (s_source)
+! Function s_source_calc (kick1, csr, err_flag, dr_match, source_ahead) result (s_source)
 !
 ! Routine to calculate the distance between source and kick points.
 !
@@ -853,9 +883,12 @@ end subroutine csr_bin_kicks
 !   kick1         -- csr_kick1_struct:
 !   err_flag      -- logical: Set True if there is an error. Untouched otherwise.
 !   dr_match(3)   -- real(rp): Discontinuity factor if there is a match element between source and kick elements.
+!   source_ahead  -- logical, optional: Set True if the source point is downstream of the element containing the kick point.
+!                      In this case the source point is not computed and kick1 does not hold a valid source geometry.
+!                      The caller should ignore this source point.
 !-
 
-function s_source_calc (kick1, csr, err_flag, dr_match) result (s_source)
+function s_source_calc (kick1, csr, err_flag, dr_match, source_ahead) result (s_source)
 
 implicit none
 
@@ -871,6 +904,7 @@ real(rp), target :: dr_match(3)
 
 integer i, last_step, status
 logical err_flag
+logical, optional :: source_ahead
 
 character(*), parameter :: r_name = 's_source_calc'
 
@@ -881,6 +915,7 @@ dz = kick1%dz_particles   ! Target distance.
 beta2 = csr%beta**2
 last_step = 0
 s_source = 0        ! To prevent uninitalized complaints from the compiler.
+if (present(source_ahead)) source_ahead = .false.
 
 ! Set state for the ddz_calc_csr callback (see module header). kick1, csr, dr_match have fixed
 ! addresses; einfo_s is a pointer that is reassigned below so csr_einfo_s_ptr is reset after each.
@@ -979,7 +1014,10 @@ do
   endif
 
   if (ddz0 > 0 .and. ddz1 > 0) then
-    if (kick1%ix_ele_source == csr%ix_ele_kick) return  ! Source ahead of kick pt => ignore.
+    if (kick1%ix_ele_source == csr%ix_ele_kick) then  ! Source ahead of kick pt => ignore.
+      if (present(source_ahead)) source_ahead = .true.
+      return
+    endif
     if (last_step == -1) exit      ! Round off error can cause problems
     last_step = 1
     kick1%ix_ele_source = kick1%ix_ele_source + 1
@@ -998,6 +1036,7 @@ do
   ! is not, in general, at the returned root so reevaluate at the root.
 
   s_source = super_zbrent (ddz_calc_csr, 0.0_rp, einfo_s%L_chord, 1e-12_rp, 1e-8_rp, status)
+  if (status /= 0) exit   ! Root finding failed.
   ddz0 = ddz_calc_csr(s_source, status)
   return
     
@@ -1075,8 +1114,8 @@ if (csr_kick1_ptr%ix_ele_source == csr_csr_ptr%ix_ele_kick) then
   csr_kick1_ptr%theta_lk = dtheta_L - atan(spline1(csr_einfo_s_ptr%spline, s1, 1))
 
 else
-  ! In an element where the beam centroid takes a backstep, %theta_chord will be anti-parallel to
-  ! other angles. This is why pi/2 is used with modulo2 to make sure angles are in the range [-pi/2, pi/2]
+  ! theta_L is reversed (off by pi) if the L vector points against the direction of motion.
+  ! This is why pi/2 is used with modulo2 to make sure angles are in the range [-pi/2, pi/2]
   theta_L = csr_kick1_ptr%theta_L
   dL = dspline_len(s0, csr_einfo_s_ptr%L_chord, csr_einfo_s_ptr%spline, modulo2(theta_L-csr_einfo_s_ptr%theta_chord, pi/2))
   do i = csr_kick1_ptr%ix_ele_source+1, csr_csr_ptr%ix_ele_kick-1
@@ -1093,10 +1132,9 @@ endif
 
 ! Direction of motion of the source particle.
 ! Note: Do not use theta_sl + theta_L since theta_L is reversed (off by pi) for source pts ahead of the kick pt.
-! If the centroid moves backwards in the element, the chord direction is anti-parallel to the direction of motion.
+! Note: %theta_chord points along the direction of motion even if the centroid takes a backstep in the element.
 
 csr_kick1_ptr%floor_s%theta = spline1(csr_einfo_s_ptr%spline, s0, 1) + csr_einfo_s_ptr%theta_chord
-if (csr_einfo_s_ptr%L_chord < 0) csr_kick1_ptr%floor_s%theta = csr_kick1_ptr%floor_s%theta + pi
 
 ! The above calc for dL neglected csr%y_source. So must correct for this.
 
@@ -1405,7 +1443,7 @@ real(rp) g_bend, z, zz, Ls, L, dtheta_L, dL, s_chord_kick, x1, u0, u1, u, du, dr
 real(rp), parameter :: gl_x(4) = [-0.8611363115940526_rp, -0.3399810435848563_rp, 0.3399810435848563_rp, 0.8611363115940526_rp]
 real(rp), parameter :: gl_w(4) = [ 0.3478548451374538_rp,  0.6521451548625461_rp, 0.6521451548625461_rp, 0.3478548451374538_rp]
 integer i_bin, ix_ele_kick, i, j
-logical err_flag
+logical err_flag, source_ahead
 
 !
 
@@ -1455,8 +1493,14 @@ if (i_bin == 1) then
   else
     ! Since source pt is in another element, split integral into pieces.
     ! First integrate over element containing the kick point.
-    Ls = L + dL
-    k%I_int_csr = -csr%kick_factor * ((g_bend * Ls/2)**2 - log(2 * csr%gamma2 * zz / Ls) / csr%gamma2)
+    ! zz is not positive if the centroid takes a backstep in that element (only possible here if the kick pt is
+    ! at the entrance of its element). In this case, the quadrature below covers the whole range from zero to z.
+    if (zz > 0) then
+      Ls = L + dL
+      k%I_int_csr = -csr%kick_factor * ((g_bend * Ls/2)**2 - log(2 * csr%gamma2 * zz / Ls) / csr%gamma2)
+    else
+      zz = 0
+    endif
 
     ! Now add on rest of integral from zz to z. I_csr varies strongly over this range so use quadrature.
     ! The integration variable is u = dz^(1/3) which makes the integrand smooth in the steady state where I_csr ~ dz^(-1/3).
@@ -1473,8 +1517,9 @@ if (i_bin == 1) then
         k2%dz_particles = u**3
         k2%ix_ele_source = csr%ix_ele_kick
         dr_match = 0
-        s_source = s_source_calc(k2, csr, err_flag, dr_match)
+        s_source = s_source_calc(k2, csr, err_flag, dr_match, source_ahead)
         if (err_flag) return
+        if (source_ahead) cycle
         k%I_int_csr = k%I_int_csr + gl_w(j) * (du / 2) * 3 * u**2 * I_csr_point(k2, csr)
       enddo
     enddo
