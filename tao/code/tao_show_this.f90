@@ -280,6 +280,105 @@ case ('alias')
   enddo
 
 !----------------------------------------------------------------------
+! attribute
+! Output is in Bmad lattice file format. EG: "Q1[K1] = 1.2345...E-001"
+
+case ('attribute')
+
+  s_fmt = 'es25.17e3'
+  line = ''
+
+  do
+    call tao_next_switch (what2, [character(20):: '#format'], .true., switch, err, print_err = .false.)
+    if (err) return
+    select case (switch)
+    case ('#format')
+      call tao_next_word(what2, s_fmt)
+    case ('')
+      exit
+    case default
+      line = trim(line) // ' ' // trim(switch)
+    end select
+    if (what2 == '') exit
+  enddo
+
+  ! Syntax is either "<ele_list> <attrib>" or "<ele_list>[<attrib>]".
+
+  call string_trim(line, line, ix)
+  n = len_trim(line)
+  ix = index(line, '[', .true.)
+  if (n > 0 .and. line(n:n) == ']' .and. ix > 1) then
+    attrib = line(ix+1:n-1)
+    line = line(:ix-1)
+  else
+    ix = index(line(1:n), ' ', .true.)
+    if (ix == 0) then
+      nl=1; lines(1) = 'SYNTAX IS: "show attribute {#format <fmt>} <ele_list> <attribute>"'
+      return
+    endif
+    attrib = line(ix+1:n)
+    line = line(:ix-1)
+  endif
+  call str_upcase(attrib, attrib)
+  call string_trim(attrib, attrib, ix)
+
+  call tao_pick_universe (line, line, picked_uni, err, ix_u)
+  if (err) return
+  call tao_locate_elements (line, ix_u, eles, err)
+  if (err) return
+
+  call re_allocate (lines, nl+size(eles)+10, .false.)
+  nl0 = nl
+  found = .false.
+
+  do i = 1, size(eles)
+    ele => eles(i)%ele
+    ! Slave names like "Q1#2" or "Q1\2" are not valid in a lattice file.
+    if (ele%slave_status == super_slave$ .or. ele%slave_status == multipass_slave$) cycle
+    call pointer_to_attribute (ele, attrib, .false., a_ptr, err_flag, .false.)
+    if (err_flag) cycle
+
+    a_type = attribute_type(attrib, ele)
+    if (associated(a_ptr%r)) then
+      val = a_ptr%r
+    elseif (associated(a_ptr%i)) then
+      val = a_ptr%i
+    endif
+
+    if (a_type == is_switch$ .or. a_type == is_species$) then
+      if (.not. associated(a_ptr%r) .and. .not. associated(a_ptr%i)) cycle
+      str = switch_attrib_value_name(attrib, val, ele)
+    elseif (associated(a_ptr%l)) then
+      if (a_ptr%l) then
+        str = 'T'
+      else
+        str = 'F'
+      endif
+    elseif (associated(a_ptr%i) .or. (associated(a_ptr%r) .and. a_type == is_integer$)) then
+      write (str, '(i0)') nint(val)
+    elseif (associated(a_ptr%r)) then
+      write (str, '(' // trim(s_fmt) // ')', iostat = ios) val
+      ! For some funny reason ios can be zero on a bad format so check for a star in the string.
+      if (ios /= 0 .or. index(str, '*') /= 0) then
+        nl=1; lines(1) = 'BAD FORMAT OR VALUE/FORMAT MISMATCH: ' // s_fmt
+        return
+      endif
+    else
+      cycle   ! Not a printable attribute.
+    endif
+
+    found = .true.
+    line1 = trim(ele%name) // '[' // trim(attrib) // '] = ' // trim(adjustl(str))
+    if (any(lines(nl0+1:nl) == line1)) cycle   ! Avoid duplicates when there are multiple elements with the same name.
+    nl=nl+1; lines(nl) = line1
+  enddo
+
+  if (.not. found) then
+    nl=1; lines(1) = 'NO (NON-SLAVE) ELEMENTS FOUND WITH PRINTABLE ATTRIBUTE: ' // attrib
+    return
+  endif
+
+!----------------------------------------------------------------------
 ! beam
 
 case ('beam')
@@ -1819,6 +1918,7 @@ case ('emittance')
     select case (switch)
 
     case ('-universe')
+      call tao_next_word(what2, aname)
       read (aname, *, iostat = ios) ix
       u => tao_pointer_to_universe(ix)
       if (aname == '' .or. ios /= 0 .or. .not. associated(u)) then
@@ -2204,6 +2304,7 @@ case ('global')
     call write_this_arg (nl, lines, '  -init_file', s%init%init_file_arg)
     call write_this_arg (nl, lines, '  -lattice_file', s%init%lattice_file_arg)
     call write_this_arg (nl, lines, '  -log_startup', s%init%log_startup_arg)
+    if (s%init%n_threads_arg > 0) call write_this_arg (nl, lines, '  -n_threads', int_str(s%init%n_threads_arg))
     call write_this_arg (nl, lines, '  -no_stopping', s%init%no_stopping_arg)
     call write_this_arg (nl, lines, '  -noinit', s%init%noinit_arg)
     call write_this_arg (nl, lines, '  -noplot', s%init%noplot_arg)
@@ -4176,8 +4277,8 @@ case ('plot')
                                                           quote(s%plot_page%title%units), quote(s%plot_page%title%justify)
     nl=nl+1; write(lines(nl), amt)  '  %subtitle%string               = ', quote(s%plot_page%subtitle%string)
     nl=nl+1; write(lines(nl), '(a, 2f10.3, 2x, a, 2x, a)') &
-                                    '  %subtitle%x, y, units, justify = ', s%plot_page%title%x, s%plot_page%title%y, &
-                                                          quote(s%plot_page%title%units), quote(s%plot_page%title%justify)
+                                    '  %subtitle%x, y, units, justify = ', s%plot_page%subtitle%x, s%plot_page%subtitle%y, &
+                                                          quote(s%plot_page%subtitle%units), quote(s%plot_page%subtitle%justify)
     nl=nl+1; write(lines(nl), imt)  '  %size                          = ', nint(s%plot_page%size)
     nl=nl+1; write(lines(nl), imt)  '  %n_curve_pts                   = ', s%plot_page%n_curve_pts
     nl=nl+1; write(lines(nl), '(a, 4(f0.3, 2x), a)') &
@@ -4607,7 +4708,11 @@ case ('spin')
       ctaylor(i) = ptc_nf%isf%x(i)
     enddo
 
-    call type_complex_taylors(ctaylor, out_type = 'SPIN')
+    call type_complex_taylors(ctaylor, lines = alloc_lines, n_lines = n, out_type = 'SPIN')
+    if (nl+n > size(lines)) call re_allocate(lines, nl+n, .false.)
+    do i = 1, n
+      nl=nl+1; lines(nl) = ' ' // alloc_lines(i)
+    enddo
     return
   endif
   
@@ -4623,7 +4728,11 @@ case ('spin')
     ptc_nf  => tao_branch%ptc_normal_form
     ctaylor1 = ptc_nf%spin_tune
 
-    call type_complex_taylors([ctaylor1], out_type = 'NONE')
+    call type_complex_taylors([ctaylor1], lines = alloc_lines, n_lines = n, out_type = 'NONE')
+    if (nl+n > size(lines)) call re_allocate(lines, nl+n, .false.)
+    do i = 1, n
+      nl=nl+1; lines(nl) = ' ' // alloc_lines(i)
+    enddo
     return   
   endif
 

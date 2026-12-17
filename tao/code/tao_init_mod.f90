@@ -84,6 +84,10 @@ s%global = global
 
 close (iu)
 
+! The -n_threads command line argument overrides global%n_threads set in the init file.
+! Without OpenMP, tao_init has already issued an error message if -n_threads was used.
+
+!$ if (s%init%n_threads_arg > 0) s%global%n_threads = s%init%n_threads_arg
 call tao_set_openmp_n_threads(s%global%n_threads)
 
 call end_bookkeeping()

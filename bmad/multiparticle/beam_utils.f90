@@ -41,6 +41,7 @@ type (bunch_track_struct), optional :: bunch_track
 type (ele_struct), pointer :: wake_ele
 
 type (branch_struct), pointer :: branch
+type (lat_param_struct) param
 
 real(rp) charge, ds_wake
 
@@ -53,6 +54,7 @@ character(*), parameter :: r_name = 'track1_bunch_hom'
 ! Note: PTC tracking is not not thread safe.
 
 branch => pointer_to_branch(ele)
+param = branch%param
 bunch%particle%direction = integer_option(1, direction)
 if (ele%tracking_method == taylor$ .and. .not. associated(ele%taylor(1)%term)) call ele_to_taylor(ele)
 thread_safe = (ele%tracking_method /= symp_lie_ptc$ .and. global_com%mp_threading_is_safe)
@@ -63,7 +65,7 @@ call save_a_bunch_step (ele, bunch, bunch_track, 0.0_rp)
 ! Without wakefields just track through.
 ! Note: An element may have a wake struct but still not apply any wake. This happens if the relevant
 ! global on/off switch is set to False or if the wake has no active modes. In this case the expensive
-! wake path (which z-orders the particles and splits the element in two) must be avoided.
+! wake path (which splits the element in two and may z-order the particles) must be avoided.
 
 wake_ele => pointer_to_wake_ele(ele, ds_wake)
 
@@ -78,10 +80,10 @@ endif
 if (.not. wake_here) then
 
   if (bmad_com%radiation_damping_on .or. bmad_com%radiation_fluctuations_on) call radiation_map_setup(ele, err_flag)
-  !$OMP parallel do if (thread_safe)
+  !$OMP parallel do if (thread_safe) firstprivate(param)
   do j = 1, size(bunch%particle)
     if (bunch%particle(j)%state /= alive$) cycle
-    call track1 (bunch%particle(j), ele, branch%param, bunch%particle(j))
+    call track1 (bunch%particle(j), ele, param, bunch%particle(j))
   enddo
   !$OMP end parallel do
 
@@ -96,10 +98,10 @@ endif
 
 if (ele%value(l$) == 0) then
   if (bmad_com%radiation_damping_on .or. bmad_com%radiation_fluctuations_on) call radiation_map_setup(ele, err_flag)
-  !$OMP parallel do if (thread_safe)
+  !$OMP parallel do if (thread_safe) firstprivate(param)
   do j = 1, size(bunch%particle)
     if (bunch%particle(j)%state /= alive$) cycle
-    call track1 (bunch%particle(j), ele, branch%param, bunch%particle(j))
+    call track1 (bunch%particle(j), ele, param, bunch%particle(j))
   enddo
   !$OMP end parallel do
 
@@ -121,17 +123,21 @@ else
   if (half_ele%tracking_method == taylor$ .and. .not. associated(half_ele%taylor(1)%term)) call ele_to_taylor(half_ele)
 
   if (bmad_com%radiation_damping_on .or. bmad_com%radiation_fluctuations_on) call radiation_map_setup(half_ele, err_flag)
-  !$OMP parallel do if (thread_safe)
+  !$OMP parallel do if (thread_safe) firstprivate(param)
   do j = 1, size(bunch%particle)
     if (bunch%particle(j)%state /= alive$) cycle
-    call track1 (bunch%particle(j), half_ele, branch%param, bunch%particle(j))
+    call track1 (bunch%particle(j), half_ele, param, bunch%particle(j))
   enddo
   !$OMP end parallel do
 endif
 
 ! Wakefields
+! The z-ordering of the particles (bunch%ix_z) is only needed by the mode wakes and possibly a wake hook.
+! The sr z_long wake does not need it. For large bunches the sort is most of the cost of the z_long wake.
 
-call order_particles_in_z (bunch)  
+if (associated(track1_wake_hook_ptr) .or. &
+        (bmad_com%sr_wakes_on .and. (size(wake_ele%wake%sr%long) /= 0 .or. size(wake_ele%wake%sr%trans) /= 0)) .or. &
+        (bmad_com%lr_wakes_on .and. size(wake_ele%wake%lr%mode) /= 0)) call order_particles_in_z (bunch)
 
 finished = .false.
 if (associated(track1_wake_hook_ptr)) call track1_wake_hook_ptr (bunch, ele, finished)
@@ -157,10 +163,10 @@ endif
 
 if (bmad_com%radiation_damping_on .or. bmad_com%radiation_fluctuations_on) call radiation_map_setup(half_ele, err_flag)
 
-!$OMP parallel do if (thread_safe)
+!$OMP parallel do if (thread_safe) firstprivate(param)
 do j = 1, size(bunch%particle)
   if (bunch%particle(j)%state /= alive$) cycle
-  call track1 (bunch%particle(j), half_ele, branch%param, bunch%particle(j))
+  call track1 (bunch%particle(j), half_ele, param, bunch%particle(j))
 enddo
 !$OMP end parallel do
 

@@ -12,6 +12,9 @@
 !   the energy of the reference particle is changing.
 ! This means that the resulting matrix will NOT be symplectic.
 !
+! If the element is turned off, the particle drifts but its coordinates are still
+!   renormalized to the reference momentum at each RF step.
+!
 ! Input:
 !   orbit       -- Coord_struct: Starting position.
 !   ele         -- ele_struct: Thick multipole element.
@@ -74,9 +77,9 @@ body_dir = orbit%direction * ele%orientation    ! Forward time direction of trav
 call multipole_ele_to_ab (ele, .false., ix_mag_max,  an,      bn,      magnetic$, include_kicks$)
 call multipole_ele_to_ab (ele, .false., ix_elec_max, an_elec, bn_elec, electric$)
 
-!
+! h/vkicks are included in the multipoles so offset_particle must not apply them.
 
-call offset_particle (ele, set$, orbit, mat6 = mat6, make_matrix = make_mat)
+call offset_particle (ele, set$, orbit, set_hvkicks = .false., mat6 = mat6, make_matrix = make_mat)
 
 ! Zero length.
 ! Note: Electric fields do not make sense in this case
@@ -91,7 +94,7 @@ if (ele%value(l$) == 0) then
   call this_energy_kick(orbit, lord, step1, body_dir, mat6, make_mat)
   if (orbit%state /= alive$) return
   call rf_coupler_kick (ele, param, second_track_edge$, phase, orbit, mat6, make_mat)
-  call offset_particle (ele, unset$, orbit, mat6 = mat6, make_matrix = make_mat)
+  call offset_particle (ele, unset$, orbit, set_hvkicks = .false., mat6 = mat6, make_matrix = make_mat)
   return
 endif
 
@@ -198,7 +201,7 @@ endif
 
 !
 
-call offset_particle (ele, unset$, orbit, mat6 = mat6, make_matrix = make_mat)
+call offset_particle (ele, unset$, orbit, set_hvkicks = .false., mat6 = mat6, make_matrix = make_mat)
 
 !---------------------------------------------------------------------------------------
 contains
@@ -220,7 +223,7 @@ logical make_mat
 
 length = ds * orbit%direction
 
-if (lord%value(ks$) == 0) then
+if (lord%value(ks$) == 0 .or. .not. ele%is_on) then
   call track_a_drift(orbit, length, mat6, make_mat)
 else
   if (track_spin) then
@@ -259,6 +262,7 @@ logical make_mat
 
 if (nint(lord%value(cavity_type$)) == traveling_wave$ .and. body_dir == -1) return
 if (lord%value(l_active$) == 0) return
+if (.not. ele%is_on) return
 
 ! Init
 
@@ -356,6 +360,7 @@ endif
 phase = this_rf_phase(orbit, ele, lord, step)
 
 dE_amp = s_dir * (lord%value(voltage$) + lord%value(voltage_err$)) * step%scale * lord%value(field_autoscale$) ! Amplitude of RF field
+if (.not. ele%is_on) dE_amp = 0  ! No field but the reference energy still steps.
 dE = dE_amp * cos(phase)
 
 rel_p = 1 + orbit%vec(6)
@@ -376,7 +381,7 @@ pc_end = (1 + pz_end) * orbit%p0c
 
 if (track_spin) then
   field = em_field_struct()
-  field%e(3) = dE / charge_of(orbit%species)
+  field%e(3) = 0.5_rp * dE / charge_of(orbit%species)
   s_omega = spin_omega(field, orbit, orbit%direction*lord%orientation)
   call rotate_spin(s_omega, orbit%spin)
 endif
@@ -437,6 +442,7 @@ logical make_mat
 
 if (nint(lord%value(cavity_type$)) == traveling_wave$ .and. body_dir == 1) return
 if (lord%value(l_active$) == 0) return
+if (.not. ele%is_on) return
 !
 
 n_step = nint(lord%value(n_rf_steps$))

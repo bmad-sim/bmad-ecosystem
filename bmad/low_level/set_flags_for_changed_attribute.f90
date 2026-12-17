@@ -451,6 +451,13 @@ if (associated(a_ptr, ele%value(ds_step$)) .or. associated(a_ptr, ele%value(num_
   return
 endif
 
+! Like ds_step, csr_ds_step is not overwritten by makeup_multipass_slave so a change in the lord must be
+! explicitly transferred to the slaves.
+
+if (associated(a_ptr, ele%value(csr_ds_step$)) .and. ele%lord_status == multipass_lord$) then
+  call this_multipass_slave_xfer(ele, csr_ds_step$)
+endif
+
 if (dep2_set .and. has_hkick_attributes(ele%key) .and. ele%key /= elseparator$) then
   if (associated(a_ptr, ele%value(bl_hkick$))) then
     ele%value(hkick$) = ele%value(bl_hkick$) / p0c_factor

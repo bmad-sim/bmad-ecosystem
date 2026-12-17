@@ -219,7 +219,7 @@ do i = 1, size(ele%wake%lr%mode)
     ! longitudinal self-wake
 
     if (ele%wake%lr%self_wake_on) then
-      ff = ff0 * omega / (2 * ele%value(p0c$))
+      ff = ff0 * omega / (2 * particle%p0c)
 
       kx = ff * kx0
       ky = ff * ky0
@@ -237,7 +237,7 @@ do i = 1, size(ele%wake%lr%mode)
 
     ! Longitudinal non-self-wake kick
 
-    ff = exp(-f_exp) / ele%value(p0c$)
+    ff = exp(-f_exp) / particle%p0c
     c_dt = cos (dt_phase * omega + twopi * mode%phi)
     s_dt = sin (dt_phase * omega + twopi * mode%phi)
 
@@ -321,7 +321,7 @@ if (ele%wake%sr%amp_scale == 0) return
 dz = ele%wake%sr%z_scale * (orbit%vec(5) - ele%wake%sr%z_ref_long) ! Should be negative
 ele%wake%sr%z_ref_long = orbit%vec(5)
 
-f0 = ele%wake%sr%amp_scale * abs(orbit%charge) / ele%value(p0c$)
+f0 = ele%wake%sr%amp_scale * abs(orbit%charge) / orbit%p0c
 if (ele%wake%sr%scale_with_length) f0 = f0 * ele%value(l$) 
 
 ! Loop over wakes
@@ -417,7 +417,7 @@ if (ele%wake%sr%amp_scale == 0) return
 dz = ele%wake%sr%z_scale * (orbit%vec(5) - ele%wake%sr%z_ref_trans) ! Should be negative
 ele%wake%sr%z_ref_trans = orbit%vec(5)
 
-f0 = ele%wake%sr%amp_scale * abs(orbit%charge) / ele%value(p0c$)
+f0 = ele%wake%sr%amp_scale * abs(orbit%charge) / orbit%p0c
 if (ele%wake%sr%scale_with_length) f0 = f0 * ele%value(l$) 
 
 ! Loop over all wakes
@@ -535,7 +535,7 @@ if (sr%amp_scale == 0) return
 srz => sr%z_long
 if (srz%dz == 0) return
 
-f0 = sr%amp_scale / ele%value(p0c$)
+f0 = sr%amp_scale
 if (sr%scale_with_length) f0 = f0 * ele%value(l$) 
 
 ! Compute binned bunch distribution and wake
@@ -598,13 +598,15 @@ do i = 1, size(bunch%particle)
   r2 = MOD(rz_rel, 1.0_rp)
   r1 = 1 - r2
 
+  kick = (r1 * srz%w_out(ix1) + r2 * srz%w_out(ix2)) / p%p0c
+
   select case (srz%position_dependence)
   case (none$, x_leading$, y_leading$)
-    p%vec(6) = p%vec(6) - (r1 * srz%w_out(ix1) + r2 * srz%w_out(ix2))
+    p%vec(6) = p%vec(6) - kick
   case (x_trailing$)
-    p%vec(6) = p%vec(6) - (r1 * srz%w_out(ix1) + r2 * srz%w_out(ix2)) * p%vec(1)
+    p%vec(6) = p%vec(6) - kick * p%vec(1)
   case (y_trailing$)
-    p%vec(6) = p%vec(6) - (r1 * srz%w_out(ix1) + r2 * srz%w_out(ix2)) * p%vec(3)
+    p%vec(6) = p%vec(6) - kick * p%vec(3)
   end select
 enddo
 
@@ -691,6 +693,9 @@ end subroutine order_particles_in_z
 !
 ! Subroutine to apply the short range wake fields to a bunch. 
 !
+! Note: If ele has short range mode wakes, bunch%ix_z must first be set by calling order_particles_in_z.
+! The z_long wake does not use bunch%ix_z.
+!
 ! Input:
 !   bunch         -- bunch_struct: Bunch of particles.
 !   ele           -- ele_struct: Element with wakefields.
@@ -719,14 +724,17 @@ character(16) :: r_name = 'track1_sr_wake'
 if (.not. bmad_com%sr_wakes_on) return
 if (.not. associated(ele%wake)) return
 
-n_live = bunch%n_live
-if (n_live == 0) return    ! No one left alive.
 p => bunch%particle
+n_live = count(p%state == alive$)
+if (n_live == 0) return    ! No one left alive.
 
-! error check and zero wake sums and order particles in z
+! Head (i1) and tail (i2) particles.
+! These are found directly since bunch%ix_z is only set if the mode wakes need it.
 
-i1 = bunch%ix_z(1)
-i2 = bunch%ix_z(n_live)
+i1 = maxloc(p%vec(5), 1, mask = (p%state == alive$))
+i2 = minloc(p%vec(5), 1, mask = (p%state == alive$))
+
+! Error check and zero wake sums
 
 if (ele%wake%sr%z_max > 0 .and. p(i1)%vec(5) - p(i2)%vec(5) > ele%wake%sr%z_max) then
   call out_io (s_error$, r_name, &
@@ -754,6 +762,8 @@ ele%wake%sr%z_ref_trans = p(i1)%vec(5)
 call sr_z_long_wake(ele, bunch, p((i1+i2)/2)%vec(5))
 
 ! Loop over all particles in the bunch and apply the mode wakes
+
+if (size(ele%wake%sr%long) == 0 .and. size(ele%wake%sr%trans) == 0) return
 
 do j = 1, n_live
   particle => p(bunch%ix_z(j))  ! Particle to kick

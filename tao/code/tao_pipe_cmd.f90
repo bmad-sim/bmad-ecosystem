@@ -181,7 +181,7 @@ integer, target :: nl
 integer, pointer :: nl_ptr
 
 logical :: err, print_flag, opened, doprint, free, matched, track_only, use_real_array_buffer, can_vary
-logical first_time, found_one, calc_ok, no_slaves, index_order, ok, not
+logical first_time, found_one, calc_ok, no_slaves, index_order, ok, not, complete_no_append
 logical, allocatable :: picked(:), logic_arr(:)
 
 character(*) input_str
@@ -191,6 +191,7 @@ character(n_char_show), pointer :: li_ptr(:)
 character(n_char_show) li2
 character(300), allocatable :: name_arr(:)
 character(200) file_name, all_who, tail_str
+character(400) python_script, program_cmd
 character(40) imt, iamt, jmt, rmt, lmt, amt, amt2, vamt, rmt2, ramt, cmt, label_name
 character(40) who, max_loc, ele_name, name1(40), name2(40), a_name, name, attrib_name, command
 character(40), allocatable :: str_arr(:)
@@ -208,6 +209,8 @@ character(*), parameter :: r_name = 'tao_pipe_cmd'
 line = input_str
 doprint = .true.
 opened = .false.
+python_script = ''
+program_cmd = ''
 tao_c_interface_com%n_real = 0
 tao_c_interface_com%n_int = 0
 
@@ -218,6 +221,22 @@ do
 
   select case (switch)
   case ('-noprint')
+    doprint = .false.
+
+  case ('-python')
+    call tao_next_word(line, python_script)
+    if (python_script == '') then
+      call out_io (s_error$, r_name, 'NO PYTHON SCRIPT NAME GIVEN AFTER "-python".')
+      return
+    endif
+    doprint = .false.
+
+  case ('-program')
+    call tao_next_word(line, program_cmd)
+    if (program_cmd == '') then
+      call out_io (s_error$, r_name, 'NO COMMAND GIVEN AFTER "-program".')
+      return
+    endif
     doprint = .false.
 
   case ('-append', '-write')
@@ -233,6 +252,11 @@ do
     opened = .true.
   end select
 enddo
+
+if (python_script /= '' .and. program_cmd /= '') then
+  call out_io (s_error$, r_name, 'THE "-python" AND "-program" SWITCHES CANNOT BOTH BE USED.')
+  return
+endif
 
 call string_trim(line, line, ix)
 cmd = line(1:ix)
@@ -808,12 +832,17 @@ case ('bunch_params')
 !   {ele_id} is an element name or index.
 !   {which} is one of: "model", "base" or "design"
 !   {ix_bunch} is the bunch index.
-!   {coordinate} is one of: x, px, y, py, z, pz, "s", "t", "charge", "p0c", 
-!                                                                 "state", "ix_ele"
+!   {coordinate} is one of:
+!     Real:    "x", "px", "y", "py", "z", "pz", "s", "t", "charge", "p0c", "beta", "dt_ref",
+!              "spin_x", "spin_y", "spin_z", "field_x", "field_y", "phase_x", "phase_y"
+!     Integer: "state", "ix_ele", "ix_branch", "ix_turn", "ix_user", "direction",
+!              "time_dir", "location", "charge_state"
 !
 ! For example, if {coordinate} = "px", the phase space px coordinate of each particle
 ! of the bunch is displayed. The "state" of a particle is an integer. 
 ! A value of 1 means alive and any other value means the particle has been lost.
+! The "location" is 1 = upstream_end, 2 = downstream_end, 3 = inside.
+! The "charge_state" is the charge of the particle species in units of e.
 !
 ! Parameters
 ! ----------
@@ -825,9 +854,9 @@ case ('bunch_params')
 ! Returns
 ! -------
 ! real_array
-!   if coordinate in ['x', 'px', 'y', 'py', 'z', 'pz', 's', 't', 'charge', 'p0c']
+!   if coordinate in ['x', 'px', 'y', 'py', 'z', 'pz', 's', 't', 'charge', 'p0c', 'beta', 'dt_ref', 'spin_x', 'spin_y', 'spin_z', 'field_x', 'field_y', 'phase_x', 'phase_y']
 ! integer_array
-!   if coordinate in ['state', 'ix_ele']
+!   if coordinate in ['state', 'ix_ele', 'ix_branch', 'ix_turn', 'ix_user', 'direction', 'time_dir', 'location', 'charge_state']
 !
 ! Examples
 ! --------
@@ -1148,6 +1177,7 @@ case ('building_wall_section')
 !   word;STR;F;{word}
 !   context;STR;F;{context}
 !   prefix;STR;F;{prefix}
+!   no_append;LOGIC;F;{no_append}
 !   match[1];STR;F;{candidate_1}
 !   match[2];STR;F;{candidate_2}
 !   ...
@@ -1159,7 +1189,9 @@ case ('building_wall_section')
 !   NONE -- The command is not recognized.
 ! {prefix} is what {word} can be replaced with immediately: the sole candidate, or
 ! {word} followed by whatever all candidates agree on. It is never shorter than
-! {word} and is meaningful only for LIST.
+! {word} and is meaningful only for LIST. {no_append} is T when a completed
+! candidate is not a whole word, so no blank should be added after it (eg a
+! "set data" datum name, which is followed by "[" or "|").
 !
 ! Element selectors use Tao's full syntax ("quad::*", "1:10", "2@q1", ...) when
 ! finding attributes and values, and the "n@" and "key::" prefixes are completed.
@@ -1168,9 +1200,6 @@ case ('building_wall_section')
 ! attributes (eg "set element q1 tracking_method = ") offer the values valid for
 ! that element, logical attributes and struct components offer T/F, and
 ! enumerated struct components (eg "set global track_type = ") offer their values.
-!
-! Known limitation: words following value-taking switches (eg "-write file")
-! are counted as command words, so completion after such a switch is off by one.
 !
 ! Parameters
 ! ----------
@@ -1196,11 +1225,12 @@ case ('complete')
     n = n - 2
   endif
 
-  call tao_complete (line, n + 1, ix, complete_context, match_arr, complete_prefix)
+  call tao_complete (line, n + 1, ix, complete_context, match_arr, complete_prefix, complete_no_append)
 
   nl=incr(nl); write (li(nl), '(2a)') 'word;STR;F;', line(ix:n)
   nl=incr(nl); write (li(nl), '(2a)') 'context;STR;F;', trim(complete_context)
   nl=incr(nl); write (li(nl), '(2a)') 'prefix;STR;F;', trim(complete_prefix)
+  nl=incr(nl); write (li(nl), lmt) 'no_append;LOGIC;F;', complete_no_append
   do i = 1, size(match_arr)
     nl=incr(nl); write (li(nl), '(a, i0, 2a)') 'match[', i, '];STR;F;', trim(match_arr(i))
   enddo
@@ -1481,7 +1511,7 @@ case ('data')
   nl=incr(nl); write (li(nl), rmt) 'invalid_value;REAL;T;',                   d_ptr%invalid_value
   nl=incr(nl); write (li(nl), rmt) 'merit;REAL;F;',                           d_ptr%merit
   nl=incr(nl); write (li(nl), rmt) 's;REAL;F;',                               d_ptr%s
-  nl=incr(nl); write (li(nl), rmt) 's_offset;REAL;F;',                        d_ptr%s_offset
+  nl=incr(nl); write (li(nl), rmt) 's_offset;REAL;T;',                        d_ptr%s_offset
   nl=incr(nl); write (li(nl), lmt) 'exists;LOGIC;F;',                         d_ptr%exists
   nl=incr(nl); write (li(nl), lmt) 'good_model;LOGIC;F;',                     d_ptr%good_model
   nl=incr(nl); write (li(nl), lmt) 'good_base;LOGIC;F;',                      d_ptr%good_base
@@ -1489,7 +1519,7 @@ case ('data')
   nl=incr(nl); write (li(nl), lmt) 'good_meas;LOGIC;T;',                      d_ptr%good_meas
   nl=incr(nl); write (li(nl), lmt) 'good_ref;LOGIC;T;',                       d_ptr%good_ref
   nl=incr(nl); write (li(nl), lmt) 'good_user;LOGIC;T;',                      d_ptr%good_user
-  nl=incr(nl); write (li(nl), lmt) 'good_opt;LOGIC;F;',                       d_ptr%good_opt
+  nl=incr(nl); write (li(nl), lmt) 'good_opt;LOGIC;T;',                       d_ptr%good_opt
   nl=incr(nl); write (li(nl), lmt) 'good_plot;LOGIC;T;',                      d_ptr%good_plot
   nl=incr(nl); write (li(nl), lmt) 'useit_plot;LOGIC;F;',                     d_ptr%useit_plot
   nl=incr(nl); write (li(nl), lmt) 'useit_opt;LOGIC;F;',                      d_ptr%useit_opt
@@ -3128,9 +3158,10 @@ case ('ele:grid_field')
 !
 ! Output: Various element parameters. See the code for the list of what is returned.
 !
-! Note: For super_slave elements, the "type", "descrip", and "alias" parameters of the element are never set.
-! If the element used in this command is a super_slave with exactly one super_lord, what will be returned
-! for these three parameters is the values stored in the super_lord. This is done for convenience sake.
+! Note: For super_slave elements, the "type", "descrip", and "alias" parameters of the 
+! element are never set. If the element used in this command is a super_slave with exactly 
+! one super_lord, what will be returned for these three parameters is the values stored 
+! in the super_lord. This is done for convenience sake.
 !
 ! Parameters
 ! ----------
@@ -3745,9 +3776,9 @@ case ('ele:photon')
 !   ix_shape;shape;color;line_width;y1;y2;label_name;draw;multi
 ! where ix_shape is the index of the matched shape in the "pipe shape_list {who}" output,
 ! and y1, y2 are the vertical extents before the plot_page shape scale is applied.
-! Every matching shape is listed, up to and including the first with draw = T and multi = F.
-! Shapes with draw = F are listed but are not drawn by Tao, so the lines with draw = T are
-! exactly what Tao draws. Nothing is output if no shape matches the element.
+! Every matching shape is listed, up to and including the first with draw = T and 
+! multi = F. Shapes with draw = F are listed but are not drawn by Tao, so the lines with 
+! draw = T are exactly what Tao draws. Nothing is output if no shape matches the element.
 !
 ! Parameters
 ! ----------
@@ -6624,6 +6655,10 @@ case ('ring_general')
 ! {who} is one of:
 !   lat_layout
 !   floor_plan
+!
+! Output: One line per shape with the fields:
+!   {shape_index};{ele_name};{shape};{color};{shape_size};{type_label};{shape_draw};
+!                                               {multi_shape};{line_width};{shape_offset}
 ! 
 ! Parameters
 ! ----------
@@ -6658,6 +6693,7 @@ case ('shape_list')
     nl=incr(nl); write (li(nl), '(i0, 7a, es14.4e3, 3a, 2(l1, a), 2a)') i, ';', &
           trim(shape%ele_id), ';', trim(shape%shape), ';', trim(shape%color), ';', shape%size, ';', &
           trim(shape%label), ';', shape%draw, ';', shape%multi, ';', int_str(shape%line_width)
+    li(nl) = trim(li(nl)) // ';' // re_str(shape%offset, 6)
   enddo
 
 
@@ -6924,11 +6960,13 @@ case ('shape_pattern_point_manage')
 ! Command syntax:
 !   pipe shape_set {who}^^{shape_index}^^{ele_name}^^{shape}^^{color}^^
 !                    {shape_size}^^{type_label}^^{shape_draw}^^
-!                    {multi_shape}^^{line_width}
+!                    {multi_shape}^^{line_width}^^{shape_offset}
 !
 ! {who} is one of:
 !   lat_layout
 !   floor_plan
+!
+! {shape_offset} is optional. If omitted or blank, the shape keeps its present offset.
 ! 
 ! Parameters
 ! ----------
@@ -6942,6 +6980,7 @@ case ('shape_pattern_point_manage')
 ! shape_draw
 ! multi_shape
 ! line_width
+! shape_offset : optional
 !
 ! Returns
 ! -------
@@ -6962,11 +7001,12 @@ case ('shape_pattern_point_manage')
 !    shape_draw:
 !    multi_shape:
 !    line_width:
+!    shape_offset:
  
 
 case ('shape_set')
 
-  allocate (name_arr(10))
+  allocate (name_arr(11))
   call split_this_line (line, name_arr, -1, err, n_arr);  if (err) return
 
   select case (name_arr(1))
@@ -6989,6 +7029,7 @@ case ('shape_set')
   shape_input%draw       = logic_val(name_arr(8), .false., err);  if (err) return
   shape_input%multi      = logic_val(name_arr(9), .false., err);  if (err) return
   shape_input%line_width = int_val(name_arr(10), 1, err);         if (err) return
+  shape_input%offset     = real_val(name_arr(11), drawing%ele_shape(ix)%offset, err);  if (err) return
 
   drawing%ele_shape(ix) = tao_ele_shape_input_to_struct (shape_input)
   call tao_shape_init(drawing%ele_shape(ix), err, .true.)
@@ -7025,7 +7066,11 @@ case ('shape_set')
 
 case ('show')
 
-  call tao_show_this(trim(line), name, li, nl)
+  if (python_script /= '' .or. program_cmd /= '') then
+    call tao_show_this_capture (trim(line), name, li, nl)
+  else
+    call tao_show_this(trim(line), name, li, nl)
+  endif
 
 !------------------------------------------------------------------------------------------------
 !------------------------------------------------------------------------------------------------
@@ -7765,7 +7810,7 @@ case ('var')
   select case (line)
   case ('')
     nl=incr(nl); write (li(nl), rmt)  'model_value;REAL;T;',          v_ptr%model_value
-    nl=incr(nl); write (li(nl), rmt)  'base_value;REAL;T;',           v_ptr%base_value
+    nl=incr(nl); write (li(nl), rmt)  'base_value;REAL;F;',           v_ptr%base_value
 
     nl=incr(nl); write (li(nl), amt) 'ele_name;STR;F;',                         trim(v_ptr%ele_name)
     nl=incr(nl); write (li(nl), amt) 'attrib_name;STR;F;',                      trim(v_ptr%attrib_name)
@@ -7773,7 +7818,7 @@ case ('var')
     nl=incr(nl); write (li(nl), imt) 'ix_var;INT;F;',                           v_ptr%ix_var
     nl=incr(nl); write (li(nl), imt) 'ix_dvar;INT;F;',                          v_ptr%ix_dvar
     nl=incr(nl); write (li(nl), imt) 'ix_attrib;INT;F;',                        v_ptr%ix_attrib
-    nl=incr(nl); write (li(nl), imt) 'ix_key_table;INT;T;',                     v_ptr%ix_key_table
+    nl=incr(nl); write (li(nl), imt) 'ix_key_table;INT;F;',                     v_ptr%ix_key_table
     nl=incr(nl); write (li(nl), rmt) 'design_value;REAL;F;',                    v_ptr%design_value
     nl=incr(nl); write (li(nl), rmt) 'scratch_value;REAL;F;',                   v_ptr%scratch_value
     nl=incr(nl); write (li(nl), rmt) 'old_value;REAL;F;',                       v_ptr%old_value
@@ -7787,7 +7832,7 @@ case ('var')
     nl=incr(nl); write (li(nl), rmt) 'delta_merit;REAL;F;',                     v_ptr%delta_merit
     nl=incr(nl); write (li(nl), rmt) 'merit;REAL;F;',                           v_ptr%merit
     nl=incr(nl); write (li(nl), rmt) 'dmerit_dvar;REAL;F;',                     v_ptr%dMerit_dVar
-    nl=incr(nl); write (li(nl), rmt) 'key_val0;REAL;F;',                        v_ptr%key_val0
+    nl=incr(nl); write (li(nl), rmt) 'key_val0;REAL;T;',                        v_ptr%key_val0
     nl=incr(nl); write (li(nl), rmt) 'key_delta;REAL;T;',                       v_ptr%key_delta
     nl=incr(nl); write (li(nl), rmt) 's;REAL;F;',                               v_ptr%s
     nl=incr(nl); write (li(nl), amt) 'var^merit_type;ENUM;T;',                  trim(v_ptr%merit_type)
@@ -8403,6 +8448,11 @@ if (opened) then
   close (iu_write)
 endif
 
+if (.not. (nl == 1 .and. li(1) == 'INVALID')) then
+  if (python_script /= '') call tao_run_python_script (python_script, li(1:nl))
+  if (program_cmd /= '')   call tao_run_program (program_cmd, li(1:nl))
+endif
+
 call output_direct (get = out_dir_state)
 
 end subroutine
@@ -8713,43 +8763,55 @@ end subroutine orbit_out
 subroutine coord_out(bunch, coordinate)
 type (bunch_struct) :: bunch
 character(40) coordinate
-integer :: i_vec, n
+integer :: i, n
 
-! Allocate scratch
 n = size(bunch%particle)
-call reallocate_c_real_scratch(n)
 
-! Add data
 select case (coordinate)
-case ('x')
-  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(1)
-case ('px')
-  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(2)
-case ('y')
-  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(3)
-case ('py')
-  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(4)
-case ('z')
-  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(5)
-case ('pz')
-  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(6)
-case ('s')
-  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%s
-case ('t')
-  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%t
-case ('charge')
-  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%charge
-case ('p0c')
-  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%p0c
-case ('state')
+case ('x', 'px', 'y', 'py', 'z', 'pz', 's', 't', 'charge', 'p0c', 'beta', 'dt_ref', &
+      'spin_x', 'spin_y', 'spin_z', 'field_x', 'field_y', 'phase_x', 'phase_y')
+  call reallocate_c_real_scratch(n)
+case ('state', 'ix_ele', 'ix_branch', 'ix_turn', 'ix_user', 'direction', 'time_dir', &
+      'location', 'charge_state')
   call reallocate_c_integer_scratch(n)
-  tao_c_interface_com%c_integer(1:n) = bunch%particle(:)%state
-case ('ix_ele')
-  call reallocate_c_integer_scratch(n)
-  tao_c_interface_com%c_integer(1:n) = bunch%particle(:)%ix_ele
 case default
   call invalid ('coordinate not "x", "px", etc. ')
   return
+end select
+
+select case (coordinate)
+case ('x');       tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(1)
+case ('px');      tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(2)
+case ('y');       tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(3)
+case ('py');      tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(4)
+case ('z');       tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(5)
+case ('pz');      tao_c_interface_com%c_real(1:n) = bunch%particle(:)%vec(6)
+case ('s');       tao_c_interface_com%c_real(1:n) = bunch%particle(:)%s
+case ('t');       tao_c_interface_com%c_real(1:n) = bunch%particle(:)%t
+case ('charge');  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%charge
+case ('p0c');     tao_c_interface_com%c_real(1:n) = bunch%particle(:)%p0c
+case ('beta');    tao_c_interface_com%c_real(1:n) = bunch%particle(:)%beta
+case ('dt_ref');  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%dt_ref
+case ('spin_x');  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%spin(1)
+case ('spin_y');  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%spin(2)
+case ('spin_z');  tao_c_interface_com%c_real(1:n) = bunch%particle(:)%spin(3)
+case ('field_x'); tao_c_interface_com%c_real(1:n) = bunch%particle(:)%field(1)
+case ('field_y'); tao_c_interface_com%c_real(1:n) = bunch%particle(:)%field(2)
+case ('phase_x'); tao_c_interface_com%c_real(1:n) = bunch%particle(:)%phase(1)
+case ('phase_y'); tao_c_interface_com%c_real(1:n) = bunch%particle(:)%phase(2)
+
+case ('state');     tao_c_interface_com%c_integer(1:n) = bunch%particle(:)%state
+case ('ix_ele');    tao_c_interface_com%c_integer(1:n) = bunch%particle(:)%ix_ele
+case ('ix_branch'); tao_c_interface_com%c_integer(1:n) = bunch%particle(:)%ix_branch
+case ('ix_turn');   tao_c_interface_com%c_integer(1:n) = bunch%particle(:)%ix_turn
+case ('ix_user');   tao_c_interface_com%c_integer(1:n) = bunch%particle(:)%ix_user
+case ('direction'); tao_c_interface_com%c_integer(1:n) = bunch%particle(:)%direction
+case ('time_dir');  tao_c_interface_com%c_integer(1:n) = bunch%particle(:)%time_dir
+case ('location');  tao_c_interface_com%c_integer(1:n) = bunch%particle(:)%location
+case ('charge_state')
+  do i = 1, n
+    tao_c_interface_com%c_integer(i) = charge_of(bunch%particle(i)%species, 0)
+  enddo
 end select
 
 end subroutine coord_out

@@ -644,6 +644,7 @@ do i = 1, n_key$
     call init_attribute_name1 (is_ok, i, p0c_start$,              'p0c_start', private$)
   end select
 
+  call init_attribute_name1 (is_ok, i, dpz_ele_dpz_start$,      'dpz_ele_dpz_start', private$)
   call init_attribute_name1 (is_ok, i, delta_ref_time$,         'DELTA_REF_TIME', dependent$)
   call init_attribute_name1 (is_ok, i, ref_time_start$,         'REF_TIME_START', dependent$)
 
@@ -820,6 +821,7 @@ do i = 1, n_key$
   case (ac_kicker$, elseparator$, kicker$, octupole$, quadrupole$, sbend$, rbend$, &
          sextupole$, solenoid$, sol_quad$, ab_multipole$, wiggler$, undulator$, &
          hkicker$, vkicker$, sad_mult$, thick_multipole$, rfcavity$, lcavity$, crab_cavity$)
+
     attrib_array(i, a0$:a21$)%name = ['A0 ', &
                                    'A1 ', 'A2 ', 'A3 ', 'A4 ', 'A5 ', & 
                                    'A6 ', 'A7 ', 'A8 ', 'A9 ', 'A10', &
@@ -846,7 +848,16 @@ do i = 1, n_key$
                                     'B6_ELEC ', 'B7_ELEC ', 'B8_ELEC ', 'B9_ELEC ', 'B10_ELEC', &
                                     'B11_ELEC', 'B12_ELEC', 'B13_ELEC', 'B14_ELEC', 'B15_ELEC', &
                                     'B16_ELEC', 'B17_ELEC', 'B18_ELEC', 'B19_ELEC', 'B20_ELEC', 'B21_ELEC']
-    call init_attribute_name1 (is_ok, i, scale_multipoles$,  'SCALE_MULTIPOLES')
+  end select
+
+
+  select case (i)
+  case (ac_kicker$, elseparator$, kicker$, octupole$, quadrupole$, sbend$, rbend$, &
+         sextupole$, solenoid$, sol_quad$, ab_multipole$, wiggler$, undulator$, &
+         hkicker$, vkicker$, sad_mult$, thick_multipole$)
+    call init_attribute_name1 (is_ok, i, r0_mag$,                   'R0_MAG')
+    call init_attribute_name1 (is_ok, i, r0_elec$,                  'R0_ELEC')
+    call init_attribute_name1 (is_ok, i, scale_multipoles$,        'SCALE_MULTIPOLES')
   end select
 enddo
 
@@ -923,6 +934,8 @@ call init_attribute_name1 (is_ok, beginning_ele$, deta_dpz_x$,                  
 call init_attribute_name1 (is_ok, beginning_ele$, deta_dpz_y$,                  'DETA_DPZ_Y', quasi_free$)
 call init_attribute_name1 (is_ok, beginning_ele$, detap_dpz_x$,                 'DETAP_DPZ_X', quasi_free$)
 call init_attribute_name1 (is_ok, beginning_ele$, detap_dpz_y$,                 'DETAP_DPZ_Y', quasi_free$)
+call init_attribute_name1 (is_ok, beginning_ele$, deta_ds_x$,                   'DETA_DS_X', quasi_free$)
+call init_attribute_name1 (is_ok, beginning_ele$, deta_ds_y$,                   'DETA_DS_Y', quasi_free$)
 call init_attribute_name1 (is_ok, beginning_ele$, eta_x$,                       'ETA_X', quasi_free$)
 call init_attribute_name1 (is_ok, beginning_ele$, eta_y$,                       'ETA_Y', quasi_free$)
 call init_attribute_name1 (is_ok, beginning_ele$, eta_z$,                       'ETA_Z', quasi_free$)
@@ -1008,6 +1021,8 @@ call init_attribute_name1 (is_ok, fixer$, deta_dpz_x$,                  'DETA_DP
 call init_attribute_name1 (is_ok, fixer$, deta_dpz_y$,                  'DETA_DPZ_Y', quasi_free$)
 call init_attribute_name1 (is_ok, fixer$, detap_dpz_x$,                 'DETAP_DPZ_X', quasi_free$)
 call init_attribute_name1 (is_ok, fixer$, detap_dpz_y$,                 'DETAP_DPZ_Y', quasi_free$)
+call init_attribute_name1 (is_ok, fixer$, deta_ds_x$,                   'DETA_DS_X', quasi_free$)
+call init_attribute_name1 (is_ok, fixer$, deta_ds_y$,                   'DETA_DS_Y', quasi_free$)
 call init_attribute_name1 (is_ok, fixer$, eta_x$,                       'ETA_X', quasi_free$)
 call init_attribute_name1 (is_ok, fixer$, eta_y$,                       'ETA_Y', quasi_free$)
 call init_attribute_name1 (is_ok, fixer$, eta_z$,                       'ETA_Z', quasi_free$)
@@ -1243,8 +1258,6 @@ call init_attribute_name1 (is_ok, elseparator$, gap$,                      'GAP'
 call init_attribute_name1 (is_ok, elseparator$, e_field$,                  'E_FIELD', quasi_free$)
 call init_attribute_name1 (is_ok, elseparator$, voltage$,                  'VOLTAGE', quasi_free$)
 call init_attribute_name1 (is_ok, elseparator$, voltage_err$,              'voltage_err', private$) ! To fool master_parameter_value
-call init_attribute_name1 (is_ok, elseparator$, r0_mag$,                   'R0_MAG')
-call init_attribute_name1 (is_ok, elseparator$, r0_elec$,                  'R0_ELEC')
 call init_attribute_name1 (is_ok, elseparator$, field_master$,             'FIELD_MASTER')
 call init_attribute_name1 (is_ok, elseparator$, cartesian_map$,            'CARTESIAN_MAP')
 call init_attribute_name1 (is_ok, elseparator$, cylindrical_map$,          'CYLINDRICAL_MAP')
@@ -1448,8 +1461,6 @@ attrib_array(vkicker$, :) = attrib_array(hkicker$, :)
 
 call init_attribute_name1 (is_ok, kicker$, h_displace$,                    'H_DISPLACE')
 call init_attribute_name1 (is_ok, kicker$, v_displace$,                    'V_DISPLACE')
-call init_attribute_name1 (is_ok, kicker$, r0_mag$,                        'R0_MAG')
-call init_attribute_name1 (is_ok, kicker$, r0_elec$,                       'R0_ELEC')
 call init_attribute_name1 (is_ok, kicker$, field_master$,                  'FIELD_MASTER')
 call init_attribute_name1 (is_ok, kicker$, cartesian_map$,                 'CARTESIAN_MAP')
 call init_attribute_name1 (is_ok, kicker$, cylindrical_map$,               'CYLINDRICAL_MAP')
@@ -1458,8 +1469,6 @@ call init_attribute_name1 (is_ok, kicker$, grid_field$,                    'GRID
 call init_attribute_name1 (is_ok, kicker$, ptc_canonical_coords$,          'PTC_CANONICAL_COORDS')
 
 call init_attribute_name1 (is_ok, ac_kicker$, interpolation$,                 'INTERPOLATION')
-call init_attribute_name1 (is_ok, ac_kicker$, r0_mag$,                        'R0_MAG')
-call init_attribute_name1 (is_ok, ac_kicker$, r0_elec$,                       'R0_ELEC')
 call init_attribute_name1 (is_ok, ac_kicker$, field_master$,                  'FIELD_MASTER')
 call init_attribute_name1 (is_ok, ac_kicker$, cartesian_map$,                 'CARTESIAN_MAP')
 call init_attribute_name1 (is_ok, ac_kicker$, cylindrical_map$,               'CYLINDRICAL_MAP')
@@ -1505,8 +1514,6 @@ call init_attribute_name1 (is_ok, null_ele$, ix_branch$,                   'ix_b
 
 call init_attribute_name1 (is_ok, quadrupole$, k1$,                        'K1', quasi_free$)
 call init_attribute_name1 (is_ok, quadrupole$, B1_gradient$,               'B1_GRADIENT', quasi_free$)
-call init_attribute_name1 (is_ok, quadrupole$, r0_mag$,                    'R0_MAG')
-call init_attribute_name1 (is_ok, quadrupole$, r0_elec$,                   'R0_ELEC')
 call init_attribute_name1 (is_ok, quadrupole$, field_master$,              'FIELD_MASTER')
 call init_attribute_name1 (is_ok, quadrupole$, cartesian_map$,             'CARTESIAN_MAP')
 call init_attribute_name1 (is_ok, quadrupole$, cylindrical_map$,           'CYLINDRICAL_MAP')
@@ -1518,8 +1525,6 @@ call init_attribute_name1 (is_ok, quadrupole$, fq2$,                       'FQ2'
 
 call init_attribute_name1 (is_ok, sextupole$, k2$,                         'K2', quasi_free$)
 call init_attribute_name1 (is_ok, sextupole$, B2_gradient$,                'B2_GRADIENT', quasi_free$)
-call init_attribute_name1 (is_ok, sextupole$, r0_mag$,                     'R0_MAG')
-call init_attribute_name1 (is_ok, sextupole$, r0_elec$,                    'R0_ELEC')
 call init_attribute_name1 (is_ok, sextupole$, field_master$,               'FIELD_MASTER')
 call init_attribute_name1 (is_ok, sextupole$, cartesian_map$,              'CARTESIAN_MAP')
 call init_attribute_name1 (is_ok, sextupole$, cylindrical_map$,            'CYLINDRICAL_MAP')
@@ -1529,8 +1534,6 @@ call init_attribute_name1 (is_ok, sextupole$, ptc_canonical_coords$,       'PTC_
 
 call init_attribute_name1 (is_ok, octupole$, k3$,                          'K3', quasi_free$)
 call init_attribute_name1 (is_ok, octupole$, B3_gradient$,                 'B3_GRADIENT', quasi_free$)
-call init_attribute_name1 (is_ok, octupole$, r0_mag$,                      'R0_MAG')
-call init_attribute_name1 (is_ok, octupole$, r0_elec$,                     'R0_ELEC')
 call init_attribute_name1 (is_ok, octupole$, field_master$,                'FIELD_MASTER')
 call init_attribute_name1 (is_ok, octupole$, cartesian_map$,               'CARTESIAN_MAP')
 call init_attribute_name1 (is_ok, octupole$, cylindrical_map$,             'CYLINDRICAL_MAP')
@@ -1663,8 +1666,6 @@ call init_attribute_name1 (is_ok, sbend$, b_field$,                        'B_FI
 call init_attribute_name1 (is_ok, sbend$, db_field$,                       'DB_FIELD', quasi_free$)
 call init_attribute_name1 (is_ok, sbend$, b1_gradient$,                    'B1_GRADIENT', quasi_free$)
 call init_attribute_name1 (is_ok, sbend$, b2_gradient$,                    'B2_GRADIENT', quasi_free$)
-call init_attribute_name1 (is_ok, sbend$, r0_mag$,                         'R0_MAG')
-call init_attribute_name1 (is_ok, sbend$, r0_elec$,                        'R0_ELEC')
 call init_attribute_name1 (is_ok, sbend$, field_master$,                   'FIELD_MASTER')
 call init_attribute_name1 (is_ok, sbend$, cartesian_map$,                  'CARTESIAN_MAP')
 call init_attribute_name1 (is_ok, sbend$, cylindrical_map$,                'CYLINDRICAL_MAP')
@@ -1680,8 +1681,6 @@ attrib_array(rbend$, :) = attrib_array(sbend$, :)
 
 call init_attribute_name1 (is_ok, solenoid$, ks$,                          'KS', quasi_free$)
 call init_attribute_name1 (is_ok, solenoid$, bs_field$,                    'BS_FIELD', quasi_free$)
-call init_attribute_name1 (is_ok, solenoid$, r0_mag$,                      'R0_MAG')
-call init_attribute_name1 (is_ok, solenoid$, r0_elec$,                     'R0_ELEC')
 call init_attribute_name1 (is_ok, solenoid$, field_master$,                'FIELD_MASTER')
 call init_attribute_name1 (is_ok, solenoid$, cartesian_map$,               'CARTESIAN_MAP')
 call init_attribute_name1 (is_ok, solenoid$, cylindrical_map$,             'CYLINDRICAL_MAP')
@@ -1700,8 +1699,6 @@ call init_attribute_name1 (is_ok, sol_quad$, k1$,                          'K1',
 call init_attribute_name1 (is_ok, sol_quad$, ks$,                          'KS', quasi_free$)
 call init_attribute_name1 (is_ok, sol_quad$, b1_gradient$,                 'B1_GRADIENT', quasi_free$)
 call init_attribute_name1 (is_ok, sol_quad$, bs_field$,                    'BS_FIELD', quasi_free$)
-call init_attribute_name1 (is_ok, sol_quad$, r0_mag$,                      'R0_MAG')
-call init_attribute_name1 (is_ok, sol_quad$, r0_elec$,                     'R0_ELEC') 
 call init_attribute_name1 (is_ok, sol_quad$, field_master$,                'FIELD_MASTER')
 call init_attribute_name1 (is_ok, sol_quad$, cartesian_map$,               'CARTESIAN_MAP')
 call init_attribute_name1 (is_ok, sol_quad$, cylindrical_map$,             'CYLINDRICAL_MAP')
@@ -1809,8 +1806,6 @@ call init_attribute_name1 (is_ok, wiggler$, b_max$,                        'B_MA
 call init_attribute_name1 (is_ok, wiggler$, g_max$,                        'G_MAX', dependent$)
 call init_attribute_name1 (is_ok, wiggler$, term$,                         'TERM')
 call init_attribute_name1 (is_ok, wiggler$, polarity$,                     'POLARITY')
-call init_attribute_name1 (is_ok, wiggler$, r0_mag$,                       'R0_MAG')
-call init_attribute_name1 (is_ok, wiggler$, r0_elec$,                      'R0_ELEC')
 call init_attribute_name1 (is_ok, wiggler$, field_master$,                 'FIELD_MASTER')
 call init_attribute_name1 (is_ok, wiggler$, cartesian_map$,                'CARTESIAN_MAP')
 call init_attribute_name1 (is_ok, wiggler$, cylindrical_map$,              'CYLINDRICAL_MAP')
@@ -2183,7 +2178,8 @@ case ('ABS_TOL_ADAPTIVE_TRACKING', 'ABS_TOL_TRACKING', 'ACCORDION_EDGE', 'APERTU
       'DS_SLICE', 'DS_STEP', 'DX_ORIGIN', 'DY_ORIGIN', 'DZ_ORIGIN', 'D_SPACING', 'END_EDGE', 'EPS_STEP_SCALE', &
       'ETA_X_OUT', 'ETA_Y_OUT', 'CSR_DS_STEP', 'X_KICK', 'Y_KICK', 'Z_KICK', 'DBETA_DPZ_A', 'DBETA_DPZ_B', &
       'ETA_X', 'ETA_X0', 'ETA_X1', 'ETA_Y', 'ETA_Y0', 'ETA_Y1', 'ETA_Z', 'FATAL_DS_ADAPTIVE_TRACKING', &
-      'FB1', 'FB2', 'FQ1', 'FQ2', 'HGAP', 'HGAPX', 'H_DISPLACE', 'INIT_DS_ADAPTIVE_TRACKING', 'L', 'DETA_DPZ_X', 'DETA_DPZ_Y', &
+      'FB1', 'FB2', 'FQ1', 'FQ2', 'HGAP', 'HGAPX', 'H_DISPLACE', 'INIT_DS_ADAPTIVE_TRACKING', 'L', &
+      'DETA_DPZ_X', 'DETA_DPZ_Y', 'DETA_DS_X', 'DETA_DS_Y', &
       'LORD_PAD1', 'LORD_PAD2', 'L_CHORD', 'L_ACTIVE', 'L_SOFT_EDGE', 'L_PERIOD', 'L_SAGITTA', 'MAX_APERTURE_LIMIT', &
       'MIN_DS_ADAPTIVE_TRACKING', 'OFFSET', 'PENDELLOSUNG_PERIOD_PI', 'PENDELLOSUNG_PERIOD_SIGMA', 'R0_ELEC', 'R0_MAG', &
       'REF_WAVELENGTH', 'RHO', 'S', 'SIGNIFICANT_LENGTH', 'SIG_X', 'SIG_Y', 'SIG_Z', 'S_POSITION', 'THICKNESS', &
@@ -3227,7 +3223,7 @@ select case (attrib_name)
 case ('ALPHA_A', 'ALPHA_B', 'BETA_A', 'BETA_B', 'PHI_A', 'PHI_B', &
       'ETA_A', 'ETAP_A', 'ETA_B', 'ETAP_B', 'ETA_X', 'ETA_Y', 'ETAP_X', 'ETAP_Y', &
       'CMAT_11', 'CMAT_12', 'CMAT_21', 'CMAT_22', 'DBETA_DPZ_A', 'DBETA_DPZ_B', &
-      'DALPHA_DPZ_A', 'DALPHA_DPZ_B', 'DETA_DPZ_X', 'DETA_DPZ_Y', 'DETAP_DPZ_X', 'DETAP_DPZ_Y')
+      'DALPHA_DPZ_A', 'DALPHA_DPZ_B', 'DETA_DPZ_X', 'DETA_DPZ_Y', 'DETAP_DPZ_X', 'DETAP_DPZ_Y', 'DETA_DS_X', 'DETA_DS_Y')
   
   select case(ele%key)
   case (beginning_ele$, fixer$)

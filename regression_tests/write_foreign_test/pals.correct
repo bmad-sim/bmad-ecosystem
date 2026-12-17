@@ -76,9 +76,9 @@ PALS:
         kind: CrabCavity
         length:   2.0000E-01             
         RFP:
-          rf_frequency:   1.0000E+08             
+          frequency:   1.0000E+08             
           voltage:   1.0000E+03             
-          phi0:  -2.0000E-01             
+          phase:  -1.2566E+00             
           zero_phase: ABOVE_TRANSITION
         Bmad:
           Bmad_key: Crab_Cavity
@@ -337,9 +337,11 @@ PALS:
           x_rot:  -1.0000E-03             
           z_rot:   1.0000E-01             
         RFP:
-          rf_frequency:   5.0000E+08             
+          frequency:   5.0000E+08             
           voltage:   1.0000E+05             
-          phi0:   1.0000E-01             
+          phase:   6.2832E-01             
+          num_cells: 1
+          L_active:   2.9979E-01             
           zero_phase: ABOVE_TRANSITION
           cavity_type: STANDING_WAVE       
 
@@ -351,9 +353,11 @@ PALS:
           x_rot:  -1.0000E-03             
           z_rot:   1.0000E-01             
         RFP:
-          rf_frequency:   5.0000E+08             
+          frequency:   5.0000E+08             
           voltage:   1.0000E+05             
-          phi0:   1.0000E-01             
+          phase:   6.2832E-01             
+          num_cells: 1
+          L_active:   2.9979E-01             
           zero_phase: ABOVE_TRANSITION
           cavity_type: TRAVELING_WAVE      
 
@@ -364,9 +368,11 @@ PALS:
           x_rot:  -1.0000E-03             
           z_rot:   1.0000E-01             
         RFP:
-          rf_frequency:   5.0000E+08             
+          frequency:   5.0000E+08             
           voltage:   1.0000E+05             
-          phi0:   1.0000E-01             
+          phase:   6.2832E-01             
+          num_cells: 1
+          L_active:   2.9979E-01             
           zero_phase: ABOVE_TRANSITION
           cavity_type: STANDING_WAVE       
 
@@ -628,10 +634,10 @@ PALS:
           x_rot:  -1.0000E-03             
           z_rot:   1.0000E-01             
         RFP:
-          rf_frequency:   5.0000E+08             
+          frequency:   5.0000E+08             
           voltage:   5.0000E+03             
-          phi0:  -1.9000E-01             
-          num_cells:   1.0000E+01             
+          phase:  -1.1938E+00             
+          num_cells: 15
           L_active:   4.4969E+00             
           cavity_type: STANDING_WAVE       
         Bmad:
@@ -645,10 +651,10 @@ PALS:
           x_rot:  -1.0000E-03             
           z_rot:   1.0000E-01             
         RFP:
-          rf_frequency:   5.0000E+08             
+          frequency:   5.0000E+08             
           voltage:   5.0000E+00             
-          phi0:  -1.9000E-01             
-          num_cells:   1.0000E+01             
+          phase:  -1.1938E+00             
+          num_cells: 15
           L_active:   4.4969E+00             
           cavity_type: STANDING_WAVE       
         Bmad:
@@ -662,10 +668,10 @@ PALS:
           x_rot:  -1.0000E-03             
           z_rot:   1.0000E-01             
         RFP:
-          rf_frequency:   5.0000E+08             
+          frequency:   5.0000E+08             
           voltage:   5.0450E+03             
-          phi0:  -1.9000E-01             
-          num_cells:   1.0000E+01             
+          phase:  -1.1938E+00             
+          num_cells: 15
           L_active:   4.4969E+00             
           cavity_type: TRAVELING_WAVE      
         Bmad:
@@ -702,7 +708,7 @@ PALS:
         kind: Controller
         control_type: ABSOLUTE
         variables:
-          xk:   1.0000E-03             
+          - xk:   1.0000E-03             
         controls:
           - parameter: quadrupole1>MagneticMultipoleP.Kn0
             expression:  -1.1785E+00              * (2*xk)
@@ -723,7 +729,7 @@ PALS:
         kind: Controller
         control_type: ABSOLUTE
         variables:
-          xk2:   2.0000E-03             
+          - xk2:   2.0000E-03             
         controls:
           - parameter: quadrupole1>MagneticMultipoleP.Kn0
             expression:  -1.1785E+00              * (xk2) +  -1.1785E+00              * (3*xk2)

@@ -48,7 +48,7 @@ integer n, i, j, k, ix, ib, ie, iu, is, n_names, ix_match, ix_pass, ix_r
 integer :: ix_lord, ix_super, ie1, ib1, id, id1, id2, id_del = 2
 integer, allocatable :: an_indexx(:), index_list(:)
 
-logical header_needed, has_been_added, in_multi_region, have_expand_lattice_line, err, is_added
+logical header_needed, has_been_added, in_multi_region, have_expand_lattice_line, err, is_added, is_rf
 logical, optional :: err_flag
 
 character(*) pals_file
@@ -211,7 +211,7 @@ do ib = 0, ubound(lat%branch, 1)
     call write_list_header(id, ele_name)
 
     call write_str_dict(id1, '', 'kind', pals_ele_type(ele%key))
-    call write_logic_dict(id1, '', 'is_on', ele%is_on, .false., .true.)
+    call write_logic_dict(id1, '', 'is_on', ele%is_on, default = .true.)
 
     header_needed = .true.
     call write_str_dict(id2, 'MetaP', 'label', quote(ele%type), header_needed)
@@ -398,34 +398,32 @@ do ib = 0, ubound(lat%branch, 1)
     if (has_attribute(ele, 'RF_FREQUENCY')) then
       header_needed = .true.
 
-      if (is_true(ele%value(harmon_master$))) then
-        call write_real_dict(id2, 'RFP', 'rf_frequency', ele%value(rf_frequency$), header_needed)
+      ! harmon_master$ shares its index with gradient_tot$ so only check where it is a valid attribute.
+      if (has_attribute(ele, 'HARMON_MASTER') .and. is_true(ele%value(harmon_master$))) then
+        call write_real_dict(id2, 'RFP', 'harmonic_number', ele%value(harmon$), header_needed)
       else
-        call write_real_dict(id2, 'RFP', 'rf_frequency', ele%value(rf_frequency$), header_needed)
+        call write_real_dict(id2, 'RFP', 'frequency', ele%value(rf_frequency$), header_needed)
       endif
 
-      if (ele%key == lcavity$) then
-        if (ele%field_master) then
-          call write_real_dict(id2, 'RFP', 'gradient', ele%value(gradient$) + ele%value(gradient_err$), header_needed)
-        else
-          call write_real_dict(id2, 'RFP', 'voltage', ele%value(voltage$) + ele%value(voltage_err$), header_needed)
-        endif
+      ! Bmad defines gradient = voltage / L while PALS defines gradient = voltage / L_active.
+      ! pals_rf_value takes care of this.
 
-        call write_real_dict(id2, 'RFP', 'phi0', ele%value(phi0$) + ele%value(phi0_err$), header_needed)
-        call write_real_dict(id2, 'RFP', 'num_cells', ele%value(n_rf_steps$), header_needed)
-        call write_real_dict(id2, 'RFP', 'L_active', ele%value(l_active$), header_needed)
-
-      else
-        if (ele%field_master) then
-          call write_real_dict(id2, 'RFP', 'gradient', ele%value(gradient$), header_needed)
-        else
-          call write_real_dict(id2, 'RFP', 'voltage', ele%value(voltage$), header_needed)
-        endif
-
-        call write_real_dict(id2, 'RFP', 'phi0', ele%value(phi0$), header_needed)
-        call write_str_dict(id2, 'RFP', 'zero_phase', 'ABOVE_TRANSITION', header_needed)
+      if (ele%field_master .and. pals_gradient_ok(ele)) then
+        call write_real_dict(id2, 'RFP', 'gradient', pals_rf_value(ele, 'RFP.gradient', is_rf), header_needed)
+      elseif (has_attribute(ele, 'VOLTAGE')) then
+        call write_real_dict(id2, 'RFP', 'voltage', pals_rf_value(ele, 'RFP.voltage', is_rf), header_needed)
       endif
 
+      if (has_attribute(ele, 'PHI0')) call write_real_dict(id2, 'RFP', 'phase', pals_rf_value(ele, 'RFP.phase', is_rf), header_needed)
+
+      if (has_attribute(ele, 'N_CELL')) then
+        ix = pals_num_cells(ele)
+        if (ix > -1) call write_str_dict(id2, 'RFP', 'num_cells', int_str(ix), header_needed)
+      endif
+
+      if (has_attribute(ele, 'L_ACTIVE')) call write_real_dict(id2, 'RFP', 'L_active', ele%value(l_active$), header_needed)
+
+      if (ele%key /= lcavity$) call write_str_dict(id2, 'RFP', 'zero_phase', 'ABOVE_TRANSITION', header_needed)
 
       if (has_attribute(ele, 'CAVITY_TYPE')) then
         call write_switch_dict(id2, 'RFP', 'cavity_type', 0, [character(20):: 'STANDING_WAVE', 'TRAVELING_WAVE', 'STANDING_WAVE'], nint(ele%value(cavity_type$)), header_needed)
@@ -651,7 +649,7 @@ do ie = lat%n_ele_track+1, lat%n_ele_max
     header_needed = .true.
     do i = 1, size(ele%control%var)
       var => ele%control%var(i)
-      call write_real_dict(id2, 'variables', downcase(var%name), var%value, header_needed, .false.)
+      call write_real_list(id2, 'variables', downcase(var%name), var%value, header_needed, .false.)
     enddo
 
     ! Note: A Bmad attribute may map to more than one PALS attribute (EG: HKICK of a tilted element
@@ -668,17 +666,27 @@ do ie = lat%n_ele_track+1, lat%n_ele_max
       slave => pointer_to_slave(ele, is, ctl)
       control = ctl
       if (.not. allocated(control%stack)) then
-        print *, 'Overlay', trim(ele%name), ' uses knot points for the control curve. This cannot yet be translated!'
+        print '(3a)', 'Overlay ', trim(ele%name), ' uses knot points for the control curve. PALS has no equivalent so the controls are not translated!'
         exit
       endif
 
       call pals_attrib_name(ctl%attribute, slave, n_pals, pals_name, factor)
       if (n_pals == 0) cycle   ! Attribute cannot be translated.
+      if (.not. super_lord_control_ok(ele, slave, ctl%attribute, n_pals, pals_name)) cycle
 
       do i = 1, size(control%stack)
         select case (control%stack(i)%type)
         case (constant$)      ! Something like "c_light". Note: AtomicAndPhysicalConstants is uppercase by PALS is lower case
-          control%stack(i)%name = downcase(control%stack(i)%name)
+          ! Constants not defined by PALS (EG: "e" = 2.718...) are written as numbers.
+          ! Note: A unary minus is included in the name and value.
+          attrib_name = downcase(control%stack(i)%name)
+          if (attrib_name(1:1) == '-') attrib_name = attrib_name(2:)
+          select case (attrib_name)
+          case ('pi', 'twopi', 'c_light', 'e_charge', 'h_planck', 'degrees')
+            control%stack(i)%name = downcase(control%stack(i)%name)
+          case default
+            control%stack(i)%name = adjustl(re_str(control%stack(i)%value))
+          end select
         case default
           control%stack(i)%name = downcase(control%stack(i)%name)
         end select
@@ -722,8 +730,20 @@ do ie = lat%n_ele_track+1, lat%n_ele_max
         if (resid /= 0) line = trim(line) // ' + ' // re_str(resid)
       endif
 
-      call write_str_dict(id2, 'controls', '- parameter', ctl_param(i), header_needed)
-      call write_str_dict(id2+id_del, 'controls', 'expression', line, header_needed)
+      ! Superposition is not translated so control of a super_lord becomes control of its super_slaves.
+      ! super_lord_control_ok has verified that the PALS value of the parameter is the same for all slaves.
+
+      slave => ctl_slave(i)%ele
+      if (slave%lord_status == super_lord$) then
+        do j = 1, slave%n_slave
+          slave2 => pointer_to_slave(slave, j)
+          call write_str_dict(id2, 'controls', '- parameter', trim(pals_ele_name(slave2)) // '>' // ctl_attrib(i), header_needed)
+          call write_str_dict(id2+id_del, 'controls', 'expression', line, header_needed)
+        enddo
+      else
+        call write_str_dict(id2, 'controls', '- parameter', ctl_param(i), header_needed)
+        call write_str_dict(id2+id_del, 'controls', 'expression', line, header_needed)
+      endif
     enddo
   end select
 enddo
@@ -740,24 +760,18 @@ subroutine write_element_to_beamline (indnt, ele, lat, line)
 
 type (lat_struct), target :: lat
 type (ele_struct) :: ele
-type (ele_struct), pointer :: lord, m_lord, slave
+type (ele_struct), pointer :: lord
 
 character(*) line
-character(40) lord_name
 
-integer indnt, iu, ix, ii, ix_slave
+integer indnt
 
 !
 
-if (ele%slave_status == super_slave$) then
-  do ii = 1, slave%n_lord
-    lord => pointer_to_lord(ele, ii, ix_slave_back = ix_slave)
-    if (lord%lord_status /= super_lord$) cycle
-    if (ix_slave /= 1) cycle
-    line = trim(line) // ' ' // trim(pals_ele_name(lord)) // ', '
-  enddo
+! Superposition is not yet translated. Instead, the super_slave elements, which are the elements that
+! are actually tracked through, are used in the line. Element definitions for these slaves have been written.
 
-elseif (ele%slave_status == multipass_slave$) then
+if (ele%slave_status == multipass_slave$) then
   lord => pointer_to_lord(ele, 1)
   line = trim(line) // ' ' // trim(pals_ele_name(lord)) // ', '
 
@@ -943,7 +957,7 @@ integer n_pals
 character(*) bmad_name
 character(40) pals_name(2)
 real(rp) factor(2)
-integer n
+integer n, i
 logical, optional :: no_print
 
 ! factor is the conversion factor from Bmad parameter to PALS parameter.
@@ -954,6 +968,16 @@ pals_name = ''
 factor = 1.0_rp
 n = len_trim(bmad_name)
 
+! A controller variable controlled by another controller. PALS syntax is "{controller-name}>{variable-name}".
+
+if (ele%key == overlay$ .or. ele%key == group$) then
+  do i = 1, size(ele%control%var)
+    if (upcase(ele%control%var(i)%name) /= bmad_name) cycle
+    pals_name(1) = downcase(ele%control%var(i)%name)
+    return
+  enddo
+endif
+
 if ((bmad_name(1:1) == 'A' .or. bmad_name(1:1) == 'B') .and. n >= 7 .and. bmad_name(max(1,n-4):n) == '_ELEC' .and. is_integer(bmad_name(2:max(2,n-5)), ix)) then
   pals_name(1) = 'ElectricMultipoleP.E'
   if (bmad_name(1:1) == 'A') then
@@ -963,19 +987,20 @@ if ((bmad_name(1:1) == 'A' .or. bmad_name(1:1) == 'B') .and. n >= 7 .and. bmad_n
   endif
 
   pals_name(1) = trim(pals_name(1)) // bmad_name(2:n-5)
-  factor(1) = factorial(ix)
+  factor(1) = factorial(ix) * pals_ab_scale(ele, ix, electric$)
   return
 endif
 
 !
 
 if ((bmad_name(1:1) == 'A' .or. bmad_name(1:1) == 'B') .and. is_integer(bmad_name(2:), ix)) then
+  ! With field_master = T, the Bmad multipole is in field units so no conversion is needed for the PALS
+  ! Bn/Bs field. Otherwise the multipole is normalized as is the PALS Kn/Ks.
+
   if (ele%field_master) then
     pals_name(1) = 'MagneticMultipoleP.B'
-    factor(1) = ele%value(p0c$) / (charge_of(ele%ref_species) * c_light)
   else
     pals_name(1) = 'MagneticMultipoleP.K'
-    factor(1) = 1
   endif
 
   if (bmad_name(1:1) == 'A') then
@@ -985,7 +1010,7 @@ if ((bmad_name(1:1) == 'A' .or. bmad_name(1:1) == 'B') .and. is_integer(bmad_nam
   endif
 
   pals_name(1) = trim(pals_name(1)) // bmad_name(2:)
-  factor(1) = factor(1) * factorial(ix)
+  factor(1) = factorial(ix) * pals_ab_scale(ele, ix, magnetic$)
 
   ! Note: The element definition writes the integrated multipole (with an "L" suffix) only if the
   ! element has zero length. Otherwise the length normalized multipole is written.
@@ -1030,10 +1055,21 @@ case ('X2_LIMIT');      pals_name(1) = 'ApertureP.x_max'; factor(1) = -1
 case ('Y1_LIMIT');      pals_name(1) = 'ApertureP.y_min'
 case ('Y2_LIMIT');      pals_name(1) = 'ApertureP.y_max'; factor(1) = -1
 
-case ('VOLTAGE');       pals_name(1) = 'RFP.voltage'
-case ('GRADINET');      pals_name(1) = 'RFP.gradient'
-case ('PHASE');         pals_name(1) = 'RFP.phase'
-case ('RF_FREQUENCY');  pals_name(1) = 'RFP.frequency'
+! The PALS RF voltage, gradient and phase include the Bmad error attributes. See pals_rf_value.
+! Bmad gradient = voltage / L while PALS gradient = voltage / L_active.
+! To be consistent with the element definition, the gradient is controlled if field_master = T and
+! the voltage is controlled otherwise.
+
+case ('VOLTAGE', 'VOLTAGE_ERR', 'GRADIENT', 'GRADIENT_ERR')
+  if (bmad_name(1:1) == 'G') factor(1) = ele%value(l$)   ! Convert to voltage
+  if (ele%field_master .and. pals_gradient_ok(ele)) then
+    pals_name(1) = 'RFP.gradient'
+    factor(1) = factor(1) * pals_gradient_factor(ele) / ele%value(l$)
+  else
+    pals_name(1) = 'RFP.voltage'
+  endif
+case ('PHI0', 'PHI0_ERR');         pals_name(1) = 'RFP.phase'; factor(1) = twopi
+case ('RF_FREQUENCY');             pals_name(1) = 'RFP.frequency'
 
 case ('T_OFFSET');      pals_name(1) = 't_offset'
 case ('KS');            pals_name(1) = 'Ksol'
@@ -1192,8 +1228,10 @@ end subroutine pals_kick_attrib_name
 !------------------------------------------------------
 ! contains
 
-! Return the constant (not controlled) part of the PALS multipole attribute pals_name of slave.
-! Zero is returned if pals_name is not a multipole attribute or if there is nothing to add.
+! Return the constant (not controlled) part of the PALS multipole or RF attribute pals_name of slave.
+! Zero is returned if pals_name is not a multipole or RF attribute or if there is nothing to add.
+! Example: An overlay controlling GRADIENT_ERR of an lcavity controls PALS RFP.gradient which also
+! gets a contribution from the Bmad GRADIENT.
 ! Since several controllers may control a given component, and each controller writes its own
 ! expression for it, the constant part is only returned for the first controller of the component.
 ! Note: Group elements are ignored here since a group control is relative (a delta).
@@ -1204,17 +1242,22 @@ type (ele_struct) slave, lord
 type (ele_struct), pointer :: this_lord
 type (control_struct), pointer :: this_ctl
 
+type (all_pointer_struct) a_ptr
+
 real(rp) resid, tot, sum_ctl, fact(2)
-integer ix1, il, kk, np, n_done, ix_done(40)
+integer ix1, il, kk, np, n_done
 character(*) pals_name
-character(40) nam(2)
-logical is_mult, is_new, contributes
+character(40) nam(2), name_done(40)
+logical is_mult, is_new, contributes, err
 
 !
 
 resid = 0
 tot = pals_multipole_value(slave, pals_name, is_mult)
-if (.not. is_mult) return
+if (.not. is_mult) then
+  tot = pals_rf_value(slave, pals_name, is_mult)
+  if (.not. is_mult) return
+endif
 
 ! sum_ctl is the present value of the part of the component that is controlled.
 ! Multiple controllers may control a given attribute. In this case the attribute value is the sum
@@ -1227,26 +1270,30 @@ ix1 = 0
 do il = 1, slave%n_lord
   this_lord => pointer_to_lord(slave, il, this_ctl)
   if (this_lord%key /= overlay$) cycle
-  if (this_ctl%ix_attrib < 1 .or. this_ctl%ix_attrib > num_ele_attrib$) cycle
   call pals_attrib_name(this_ctl%attribute, slave, np, nam, fact, no_print = .true.)
 
   is_new = .true.
   do kk = 1, n_done
-    if (ix_done(kk) == this_ctl%ix_attrib) is_new = .false.
+    if (name_done(kk) == this_ctl%attribute) is_new = .false.
   enddo
+
+  ! Note: Multipole attributes (A0, B1, etc.) are not stored in slave%value so use pointer_to_attribute.
 
   contributes = .false.
   do kk = 1, np
     if (nam(kk) /= pals_name) cycle
     contributes = .true.
-    if (is_new) sum_ctl = sum_ctl + fact(kk) * slave%value(this_ctl%ix_attrib)
+    if (.not. is_new) cycle
+    call pointer_to_attribute(slave, this_ctl%attribute, .false., a_ptr, err, .false.)
+    if (err .or. .not. associated(a_ptr%r)) cycle
+    sum_ctl = sum_ctl + fact(kk) * a_ptr%r
   enddo
 
   if (.not. contributes) cycle
   if (ix1 == 0) ix1 = this_lord%ix_ele    ! First controller of this component.
-  if (is_new .and. n_done < size(ix_done)) then
+  if (is_new .and. n_done < size(name_done)) then
     n_done = n_done + 1
-    ix_done(n_done) = this_ctl%ix_attrib
+    name_done(n_done) = this_ctl%attribute
   endif
 enddo
 
@@ -1256,6 +1303,44 @@ if (ix1 /= lord%ix_ele) return
 if (abs(tot - sum_ctl) > 1e-14_rp * max(abs(tot), abs(sum_ctl))) resid = tot - sum_ctl
 
 end function pals_control_residual
+
+!------------------------------------------------------
+! contains
+
+! Return the factor that converts a Bmad An, Bn (or An_elec, Bn_elec) multipole of order n to the
+! corresponding a(n), b(n) used when writing the element definition (see multipole_ele_to_ab).
+! This is unity unless the element has scale_multipoles = T in which case the multipole is scaled
+! by the element's reference strength and the measurement radius.
+! Note: Any field_master conversion is not included here since it is undone when writing B-type PALS values.
+
+function pals_ab_scale(ele, n, pole_type) result (scale)
+
+type (ele_struct) ele
+type (ele_struct) ele2
+
+real(rp) scale, a_p(0:n_pole_maxx), b_p(0:n_pole_maxx)
+real(rp), pointer :: a0(:), b0(:), ksl0(:)
+integer n, pole_type, ixp
+
+!
+
+scale = 1
+if (.not. ele%scale_multipoles) return
+
+ele2 = ele
+ele2%slave_status = free$
+ele2%field_master = .false.
+ele2%is_on = .true.
+ele2%multipoles_on = .true.
+call multipole_init(ele2, pole_type, zero = .true.)
+call pointer_to_ele_multipole(ele2, a0, b0, ksl0, pole_type)
+b0(n) = 1
+
+call multipole_ele_to_ab(ele2, .false., ixp, a_p, b_p, pole_type)
+scale = b_p(n)
+call deallocate_ele_pointers(ele2)
+
+end function pals_ab_scale
 
 !------------------------------------------------------
 ! contains
@@ -1334,6 +1419,162 @@ endif
 is_multipole = .true.
 
 end function pals_multipole_value
+
+!------------------------------------------------------
+! contains
+
+! Return the value of the PALS RF attribute pals_name ('RFP.voltage', 'RFP.gradient', or 'RFP.phase') as
+! computed when writing the element definition. is_rf is set False if pals_name is not one of these.
+! Note: Bmad gradient = voltage / L while PALS gradient = voltage / L_active.
+
+function pals_rf_value(ele, pals_name, is_rf) result (value)
+
+type (ele_struct) ele
+real(rp) value
+character(*) pals_name
+logical is_rf
+
+!
+
+value = 0
+is_rf = .true.
+
+select case (pals_name)
+case ('RFP.voltage')
+  if (.not. has_attribute(ele, 'VOLTAGE')) return
+  value = ele%value(voltage$)
+  if (ele%key == lcavity$) value = value + ele%value(voltage_err$)
+
+case ('RFP.gradient')
+  if (.not. has_attribute(ele, 'GRADIENT')) return
+  value = ele%value(gradient$)
+  if (ele%key == lcavity$) value = value + ele%value(gradient_err$)
+  value = value * pals_gradient_factor(ele)
+
+case ('RFP.phase')
+  if (.not. has_attribute(ele, 'PHI0')) return
+  value = ele%value(phi0$)
+  if (ele%key == lcavity$) value = value + ele%value(phi0_err$)
+  value = twopi * value
+
+case default
+  is_rf = .false.
+end select
+
+end function pals_rf_value
+
+!------------------------------------------------------
+! contains
+
+! Return True if the RF gradient of ele can be expressed in PALS.
+! Since PALS gradient = voltage / L_active, this is not possible if L_active is zero.
+
+function pals_gradient_ok(ele) result (is_ok)
+
+type (ele_struct) ele
+logical is_ok
+
+!
+
+is_ok = has_attribute(ele, 'GRADIENT')
+if (.not. is_ok) return
+if (has_attribute(ele, 'L_ACTIVE')) is_ok = (ele%value(l_active$) > 0)
+
+end function pals_gradient_ok
+
+!------------------------------------------------------
+! contains
+
+! Return the factor to convert from Bmad gradient (= voltage / L) to PALS gradient (= voltage / L_active).
+
+function pals_gradient_factor(ele) result (factor)
+
+type (ele_struct) ele
+real(rp) factor
+
+!
+
+factor = 1
+if (.not. has_attribute(ele, 'L_ACTIVE')) return
+if (ele%value(l_active$) <= 0) return
+factor = ele%value(l$) / ele%value(l_active$)
+
+end function pals_gradient_factor
+
+!------------------------------------------------------
+! contains
+
+! Return the number of physical RF cells (not the number of integration steps n_rf_steps).
+! With the bmad_standard field model, this is the number of half-wavelength cells in L_active.
+! Otherwise this is the value of n_cell. -1 is returned if the number is not known.
+
+function pals_num_cells(ele) result (n_cell)
+
+type (ele_struct) ele
+integer n_cell
+
+!
+
+if (ele%value(rf_wavelength$) > 0 .and. ele%field_calc == bmad_standard$) then
+  n_cell = nint(2.0_rp * ele%value(l_active$) / ele%value(rf_wavelength$))
+else
+  n_cell = max(-1, nint(ele%value(n_cell$)))
+endif
+
+end function pals_num_cells
+
+!------------------------------------------------------
+! contains
+
+! Superposition is not yet translated (the super_slaves are written instead). So control of a super_lord
+! attribute is translated as control of the attribute in each of the super_slaves. This is only valid
+! if the PALS value is the same for all slaves (EG: Length normalized multipoles) and if no slave has
+! multiple super_lords. Return False (and print a message) if this is not the case.
+
+function super_lord_control_ok(ctl_ele, lord, bmad_name, n_pals, pals_name) result (is_ok)
+
+type (ele_struct) ctl_ele, lord
+type (ele_struct), pointer :: slave
+type (ele_struct), pointer :: lord2
+integer n_pals, k, j, jj, n_super
+character(*) bmad_name
+character(*) pals_name(:)
+character(40) pn
+logical is_ok
+
+!
+
+is_ok = .true.
+if (lord%lord_status /= super_lord$) return
+
+do k = 1, n_pals
+  pn = pals_name(k)
+  if (pn(1:19) == 'MagneticMultipoleP.' .or. pn(1:19) == 'ElectricMultipoleP.') then
+    if (lord%value(l$) == 0) is_ok = .false.   ! Integrated "L" type multipoles do not split.
+  elseif (pn(1:10) == 'ApertureP.') then
+  else
+    select case (pn)
+    case ('Ksol', 'Bsol', 'BendP.g_ref', 'BendP.tilt_ref', 'RFP.frequency')
+    case default
+      is_ok = .false.
+    end select
+  endif
+enddo
+
+do j = 1, lord%n_slave
+  slave => pointer_to_slave(lord, j)
+  n_super = 0
+  do jj = 1, slave%n_lord
+    lord2 => pointer_to_lord(slave, jj)
+    if (lord2%lord_status == super_lord$) n_super = n_super + 1
+  enddo
+  if (n_super > 1) is_ok = .false.
+enddo
+
+if (.not. is_ok) print '(6a)', 'Control by ', trim(ctl_ele%name), ' of ', trim(bmad_name), ' of superimposed element ', &
+                  trim(lord%name) // ' cannot be translated since superposition is not yet supported!'
+
+end function super_lord_control_ok
 
 !------------------------------------------------------
 ! contains

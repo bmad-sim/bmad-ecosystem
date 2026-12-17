@@ -208,6 +208,9 @@ If \vn{<prefix>} is present, it may be one of
   d       final_model_value = design_value + <number>
   \%       final_model_value = initial_model_value * (1 + <number> / 100)
 \end{example}
+The prefix may be separated from \vn{<number>} by a space or not. For example, \vn{d 1.2e-2} and
+\vn{d1.2e-2} are equivalent. The switches (\vn{-update}, \vn{-silent}, etc.) may be placed either
+before or after the subcommand word (\vn{element}, \vn{variable}, etc.).
 
 Element list format (\sref{s:ele.list.format}), without any embedded blanks, is used for
 the \vn{<element_list>} argument.
@@ -642,6 +645,8 @@ parsing. Format:
 \begin{example}
   pipe \{-append <file_name>\} \{-noprint\} <subcommand> <arguments>
   pipe \{-write <file_name>\} \{-noprint\} <subcommand> <arguments>
+  pipe -python <script> <subcommand> <arguments>
+  pipe -program <command> <subcommand> <arguments>
 \end{example}
 
 The \vn{pipe} command has \vn{-append} and \vn{-write} optional arguments which can be used to
@@ -652,7 +657,21 @@ write the results to a file. The \vn{pipe -append} command will appended to the 
 \end{example}
 
 The \vn{-noprint} option suppresses printing and is useful when writing large amounts of data to a
-file.  The \vn{pipe} command can be used to pass information to a parent process when \tao is run
+file.
+
+The \vn{-python} option runs the \vn{Python} script \vn{<script>} with the output of the \vn{pipe}
+command fed to the script's standard input. The output is not printed to the terminal. If
+\vn{-write} or \vn{-append} is also given, both are done: The output of the \vn{pipe} command
+(not the output of the script) is first written to the file and then the script is run. See the
+\vn{show} command (\sref{s:show}) for more details. Example:
+\begin{example}
+  pipe -python plot_beta.py lat_list -track_only 1@0>>*|model ele.s,ele.a.beta
+\end{example}
+
+The \vn{-program} option is like \vn{-python} except that \vn{<command>} is an arbitrary shell
+command. See the \vn{show} command for more details.
+
+The \vn{pipe} command can be used to pass information to a parent process when \tao is run
 as a subprocess.  The parent process may be any scripting program like Pipe, Perl, Tcl, etc.  In
 particular, see the \vn{Python Interface} chapter (\sref{c:python}) for details on how to run
 \tao as a Python subprocess.
@@ -1948,6 +1967,7 @@ For \vn{set var}, the \vn{<parameter>}s that can be set are:
   merit_type  ! How merit contribution is calculated.
   key_bound   ! Model value can be modified using keyboard?
   key_delta   ! Change in model value when key is pressed.
+  key_val0    ! Saved model value used by single mode "= <arrow>" keys.
 \end{example}
 
 Example:
@@ -2010,11 +2030,14 @@ Format:
 \begin{example}
   show \{-append <file_name>\} \{-noprint\} \{-no_err_out\} <subcommand>
   show \{-write <file_name>\} \{-noprint\} \{-no_err_out\} <subcommand>
+  show -python <script> <subcommand>
+  show -program <command> <subcommand>
 \end{example}
 
 \vn{<subcommand>} subcommands may be one of:
 \begin{example}
   show alias                   ! Show aliases \sref{s:show.alias}.
+  show attribute ...           ! Show element attributes in Bmad lattice format \sref{s:show.attribute}.
   show beam ...                ! Show beam info \sref{s:show.beam}.
   show bmad_com                ! Old syntax for \vn{show global -bmad_com} \sref{s:show.global}.
   show branch ...              ! Show lattice branch info \sref{s:show.branch}.
@@ -2089,8 +2112,36 @@ When writing to a file, if there are any error messages (for example, that somet
 computed), the error messages are reproduced in the file. If this behavior is not wanted, the
 \vn{-no_err_out} switch may be used to block the error messages being written.
 
-The \vn{-append}, \vn{-write}, \vn{-noprint}, and \vn{-no_err_out} switches must be placed before
-\vn{<subcommand>}.
+The \vn{-python} option runs the \vn{Python} script \vn{<script>} with the output of the \vn{show}
+command fed to the script's standard input. The output is not printed to the terminal (anything the
+script prints will be). If \vn{-write} or \vn{-append} is also given, both are done: The output of
+the \vn{show} command (not the output of the script) is first written to the file and then the
+script is run. The script is run using \vn{python3}. Arguments may be passed to the script by
+enclosing the script name and arguments in quotes. Example:
+\begin{example}
+  show -python count_quads.py lat quad::*
+  show -python "summarize.py --brief" universe
+\end{example}
+Within the script, the output can be read with, for example:
+\begin{example}
+  import sys
+  for line in sys.stdin:
+    ...
+\end{example}
+
+The \vn{-program} option is like \vn{-python} except that \vn{<command>} is an arbitrary shell
+command which is fed the output of the \vn{show} command on its standard input. If the command
+contains spaces it must be enclosed in quotes. A shell pipeline may be used. Examples:
+\begin{example}
+  show -program "grep -i quad" lat               ! Only show lines containing "quad".
+  show -program "sort -k 2 | head -5" var        ! Sort and show the first five lines.
+  show -program "perl myscript.pl" universe      ! Run a perl script.
+\end{example}
+Note: Many programs signal "nothing found" with a non-zero exit status (for example, \vn{grep} when
+no line matches). \tao reports this as an error. Only one of \vn{-python} or \vn{-program} may be used.
+
+The \vn{-append}, \vn{-write}, \vn{-noprint}, \vn{-no_err_out}, \vn{-python}, and \vn{-program}
+switches must be placed before \vn{<subcommand>}.
 
 Note: When running \tao as a subprocess, use the \vn{pipe} command (\sref{s:pipe.cmd})
 instead of the \vn{show} command for communicating with the parent process.
@@ -2111,6 +2162,42 @@ Syntax:
 \end{example}
 
 Shows a list of defined aliases. See the \vn{alias} command for more details.
+
+%% show attribute --------------------------------------------------------------
+
+\subsection{show attribute}
+\label{s:show.attribute}
+
+Syntax:
+\begin{example}
+  show attribute \{#format <format-string>\} <ele_list> <attribute>
+  show attribute \{#format <format-string>\} <ele_list>[<attribute>]
+\end{example}
+
+Shows the value of an element attribute for a set of elements. The output is in Bmad lattice file
+format so, for example, the output can be written to a file using the \vn{show -append} or
+\vn{show -write} switches (\sref{s:show}) and this file can then be used as part of a Bmad lattice file.
+
+The \vn{<ele_list>} argument is a list of elements (\sref{s:ele.list.format}). Elements
+that do not have the given attribute are ignored. Super slave and multipass slave elements are
+also ignored since their names are not valid in a lattice file. If multiple elements with the same
+name have the same attribute value, only one line is printed for that name.
+
+The \vn{\#format} switch can be used to set the number format for real valued attributes. The
+default format is \vn{es25.17e3} which gives full precision. See \vn{show value}
+(\sref{s:show.value}) for more details on format strings.
+
+Examples:
+\begin{example}
+  show attribute q1*pr k1         ! Show K1 of all elements matching "q1*pr"
+  show attribute 2@quad::*[k1]    ! Show K1 of all quadrupoles in universe 2.
+  show -append k1.bmad attrib #format es16.8 q1*pr k1  ! Append the output to file k1.bmad
+\end{example}
+Example output:
+\begin{example}
+  Q1APR[K1] = -9.15525365584607400E-002
+  Q1BPR[K1] = -7.96727590873939630E-002
+\end{example}
 
 %% show beam --------------------------------------------------------------
 

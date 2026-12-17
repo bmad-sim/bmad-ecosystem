@@ -38,7 +38,7 @@ character(20), parameter :: tao_write_action_names(34) = [character(20):: &
 
 ! "show <what>" names. See tao_show_this.
 
-character(20), parameter :: tao_show_what_names(48) = [character(20):: 'alias', 'beam', 'branch', 'building_wall', &
+character(20), parameter :: tao_show_what_names(49) = [character(20):: 'alias', 'attribute', 'beam', 'branch', 'building_wall', &
         'chromaticity', 'constraints', 'control', 'curve', 'data', 'debug', &
         'derivative', 'dynamic_aperture', 'element', 'emittance', 'field', 'global', 'graph', &
         'history', 'hom', 'internal', 'key_bindings', 'lattice', 'matrix', 'merit', 'normal_form', &
@@ -54,6 +54,20 @@ character(20), parameter :: tao_set_target_names(33) = [character(20) :: 'branch
       'csr_param', 'floor_plan', 'lat_layout', 'geodesic_lm', 'default', 'key', 'particle_start', &
       'plot_page', 'ran_state', 'symbolic_number', 'beam', 'beam_start', 'dynamic_aperture', &
       'global', 'region', 'calculate', 'space_charge_com', 'ptc_com', 'tune', 'z_tune']
+
+! "set data <datum>|<component>" and "set variable <var>|<component>" names: the
+! components of tao_find_data / tao_find_var that tao_set_data_cmd / tao_set_var_cmd
+! do not reject as not settable. Aliases like "meas_value" are left out.
+
+character(16), parameter :: tao_set_data_component_names(22) = [character(16):: &
+              'meas', 'ref', 'weight', 's_offset', 'ref_s_offset', 'error_rms', &
+              'good_meas', 'good_ref', 'good_user', 'good_opt', 'good_plot', &
+              'ix_ele', 'ix_ele_start', 'ix_ele_ref', 'ix_uni', 'eval_point', &
+              'merit_type', 'ele_name', 'ele_start_name', 'ele_ref_name', 'data_type', 'data_source']
+
+character(16), parameter :: tao_set_var_component_names(14) = [character(16):: &
+              'model', 'meas', 'ref', 'step', 'weight', 'high_lim', 'low_lim', 'key_delta', &
+              'key_val0', 'good_user', 'good_opt', 'good_plot', 'key_bound', 'merit_type']
 
 ! "set ptc_com <component>" names. tao_set_ptc_com_cmd validates against the full list
 ! before its select case; completion offers T/F for the logical ones.
@@ -114,6 +128,25 @@ character(40), parameter :: tao_pipe_cmd_names(114) = [character(40) :: &
           'taylor_map', 'twiss_at_s', 'universe', &
           'var_v1_create', 'var_v1_destroy', 'var_create', 'var_general', 'var_v1_array', 'var_v_array', 'var', &
           'wall3d_radius', 'wave']
+
+! Tao startup switches, given on the command line or after "reinitialize tao".
+! See tao_parse_command_args.
+
+character(46), parameter :: tao_init_switch_names(41) = [character(46):: '-?', 'help', &
+                    '-beam0', '-beam_file', '-beam_init_file_name', '-beam_init_position_file', '-beam_position0', &
+                    '-building_wall_file', '-clear', '-color_prompt', '-command', '-data_file', '-debug', &
+                    '-disable_smooth_line_calc', '-external_plotting', '-geometry', '-help', '-hook_init_file', &
+                    '-init_file', '-lattice_file', '-log_startup', '-n_threads', '-no_rad_int', '-no_stopping', '-noinit', &
+                    '-noplot', '-nostartup', '-plot_file', '-prompt_color', '-quiet', '-reverse', '-rf_on', &
+                    '-silent_run', '-slice_lattice', '-start_branch_at', '-startup_file', '-symbol_import', &
+                    '-tree', '-var_file', '-verbose', '-version']
+
+! The startup switches that are followed by a file name.
+
+character(46), parameter :: tao_init_file_switch_names(13) = [character(46):: &
+                    '-beam0', '-beam_file', '-beam_init_file_name', '-beam_init_position_file', '-beam_position0', &
+                    '-building_wall_file', '-data_file', '-hook_init_file', '-init_file', '-lattice_file', &
+                    '-plot_file', '-startup_file', '-var_file']
 
 ! Switch lists are in tao_switches_for (below). Switch names are character(28).
 
@@ -315,11 +348,11 @@ integer, parameter :: c = tao_switch_name_len
 
 select case (context)
 case ('change');                    switches = [character(c):: '-silent', '-update', '-listing', '-branch', '-mask']
-case ('pipe');                      switches = [character(c):: '-append', '-write', '-noprint']
+case ('pipe');                      switches = [character(c):: '-append', '-write', '-noprint', '-python', '-program']
 case ('place');                     switches = [character(c):: '-no_buffer']
 case ('read');                      switches = [character(c):: '-universe', '-silent']
 case ('set');                       switches = [character(c):: '-update', '-mask', '-branch', '-listing', '-silent']
-case ('show');                      switches = [character(c):: '-append', '-write', '-noprint', '-no_err_out']
+case ('show');                      switches = [character(c):: '-append', '-write', '-noprint', '-no_err_out', '-python', '-program']
 case ('show beam');                 switches = [character(c):: '-universe', '-lattice', '-comb', '-z']
 case ('show branch');               switches = [character(c):: '-universe']
 case ('show chromaticity');         switches = [character(c):: '-universe', '-taylor']
