@@ -563,7 +563,9 @@ SET (MASTER_INC_DIRS
 )
 
 # If we use system HDF5 libraries, search for include directories
-find_package(HDF5 COMPONENTS Fortran HL)
+# HDF5 >= 2.3 only finds MPI for requested languages, but hdf5-targets.cmake
+# always defines the C library, which links MPI::MPI_C.
+find_package(HDF5 COMPONENTS C Fortran HL)
 if (HDF5_FOUND)
   if(ENABLE_SHARED OR ENABLE_SHARED_ONLY)
     if(TARGET hdf5_hl_fortran-shared)
