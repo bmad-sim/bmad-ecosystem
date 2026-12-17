@@ -542,7 +542,7 @@ ie = ie_start
 s_target = s_start
 ele => point_to_this_ele (branch%ele(ie), rad_map_save)
 ix_slice = -1  ! ix_slice will equal -1 if not tracking internally in a sliced element.
-n_slice = max(1, int(1.01_rp*ele%value(l$) / ds_save))
+n_slice = comb_n_slice(ele, ds_save)
 
 do
   n_loop = n_loop + 1
@@ -693,7 +693,7 @@ do
       ie = 1
     endif
     ele => point_to_this_ele (branch%ele(ie), rad_map_save, ele)
-    n_slice = max(1, int(1.01_rp*ele%value(l$) / ds_save))
+    n_slice = comb_n_slice(ele, ds_save)
   endif
 enddo
 
@@ -719,6 +719,31 @@ tao_branch%track_state = ix_track
 
 !-----------------------------------------------------------------------
 contains
+
+function comb_n_slice (ele, ds_save) result (n_slice)
+
+! Number of slices an element is divided into for comb (bunch_params_comb) tracking.
+! Elements whose transport cannot be divided longitudinally (EG a Taylor map, which has no
+! length dependence) are tracked as a whole. Otherwise each slice would apply the full map.
+! This mirrors the element types that split_lat and create_element_slice refuse to split.
+
+type (ele_struct) ele
+real(rp) ds_save
+integer n_slice
+
+!
+
+select case (ele%key)
+case (taylor$, match$, custom$, hybrid$)
+  n_slice = 1
+case default
+  n_slice = max(1, int(1.01_rp*ele%value(l$) / ds_save))
+end select
+
+end function comb_n_slice
+
+!-----------------------------------------------------------------------
+! contains
 
 function point_to_this_ele (target_ele, rad_map_save, old_ele) result (ptr_ele)
 
