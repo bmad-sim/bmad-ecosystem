@@ -29,7 +29,11 @@ type csr_ele_info_struct
   real(rp) theta_chord                         ! Reference angle of chord in z-x plane
   real(rp) L_chord                             ! Chord Length. Negative if bunch moves backwards in element.
   real(rp) dL_s                                ! L_s(of element) - L_chord
-  logical :: large_angle = .false.             ! Centroid end angle beyond csr_spline_theta_max? See csr_spline_slope.
+  real(rp) :: y_floor1 = 0                     ! Floor height of the centroid at the exit end. The geometry above is
+                                               !   the projection onto the horizontal plane. y_floor1 is only used for the
+                                               !   orbit length in the kick weight (csr%actual_track_step).
+  real(rp) :: theta_end = 0                    ! Max of |theta0|, |theta1|: Centroid end angles with respect to the chord.
+  logical :: large_angle = .false.             ! theta_end > csr_spline_theta_max and not yet warned about? See csr_spline_slope.
 end type
 
 ! Beyond this angle between the centroid direction at an element end and the centroid chord, the spline
@@ -38,8 +42,9 @@ end type
 real(rp), parameter, private :: csr_spline_theta_max = pi / 6
 
 ! Elements already warned about in csr_large_angle_warn. Used so the warning is only issued once per element.
+! Each entry is the element name, lattice location, angle in degrees, and lattice file name.
 
-character(60), allocatable, private :: csr_large_angle_warned(:)
+character(500), allocatable, private :: csr_large_angle_warned(:)
 
 type csr_bunch_slice_struct  ! Structure for a single particle bin.
   real(rp) :: x0 = 0, y0 = 0 ! Transverse center of the particle distrubution
@@ -94,7 +99,8 @@ type csr_struct           ! Structurture for binning particle averages
   real(rp) s_chord_kick         ! Kick point along beam centroid line
   real(rp) dL_s_kick            ! = dspline_len(0, s_chord_kick, kick element spline). Ls - L_chord up to the kick pt.
   real(rp) y_source             ! Height of source particle.
-  real(rp) kick_factor          ! Coefficient to scale the kick
+  real(rp) kick_factor          ! Coefficient to scale the kick. = step_factor * image charge factor.
+  real(rp) :: step_factor = 1   ! Trapezoidal weight of the step: 1/2 at the first and last steps of an element, 1 otherwise.
   real(rp) actual_track_step    ! ds_track_step scaled by Length_centroid_orbit / Length_element ratio
   real(rp) x0_bunch, y0_bunch   ! Bunch centroid
   type(floor_position_struct) floor_k   ! Floor coords at kick point
@@ -256,6 +262,7 @@ do i = 0, n
   vec = eleinfo%orbit1%vec
   floor%r = [vec(1), vec(3), s_ele%value(l$)]
   eleinfo%floor1 = coords_local_curvilinear_to_floor (floor, s_ele)
+  eleinfo%y_floor1 = eleinfo%floor1%r(2)
   eleinfo%floor1%r(2) = 0  ! Make sure in horizontal plane
   ! The 1d-14 is inserted to avoid 0/0 error at the beginning of an e_gun.
   eleinfo%floor1%theta = s_ele%floor%theta + asin(vec(2) / (1.0_rp + 1d-14 + vec(6)))
@@ -314,7 +321,8 @@ do i = 0, n
   ! direction at the element ends and the centroid curve has no kinks at element boundaries. See csr_spline_slope.
   ! %large_angle is used to issue a warning if the element is used in the calculation. See s_source_calc.
 
-  eleinfo%large_angle = (max(abs(theta0), abs(theta1)) > csr_spline_theta_max)
+  eleinfo%theta_end = max(abs(theta0), abs(theta1))
+  eleinfo%large_angle = (eleinfo%theta_end > csr_spline_theta_max)
   eleinfo%spline = create_a_spline ([0.0_rp, 0.0_rp], [eleinfo%L_chord, 0.0_rp], csr_spline_slope(theta0), csr_spline_slope(theta1))
   eleinfo%dL_s = dspline_len(0.0_rp, eleinfo%L_chord, eleinfo%spline)
 enddo
@@ -336,9 +344,21 @@ endif
 csr%species = bunch%particle(1)%species
 csr%ix_ele_kick = ele%ix_ele
 ! The kicks are per unit length along the centroid orbit. So the step length is scaled by the ratio of the
-! centroid orbit length (as given by the spline) to the element length.
-csr%actual_track_step = csr%ds_track_step * &
-            ((csr%eleinfo(ele%ix_ele)%L_chord + csr%eleinfo(ele%ix_ele)%dL_s) / ele%value(l$))
+! centroid orbit length to the element length. The orbit length in the horizontal plane is given by the spline.
+! The vertical displacement (EG: in a vertical bend or a pitched beam line) is added in quadrature.
+
+eleinfo => csr%eleinfo(ele%ix_ele)
+L = eleinfo%L_chord + eleinfo%dL_s
+L = sign(sqrt(L**2 + (eleinfo%y_floor1 - csr%eleinfo(ele%ix_ele-1)%y_floor1)**2), L)
+csr%actual_track_step = csr%ds_track_step * L / ele%value(l$)
+
+! The spline of the element tracked through is used for the kick weight and the kick point geometry.
+! Other elements are checked when used by the source point search. See s_source_calc.
+
+if (eleinfo%large_angle) then
+  call csr_large_angle_warn (eleinfo)
+  eleinfo%large_angle = .false.
+endif
 
 call save_a_bunch_step (ele, bunch, bunch_track, s_start)
 
@@ -390,14 +410,16 @@ do i_step = 0, n_step
 
   ! ns = 0 is the unshielded kick.
 
+  csr%step_factor = 1
+  if (i_step == 0 .or. i_step == n_step) csr%step_factor = 0.5_rp
+
   if (ele%space_charge_method == slice$ .or. ele%csr_method == one_dim$) then
     do ns = 0, space_charge_com%n_shield_images
       ! The factor of -1^ns accounts for the sign of the image currents
       ! Take into account that at the endpoints we are only putting in a half kick.
       ! The factor of two is due to there being image currents both above and below.
 
-      csr%kick_factor = (-1)**ns
-      if (i_step == 0 .or. i_step == n_step) csr%kick_factor = csr%kick_factor / 2
+      csr%kick_factor = (-1)**ns * csr%step_factor
       if (ns /= 0) csr%kick_factor = 2 * csr%kick_factor
 
       csr%y_source = ns * space_charge_com%beam_chamber_height
@@ -427,7 +449,8 @@ do i_step = 0, n_step
     write (iu_wake, '(a, f12.6)') '! S-position:', s0_step
     write (iu_wake, '(a)') '!         Z   Charge/Meter    CSR_Kick/m       I_CSR/m      S_Source' 
     if (allocated(csr%kick1)) then
-      ds_step = csr%kick_factor * csr%actual_track_step
+      ! Note: csr%kick_factor is not used here since it includes the image charge factor of the last image.
+      ds_step = csr%step_factor * csr%actual_track_step
       do j = 1, space_charge_com%n_bin
         ele0 => branch%ele(csr%kick1(j)%ix_ele_source)
         write (iu_wake, '(f14.10, 4es14.6)') csr%slice(j)%z_center, &
@@ -957,7 +980,7 @@ do
   ! Reset %large_angle so that the list of warned elements is only checked once per call to track1_bunch_csr.
 
   if (einfo_s%large_angle) then
-    call csr_large_angle_warn (einfo_s%ele)
+    call csr_large_angle_warn (einfo_s)
     einfo_s%large_angle = .false.
   endif
 
@@ -1813,7 +1836,8 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
     ! tend to cancel instead of add as in the bbi case.
 
     ! Note: classical_radius(species) already contains the factor of 1/mass. There is no separate mass factor.
-    f0 = csr%kick_factor * csr%actual_track_step * classical_radius(csr%species) / (twopi * &
+    ! Note: Use step_factor and not kick_factor which, after csr_bin_kicks, includes the image charge factor of the last image.
+    f0 = csr%step_factor * csr%actual_track_step * classical_radius(csr%species) / (twopi * &
              csr%dz_slice * e_charge * abs(charge_of(p%species)) * (1 + p%vec(6)) * csr%gamma**3)
 
     dpx = 0;  dpy = 0
@@ -1941,7 +1965,7 @@ if (n_interp > 0) then
   do n = 1, n_interp
     i = interp_idx(n)
     p => particle(i)
-    factor = csr%actual_track_step / (p%p0c * p%beta)
+    factor = csr%step_factor * csr%actual_track_step / (p%p0c * p%beta)
     pz0 = sqrt((1.0_rp + p%vec(6))**2 - p%vec(2)**2 - p%vec(4)**2)
     ! Considering magnetic field also, effectively reduces this force by 1/gamma^2
     p%vec(2) = p%vec(2) + E_batch(1,n) * factor / csr%mesh3d%gamma**2
@@ -2070,28 +2094,37 @@ end function csr_spline_slope
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
 !+
-! Subroutine csr_large_angle_warn (ele)
+! Subroutine csr_large_angle_warn (eleinfo)
 !
 ! Routine to issue a warning that the centroid spline for an element is inaccurate since the centroid direction
 ! at an end of the element is more than csr_spline_theta_max from the centroid chord.
-! The warning is only issued once for each element.
+!
+! The warning is only issued once for each element. An element is identified by its lattice file, name,
+! lattice location and the angle (rounded to a degree). So the warning is issued again if the angle changes or
+! for an element of a different lattice.
 !
 ! Input:
-!   ele     -- ele_struct: Element to warn about.
+!   eleinfo   -- csr_ele_info_struct: Info for the element to warn about.
 !-
 
-subroutine csr_large_angle_warn (ele)
+subroutine csr_large_angle_warn (eleinfo)
 
 implicit none
 
-type (ele_struct) ele
-character(60) id
+type (csr_ele_info_struct) eleinfo
+type (ele_struct), pointer :: ele
+character(500) id
 logical warn
 character(*), parameter :: r_name = 'csr_large_angle_warn'
 
-! Identify the element by name and lattice location.
+!
 
-id = trim(ele%name) // ' ' // ele_loc_name(ele)
+ele => eleinfo%ele
+id = trim(ele%name) // ' ' // trim(ele_loc_name(ele)) // ' ' // int_str(nint(eleinfo%theta_end * 180 / pi))
+if (associated(ele%branch)) then
+  if (associated(ele%branch%lat)) id = trim(id) // ' ' // ele%branch%lat%input_file_name
+endif
+
 warn = .false.
 
 !$OMP CRITICAL (csr_large_angle_warn_list)
@@ -2105,9 +2138,10 @@ endif
 if (.not. warn) return
 
 call out_io (s_warn$, r_name, 'THE BEAM CENTROID DIRECTION AT AN END OF ELEMENT: ' // ele_full_name(ele), &
-      'IS MORE THAN 30 DEGREES FROM THE CHORD JOINING THE CENTROID END POINTS. EG: A BEND OF MORE THAN ABOUT 60 DEGREES.', &
-      'THE CUBIC SPLINE FIT TO THE CENTROID ORBIT USED BY THE 1D CSR AND SLICE SPACE CHARGE CALCULATIONS', &
-      'WILL BE INACCURATE HERE. CONSIDER SPLITTING THIS ELEMENT. (THIS WARNING IS ONLY GIVEN ONCE FOR EACH ELEMENT.)')
+      'IS \f0.1\ DEGREES FROM THE CHORD JOINING THE CENTROID END POINTS. THIS IS MORE THAN THE 30 DEGREES', &
+      '(EG: A BEND OF MORE THAN ABOUT 60 DEGREES) UP TO WHICH THE CUBIC SPLINE FIT TO THE CENTROID ORBIT IS ACCURATE.', &
+      'THE 1D CSR AND SPACE CHARGE CALCULATIONS WILL BE INACCURATE HERE. CONSIDER SPLITTING THIS ELEMENT.', &
+      '(THIS WARNING IS ONLY GIVEN ONCE FOR EACH ELEMENT.)', r_array = [eleinfo%theta_end * 180 / pi])
 
 end subroutine csr_large_angle_warn
 
