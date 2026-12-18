@@ -1,0 +1,16 @@
+! Drift used to check that slice space charge does not depend on the floor orientation of the beam line.
+! See also csr_pitched_drift.bmad.
+
+parameter[geometry] = open
+parameter[particle] = electron
+parameter[e_tot] = 42e6
+bmad_com[csr_and_space_charge_on] = T
+
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+d1: drift, l = 0.1
+
+ln: line = (d1)
+
+use, ln

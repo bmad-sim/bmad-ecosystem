@@ -1,0 +1,16 @@
+! 150 degree bend used to check the 1D CSR calculation when the beam centroid direction at the element
+! ends is far from the chord joining the centroid end points.
+
+parameter[geometry] = open
+parameter[particle] = electron
+parameter[e_tot] = 42e6
+bmad_com[csr_and_space_charge_on] = T
+
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+bend150: sbend, l = 0.1, angle = 150 * pi / 180
+
+ln: line = (bend150)
+
+use, ln
