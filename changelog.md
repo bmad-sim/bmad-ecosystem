@@ -10,6 +10,14 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-18 Fixed: Short-range and long-range wake kicks changed a particle's `%vec(6)` but left
+  `%beta` and `%vec(5)` unchanged. bmad_standard lcavity tracking uses `%beta` to convert to energy
+  coordinates, so after a wake kick at the cavity center it shifted the particle's arrival time in
+  proportion to its energy kick, with the wrong sign. At low energy this changes the bunch length and,
+  after a bunch compressor, the compression. `track1_sr_wake` and `track1_lr_wake` now update `%beta`
+  and `%vec(5)`, keeping `%t`, as for the CSR kick. A particle left with zero or negative momentum by a
+  wake kick is now marked as `lost_pz$`. Regression test `wake_test` checks the arrival time
+  shift in a 7 MeV lcavity against runge_kutta tracking.
 - 2026-11-21 Fixed: Bunch tracking in OpenMP threads lost speed as threads were added. `check_aperture_limit`
   wrote zero to `param%unstable_factor` at every entry and surviving exit while `track1_bunch_hom` and
   `track_bunch_time` passed the shared `branch%param` to all threads, bouncing its cache line across cores.
