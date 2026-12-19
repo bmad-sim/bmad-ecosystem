@@ -785,6 +785,7 @@ end subroutine track1_sr_wake
 !
 ! Routine to make %beta and %vec(5) of the live particles consistent with %vec(6) after the wake
 ! routines have kicked %vec(6). The particle time, %t, is left unchanged.
+! A particle whose momentum is zero or negative after the kick is marked as lost_pz$.
 !
 ! The wake kicks change %vec(6) only. Tracking routines that use %beta, like the bmad_standard
 ! lcavity tracking which converts to energy coordinates, would otherwise use the velocity from before
@@ -795,7 +796,7 @@ end subroutine track1_sr_wake
 !   bunch     -- bunch_struct: Bunch after the wake kicks.
 !
 ! Output:
-!   bunch     -- bunch_struct: Bunch with %beta and %vec(5) updated.
+!   bunch     -- bunch_struct: Bunch with %beta and %vec(5) updated and %state set to lost_pz$ if needed.
 !-
 
 subroutine update_beta_after_energy_kicks (bunch)
@@ -812,6 +813,12 @@ integer i
 do i = 1, size(bunch%particle)
   p => bunch%particle(i)
   if (p%state /= alive$ .or. p%beta == 0) cycle
+  ! A decelerating kick can leave the particle with zero or negative momentum. Elements of zero length
+  ! have no tracking after the wake kick to catch this.
+  if (p%vec(6) <= -1) then
+    p%state = lost_pz$
+    cycle
+  endif
   call convert_pc_to (p%p0c * (1 + p%vec(6)), p%species, beta = new_beta)
   p%vec(5) = p%vec(5) * new_beta / p%beta
   p%beta = new_beta

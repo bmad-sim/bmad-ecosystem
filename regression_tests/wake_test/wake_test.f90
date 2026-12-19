@@ -340,6 +340,21 @@ write (1, '(a, 2es18.9)') '"LCAV-SR-dt" REL 1E-6', dt_wake
 if (print_extra) print '(a, 2es14.6)', 'Wake arrival time shift, bmad_standard, runge_kutta:', dt_wake
 
 !------------------------------------------------------------------
+! A wake kick that leaves a particle with zero or negative momentum must mark it as lost. The
+! self-wake of the leading, high charge, particle reverses its momentum. The trailing particle survives.
+
+bmad_com%sr_wakes_on = .true.
+ele => lat%branch(4)%ele(1)
+call reallocate_bunch(bunch3, 2)
+do i = 1, 2
+  call init_coord (bunch3%particle(i), [0d0, 0d0, 0d0, 0d0, -(i-1)*5d-3, 0d0], ele, upstream_end$)
+enddo
+bunch3%particle%charge = [1d-7, 1d-12]
+call order_particles_in_z (bunch3)
+call track1_sr_wake (bunch3, ele)
+write (1, '(a, 2i4)') '"SR-Lost-Pz" ABS 0', bunch3%particle%state
+
+!------------------------------------------------------------------
 contains
 
 ! vec(6) is much larger than the other components so rescale to be of the same magnitude
