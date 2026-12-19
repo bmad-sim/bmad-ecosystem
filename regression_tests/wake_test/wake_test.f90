@@ -12,9 +12,9 @@ type (beam_init_struct) :: beam_init
 type (bunch_struct) :: bunch, bunch_init, bunch0, bunch2, bunch3
 type (bunch_params_struct) bparams
 
-real(rp) dz, z0, p0c_ref(2), dp_lr(2,2), dp_sr(2,2), dt_wake(2), dt_trail(2)
+real(rp) dz, z0, p0c_ref(2), dp_lr(2,2), dp_sr(2,2)
 
-integer i, nargs, n, ie, i0, i1, ib
+integer i, nargs, n, ie, i0, i1
 
 logical print_extra, err_flag
 
@@ -187,8 +187,8 @@ do n = 1, 3
   enddo
 enddo
 
-write (1, '(a, 6es18.9)') '"LR-P20" REL 1E-8' , bunch%particle(20)%vec - bunch0%particle(20)%vec
-write (1, '(a, 6es18.9)') '"LR-P40" REL 1E-8' , bunch%particle(40)%vec - bunch0%particle(40)%vec
+write (1, '(a, 6es18.9)') '"LR-P20" ABS 1E-19' , bunch%particle(20)%vec - bunch0%particle(20)%vec
+write (1, '(a, 6es18.9)') '"LR-P40" ABS 1E-19' , bunch%particle(40)%vec - bunch0%particle(40)%vec
 
 ! Long range wake with superimposed element.
 
@@ -312,47 +312,6 @@ enddo
 write (1, '(a, 4es18.9)') '"LCAV-LR-dP" REL 1E-8', dp_lr
 write (1, '(a, 4es18.9)') '"LCAV-SR-dP" REL 1E-8', dp_sr
 if (print_extra) print '(a, 2f12.1)', 'p0c start/end:', p0c_ref
-
-!------------------------------------------------------------------
-! Short-range wake in a low energy lcavity. The wake kick changes the trailing particle's energy and,
-! at 7 MeV, its velocity and so its arrival time at the cavity exit. The particle that loses energy
-! arrives later. bmad_standard tracking used the velocity from before the wake kick, which gave a
-! time shift of the wrong sign. It must agree with runge_kutta tracking.
-
-bmad_com%lr_wakes_on = .false.
-
-do ib = 1, 2  ! branch 4: bmad_standard, branch 5: runge_kutta
-  ele => lat%branch(3+ib)%ele(1)
-  do n = 1, 2
-    bmad_com%sr_wakes_on = (n == 2)
-    call reallocate_bunch(bunch3, 2)
-    do i = 1, 2
-      call init_coord (bunch3%particle(i), [0d0, 0d0, 0d0, 0d0, -(i-1)*1d-3, 0d0], ele, upstream_end$)
-      bunch3%particle(i)%charge = 1d-9
-    enddo
-    call track1_bunch (bunch3, ele, err_flag)
-    dt_trail(n) = bunch3%particle(2)%t - bunch3%particle(1)%t
-  enddo
-  dt_wake(ib) = dt_trail(2) - dt_trail(1)
-enddo
-
-write (1, '(a, 2es18.9)') '"LCAV-SR-dt" REL 1E-6', dt_wake
-if (print_extra) print '(a, 2es14.6)', 'Wake arrival time shift, bmad_standard, runge_kutta:', dt_wake
-
-!------------------------------------------------------------------
-! A wake kick that leaves a particle with zero or negative momentum must mark it as lost. The
-! self-wake of the leading, high charge, particle reverses its momentum. The trailing particle survives.
-
-bmad_com%sr_wakes_on = .true.
-ele => lat%branch(4)%ele(1)
-call reallocate_bunch(bunch3, 2)
-do i = 1, 2
-  call init_coord (bunch3%particle(i), [0d0, 0d0, 0d0, 0d0, -(i-1)*5d-3, 0d0], ele, upstream_end$)
-enddo
-bunch3%particle%charge = [1d-7, 1d-12]
-call order_particles_in_z (bunch3)
-call track1_sr_wake (bunch3, ele)
-write (1, '(a, 2i4)') '"SR-Lost-Pz" ABS 0', bunch3%particle%state
 
 !------------------------------------------------------------------
 contains

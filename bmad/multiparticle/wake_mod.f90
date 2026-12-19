@@ -286,8 +286,6 @@ do i = 1, size(ele%wake%lr%mode)
 
 enddo  ! Wake modes
 
-call update_beta_after_energy_kicks (bunch)
-
 end subroutine track1_lr_wake
 
 !--------------------------------------------------------------------------
@@ -765,65 +763,14 @@ call sr_z_long_wake(ele, bunch, p((i1+i2)/2)%vec(5))
 
 ! Loop over all particles in the bunch and apply the mode wakes
 
-if (size(ele%wake%sr%long) /= 0 .or. size(ele%wake%sr%trans) /= 0) then
-  do j = 1, n_live
-    particle => p(bunch%ix_z(j))  ! Particle to kick
-    call sr_longitudinal_wake_particle (ele, particle)
-    call sr_transverse_wake_particle (ele, particle)
-  enddo
-endif
+if (size(ele%wake%sr%long) == 0 .and. size(ele%wake%sr%trans) == 0) return
 
-call update_beta_after_energy_kicks (bunch)
-
-end subroutine track1_sr_wake
-
-!--------------------------------------------------------------------------
-!--------------------------------------------------------------------------
-!--------------------------------------------------------------------------
-!+
-! Subroutine update_beta_after_energy_kicks (bunch)
-!
-! Routine to make %beta and %vec(5) of the live particles consistent with %vec(6) after the wake
-! routines have kicked %vec(6). The particle time, %t, is left unchanged.
-! A particle whose momentum is zero or negative after the kick is marked as lost_pz$.
-!
-! The wake kicks change %vec(6) only. Tracking routines that use %beta, like the bmad_standard
-! lcavity tracking which converts to energy coordinates, would otherwise use the velocity from before
-! the kick. This shifts the arrival time of a particle in proportion to its energy kick, but with the
-! opposite sign to the actual change in velocity.
-!
-! Input:
-!   bunch     -- bunch_struct: Bunch after the wake kicks.
-!
-! Output:
-!   bunch     -- bunch_struct: Bunch with %beta and %vec(5) updated and %state set to lost_pz$ if needed.
-!-
-
-subroutine update_beta_after_energy_kicks (bunch)
-
-implicit none
-
-type (bunch_struct), target :: bunch
-type (coord_struct), pointer :: p
-real(rp) new_beta
-integer i
-
-!
-
-do i = 1, size(bunch%particle)
-  p => bunch%particle(i)
-  if (p%state /= alive$ .or. p%beta == 0) cycle
-  ! A decelerating kick can leave the particle with zero or negative momentum. Elements of zero length
-  ! have no tracking after the wake kick to catch this.
-  if (p%vec(6) <= -1) then
-    p%state = lost_pz$
-    cycle
-  endif
-  call convert_pc_to (p%p0c * (1 + p%vec(6)), p%species, beta = new_beta)
-  p%vec(5) = p%vec(5) * new_beta / p%beta
-  p%beta = new_beta
+do j = 1, n_live
+  particle => p(bunch%ix_z(j))  ! Particle to kick
+  call sr_longitudinal_wake_particle (ele, particle)
+  call sr_transverse_wake_particle (ele, particle)
 enddo
 
-end subroutine update_beta_after_energy_kicks
+end subroutine track1_sr_wake
 
 end module
