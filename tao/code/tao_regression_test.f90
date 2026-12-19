@@ -25,7 +25,7 @@ logical err, dflt_source(16)
 
 character(*) cmd_str
 character(200) excite_zero(3), veto
-character(60) :: expr(16) = [character(60):: &
+character(60) :: expr(17) = [character(60):: &
                   'q*d[2:4]|design', &
                   '[anomalous_moment_of(proton), mass_of(electron)]', &
                   '(46.5/anomalous_moment_of(proton))^2-pi', &
@@ -39,6 +39,7 @@ character(60) :: expr(16) = [character(60):: &
                   'data::twiss.end[1]|model-design+1e-10', &
                   '[1,2] - [3, lat::r.11[beginning&end->-0.5*l]]', &
                   'sum(abs(ele::sbend::b*[angle]))', &
+                  'sum(ele::b1#*[l])', &
                   'ran_gauss() + ran_gauss(0.1) + ran()', &
                   'ele::q1-1[l]', &
                   'ele::q1+1[l]' &
