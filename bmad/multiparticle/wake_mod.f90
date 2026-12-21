@@ -120,6 +120,7 @@ real(rp) t0, dt, dt_phase, kx0, ky0, ff0, w_norm, w_skew
 real(rp) omega, f_damp, f_exp, ff, c_dt, s_dt, kx, ky, vec(6)
 real(rp) c_a, s_a, kxx, exp_shift, a_sin, b_sin, t_cut
 real(rp) da_sin, da_cos, db_sin, db_cos
+real(rp), allocatable :: pz_old(:)
 
 integer n_mode, i, j, k, i0, n
 
@@ -138,6 +139,8 @@ if (ele%wake%lr%amp_scale == 0) return
 
 n_mode = size(ele%wake%lr%mode)
 if (n_mode == 0) return  
+
+pz_old = bunch%particle%vec(6)   ! For update_beta_after_energy_kicks
 
 ! To prevent floating point overflow, the %a and %b factors are shifted 
 ! to be with respect to lr%t_ref which is the wake reference time.
@@ -286,7 +289,7 @@ do i = 1, size(ele%wake%lr%mode)
 
 enddo  ! Wake modes
 
-call update_beta_after_energy_kicks (bunch)
+call update_beta_after_energy_kicks (bunch, pz_old)
 
 end subroutine track1_lr_wake
 
@@ -716,6 +719,7 @@ type (coord_struct), pointer :: particle
 type (coord_struct), pointer :: p(:)
 
 real(rp) sr02
+real(rp), allocatable :: pz_old(:)
 integer i, j, k, i1, i2, n_sr_long, n_sr_trans, k_start, n_live
 
 logical wake_here
@@ -759,6 +763,8 @@ ele%wake%sr%trans%a_sin = 0
 ele%wake%sr%trans%a_cos = 0
 ele%wake%sr%z_ref_trans = p(i1)%vec(5)
 
+pz_old = p%vec(6)   ! For update_beta_after_energy_kicks
+
 ! Z-wake
 
 call sr_z_long_wake(ele, bunch, p((i1+i2)/2)%vec(5))
@@ -773,7 +779,7 @@ if (size(ele%wake%sr%long) /= 0 .or. size(ele%wake%sr%trans) /= 0) then
   enddo
 endif
 
-call update_beta_after_energy_kicks (bunch)
+call update_beta_after_energy_kicks (bunch, pz_old)
 
 end subroutine track1_sr_wake
 
@@ -781,7 +787,7 @@ end subroutine track1_sr_wake
 !--------------------------------------------------------------------------
 !--------------------------------------------------------------------------
 !+
-! Subroutine update_beta_after_energy_kicks (bunch)
+! Subroutine update_beta_after_energy_kicks (bunch, pz_old)
 !
 ! Routine to make %beta and %vec(5) of the live particles consistent with %vec(6) after the wake
 ! routines have kicked %vec(6). The particle time, %t, is left unchanged.
@@ -792,20 +798,31 @@ end subroutine track1_sr_wake
 ! the kick. This shifts the arrival time of a particle in proportion to its energy kick, but with the
 ! opposite sign to the actual change in velocity.
 !
+! %beta and %vec(5) are scaled by beta_new/beta_old = 1 + d where d is computed from the change in
+! %vec(6) alone, without cancellation:
+!   eps = (pz_new - pz_old) / (1 + pz_old)                 ! Relative momentum change.
+!   g   = eps * (2 + eps)                                  ! (pc_new^2 - pc_old^2) / pc_old^2
+!   s   = E_new / E_old = sqrt(1 + g * (pc_old/E_old)^2)
+!   d   = g * (mc^2/E_old)^2 / (s * (1 + eps + s))
+! A particle that was not kicked is left bit-for-bit unchanged. Recomputing beta from %vec(6) and
+! scaling %vec(5) by the ratio of two independently rounded betas would instead shift z by a few ulps,
+! differently on different platforms, even with no kick.
+!
 ! Input:
-!   bunch     -- bunch_struct: Bunch after the wake kicks.
+!   bunch      -- bunch_struct: Bunch after the wake kicks.
+!   pz_old(:)  -- real(rp): %vec(6) of each particle before the wake kicks.
 !
 ! Output:
 !   bunch     -- bunch_struct: Bunch with %beta and %vec(5) updated and %state set to lost_pz$ if needed.
 !-
 
-subroutine update_beta_after_energy_kicks (bunch)
+subroutine update_beta_after_energy_kicks (bunch, pz_old)
 
 implicit none
 
 type (bunch_struct), target :: bunch
 type (coord_struct), pointer :: p
-real(rp) new_beta
+real(rp) pz_old(:), eps, g, s, d, mc2, pc_old, e2_old
 integer i
 
 !
@@ -813,15 +830,24 @@ integer i
 do i = 1, size(bunch%particle)
   p => bunch%particle(i)
   if (p%state /= alive$ .or. p%beta == 0) cycle
+  if (p%vec(6) == pz_old(i)) cycle
   ! A decelerating kick can leave the particle with zero or negative momentum. Elements of zero length
   ! have no tracking after the wake kick to catch this.
   if (p%vec(6) <= -1) then
     p%state = lost_pz$
     cycle
   endif
-  call convert_pc_to (p%p0c * (1 + p%vec(6)), p%species, beta = new_beta)
-  p%vec(5) = p%vec(5) * new_beta / p%beta
-  p%beta = new_beta
+
+  mc2 = mass_of(p%species)
+  pc_old = p%p0c * (1 + pz_old(i))
+  e2_old = pc_old**2 + mc2**2
+  eps = (p%vec(6) - pz_old(i)) / (1 + pz_old(i))
+  g = eps * (2 + eps)
+  s = sqrt(1 + g * pc_old**2 / e2_old)
+  d = g * (mc2**2 / e2_old) / (s * (1 + eps + s))
+
+  p%vec(5) = p%vec(5) + p%vec(5) * d
+  p%beta   = p%beta + p%beta * d
 enddo
 
 end subroutine update_beta_after_energy_kicks

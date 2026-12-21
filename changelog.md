@@ -10,6 +10,12 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-20 Fixed: The `%beta` and `%vec(5)` update after wake kicks (2026-12-18 entry) recomputed beta
+  from `%vec(6)` and scaled `%vec(5)` by the ratio of two independently rounded betas. That shifted z by up
+  to ~3 ulps, differently on different platforms, and moved even particles that were not kicked. The
+  update now scales by `1 + d` with `d = beta_new/beta_old - 1` computed from the momentum change without
+  cancellation: z is correctly rounded and unkicked particles are untouched. `wake_test` LR-P20/LR-P40
+  are back to `ABS 1E-19`.
 - 2026-12-18 Fixed: Short-range and long-range wake kicks changed a particle's `%vec(6)` but left
   `%beta` and `%vec(5)` unchanged. bmad_standard lcavity tracking uses `%beta` to convert to energy
   coordinates, so after a wake kick at the cavity center it shifted the particle's arrival time in
