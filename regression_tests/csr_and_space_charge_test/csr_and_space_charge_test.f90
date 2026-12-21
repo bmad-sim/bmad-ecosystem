@@ -4,7 +4,7 @@ use beam_mod
 
 !
 
-type (lat_struct), target :: lat, lat_p
+type (lat_struct), target :: lat, lat_p, lat_split, lat_big, lat_flat, lat_pitch
 type (ele_struct), pointer :: ele
 type (bunch_struct), target :: bunch_init, bunch0, bunch, bunch2
 type (coord_struct), allocatable :: centroid(:)
@@ -13,8 +13,13 @@ type (beam_init_struct) beam_init
 type (branch_struct), pointer :: branch
 
 real(rp) dvec_csr(6), dvec_shield(6), dvec_sc(6)
+real(rp), allocatable :: dkick(:,:), dkick_split(:,:)
 
-logical err
+integer i, ix_split, iu, ios, n_warn, n_pair
+
+logical err, split_done
+
+character(200) line
 
 !
 
@@ -147,5 +152,237 @@ bunch = bunch_init
 call track1_bunch(bunch, ele, err, centroid)
 p => bunch%particle(10)
 write (1, '(a, 6es16.8)') '"Space_Charge-Proton-Minus-Electron" ABS 1e-14', (p%vec - p0%vec) - dvec_sc
+
+!-------------------------------------------------------------
+! Checks of the centroid spline geometry used by the 1D CSR calculation.
+! The CSR kicks with a bend as one element are compared to the kicks with the bend split into pieces.
+! With many pieces, the spline fit to the centroid orbit in each piece is very accurate.
+
+branch => lat%branch(0)
+call ran_seed_put(1)
+beam_init%bunch_charge = 77.0e-12
+call init_bunch_distribution (branch%ele(0), branch%param, beam_init, 0, bunch_init)
+
+lat_split = lat
+do i = 1, 9
+  call split_lat (lat_split, i * 0.01_rp, 0, ix_split, split_done)
+enddo
+call lattice_bookkeeper (lat_split)
+
+! ben01 (7 degree bend) as one element versus split into 10 pieces. No shielding.
+
+space_charge_com%n_shield_images = 0
+space_charge_com%ds_track_step = 0.01
+call csr_kicks (lat, bunch_init, dkick)
+call csr_kicks (lat_split, bunch_init, dkick_split)
+write (1, '(a, es16.8)') '"CSR-Single-vs-Split-dpz" ABS 1e-8', rms_rel_diff(dkick(6,:), dkick_split(6,:))
+
+! Image charge sources can be ahead of the kick point. With the split bend, the kicks at the exit end of one piece
+! and the entrance end of the next piece are at the same point and must be the same.
+! A small chamber height is used so that there are image charge sources ahead of the kick point.
+! The kicks at each step are obtained from the diagnostic output file.
+
+space_charge_com%n_shield_images = 4
+space_charge_com%beam_chamber_height = 0.001
+space_charge_com%diagnostic_output_file = 'csr_wake.dat'
+open (newunit = iu, file = space_charge_com%diagnostic_output_file)
+close (iu, status = 'delete')
+call csr_kicks (lat_split, bunch_init, dkick_split)
+space_charge_com%diagnostic_output_file = ''
+write (1, '(a, es16.8)') '"CSR-Image-Boundary-Kick-Diff" ABS 1e-6', &
+                                      boundary_kick_diff('csr_wake.dat', space_charge_com%n_bin, n_pair)
+! Number of element boundaries compared. Guards against the above check passing because nothing was compared.
+write (1, '(a, i0)') '"CSR-Image-Boundary-Pairs" ABS 0 ', n_pair
+
+! 150 degree bend as one element versus split into 20 pieces. No shielding.
+! The large angle warning must be issued once for the unsplit bend even though it is tracked twice.
+! Warnings are directed to a file so they can be counted.
+
+call bmad_parser ('csr_large_bend.bmad', lat_big)
+branch => lat_big%branch(0)
+call ran_seed_put(1)
+call init_bunch_distribution (branch%ele(0), branch%param, beam_init, 0, bunch_init)
+
+space_charge_com%n_shield_images = 0
+space_charge_com%beam_chamber_height = 0.0254
+space_charge_com%ds_track_step = 0.005
+
+! Note: output_direct needs a positive unit number so newunit cannot be used.
+iu = lunget()
+open (iu, file = 'csr_warn.dat', status = 'replace')
+call output_direct (file_unit = iu, min_level = s_warn$, max_level = s_warn$)
+
+call csr_kicks (lat_big, bunch_init, dkick)
+call csr_kicks (lat_big, bunch_init, dkick)
+
+lat_split = lat_big
+do i = 1, 19
+  call split_lat (lat_split, i * 0.005_rp, 0, ix_split, split_done)
+enddo
+call lattice_bookkeeper (lat_split)
+call csr_kicks (lat_split, bunch_init, dkick_split)
+
+call output_direct (file_unit = -1, min_level = s_warn$, max_level = s_warn$)
+rewind (iu)
+n_warn = 0
+do
+  read (iu, '(a)', iostat = ios) line
+  if (ios /= 0) exit
+  if (index(line, 'THE BEAM CENTROID DIRECTION AT AN END OF ELEMENT') /= 0) n_warn = n_warn + 1
+enddo
+close (iu, status = 'delete')
+
+write (1, '(a, es16.8)') '"CSR-Large-Bend-Single-vs-Split-dpz" ABS 1e-6', rms_rel_diff(dkick(6,:), dkick_split(6,:))
+write (1, '(a, i0)') '"CSR-Large-Angle-Warnings" ABS 0 ', n_warn
+
+!-------------------------------------------------------------
+! Slice space charge in a drift is independent of the floor orientation of the beam line.
+! The pitched lattice is the same drift with the beam line pitched upward by 0.3 radian.
+
+call bmad_parser ('csr_flat_drift.bmad', lat_flat)
+call bmad_parser ('csr_pitched_drift.bmad', lat_pitch)
+branch => lat_flat%branch(0)
+call ran_seed_put(1)
+call init_bunch_distribution (branch%ele(0), branch%param, beam_init, 0, bunch_init)
+
+space_charge_com%n_shield_images = 0
+space_charge_com%ds_track_step = 0.01
+call csr_kicks (lat_flat, bunch_init, dkick, slice$)
+call csr_kicks (lat_pitch, bunch_init, dkick_split, slice$)
+write (1, '(a, es16.8)') '"SC-Pitched-vs-Flat-dpz" ABS 1e-10', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+
+! The space charge kicks are applied at the step ends with half weight at the element ends.
+! For a short drift the total 3D FFT space charge kick must be nearly independent of the number of steps.
+
+space_charge_com%ds_track_step = 0.1    ! One step: Kicks at the two ends of the drift.
+call csr_kicks (lat_flat, bunch_init, dkick, fft_3d$)
+space_charge_com%ds_track_step = 0.01   ! Ten steps.
+call csr_kicks (lat_flat, bunch_init, dkick_split, fft_3d$)
+write (1, '(a, es16.8)') '"FFT3D-1-vs-10-Steps-dpz" ABS 1e-8', rms_rel_diff(dkick(6,:), dkick_split(6,:))
+
+!-------------------------------------------------------------
+contains
+
+! Change in particle coordinates due to the 1D CSR kicks when tracking a bunch through branch 0 of a lattice.
+! If sc_method is present, the change is due to space charge with space_charge_method = sc_method instead.
+
+subroutine csr_kicks (lat, bunch_init, dkick, sc_method)
+
+type (lat_struct), target :: lat
+type (bunch_struct) bunch_init, bunch_off, bunch_on
+type (branch_struct), pointer :: branch
+type (coord_struct), allocatable :: centroid(:)
+real(rp), allocatable :: dkick(:,:)
+integer, optional :: sc_method
+integer i, j
+logical err
+
+!
+
+branch => lat%branch(0)
+call reallocate_coord(centroid, lat, 0)
+call init_coord (centroid(0), lat%particle_start, branch%ele(0), downstream_end$)
+call track_all (lat, centroid, 0)
+
+bunch_off = bunch_init
+bunch_on = bunch_init
+do i = 1, branch%n_ele_track
+  branch%ele(i)%space_charge_method = off$
+  branch%ele(i)%csr_method = off$
+  call track1_bunch(bunch_off, branch%ele(i), err, centroid)
+  if (present(sc_method)) then
+    branch%ele(i)%space_charge_method = sc_method
+  else
+    branch%ele(i)%csr_method = one_dim$
+  endif
+  call track1_bunch(bunch_on, branch%ele(i), err, centroid)
+enddo
+
+if (allocated(dkick)) deallocate(dkick)
+allocate (dkick(6, size(bunch_on%particle)))
+do j = 1, size(bunch_on%particle)
+  dkick(:,j) = bunch_on%particle(j)%vec - bunch_off%particle(j)%vec
+enddo
+
+end subroutine csr_kicks
+
+!-------------------------------------------------------------
+! RMS of (a - b) relative to the RMS of b.
+
+function rms_rel_diff (a, b) result (diff)
+
+real(rp) a(:), b(:), diff
+
+diff = sqrt(sum((a - b)**2) / sum(b**2))
+
+end function rms_rel_diff
+
+!-------------------------------------------------------------
+! Reads a CSR diagnostic output file and returns the maximum, over all element boundaries, of the difference between
+! the CSR kicks at the last step of an element and the first step of the next element, relative to the largest kick.
+! n_pair is the number of element boundaries compared.
+
+function boundary_kick_diff (file_name, n_bin, n_pair) result (max_diff)
+
+character(*) file_name
+character(200) line
+real(rp) max_diff, vals(5), kick_max
+real(rp), allocatable :: kick(:,:)
+integer n_bin, n_pair, iu, ios, n, n_step, ix_now, ib, j
+integer, allocatable :: ix_ele(:), ix_step(:)
+
+! First pass: Count the steps so the arrays can be sized.
+
+open (newunit = iu, file = file_name, status = 'old')
+n_step = 0
+do
+  read (iu, '(a)', iostat = ios) line
+  if (ios /= 0) exit
+  if (index(line, '! Step index:') == 1) n_step = n_step + 1
+enddo
+
+allocate (kick(n_bin, n_step), ix_ele(n_step), ix_step(n_step))
+kick = 0
+n = 0
+ix_now = -1
+ib = 0
+
+! Second pass: Read the kicks. Data lines are the lines that parse as five numbers.
+
+rewind (iu)
+do
+  read (iu, '(a)', iostat = ios) line
+  if (ios /= 0) exit
+  if (line(1:6) == '!-----') then      ! Element header. The next line has the element index.
+    read (iu, '(a)', iostat = ios) line
+    if (ios /= 0) exit
+    read (line(2:), *, iostat = ios) ix_now
+    if (ios /= 0) ix_now = -1
+  elseif (index(line, '! Step index:') == 1) then
+    n = n + 1
+    ix_ele(n) = ix_now
+    read (line(14:), *, iostat = ios) ix_step(n)
+    if (ios /= 0) ix_step(n) = -1
+    ib = 0
+  elseif (n > 0 .and. line(1:1) /= '!') then
+    read (line, *, iostat = ios) vals
+    if (ios /= 0) cycle
+    ib = ib + 1
+    if (ib <= n_bin) kick(ib, n) = vals(3)
+  endif
+enddo
+close (iu, status = 'delete')
+
+max_diff = 0
+n_pair = 0
+do j = 1, n-1
+  if (ix_ele(j) < 0 .or. ix_ele(j+1) /= ix_ele(j) + 1 .or. ix_step(j+1) /= 0) cycle
+  kick_max = maxval(abs(kick(:, j+1)))
+  if (kick_max == 0) cycle
+  n_pair = n_pair + 1
+  max_diff = max(max_diff, maxval(abs(kick(:, j) - kick(:, j+1))) / kick_max)
+enddo
+
+end function boundary_kick_diff
 
 end program
