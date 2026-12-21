@@ -10,6 +10,14 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-20 Fixed: `long_term_tracking_mpi` hung with more than one process when `ltt%simulation_mode`
+  was not upper case (issue #2196). The slaves compared the mode with `"BEAM"` before it was upcased,
+  exited, and left the master waiting in `MPI_Barrier`. `ltt_read_params` now upcases the mode. Simulation
+  modes other than `"BEAM"` also hung with more than one process, and crashed after the run with one
+  process. They are now run by the master alone, the same way as with `long_term_tracking`. The
+  `"INDIVIDUAL"` mode MPI code, which never worked, is removed. With one process, `"BEAM"` mode now calls
+  `mpi_finalize` before stopping. The `Number_of_wake_elements` header line no longer prints garbage
+  when the lattice has no wakes.
 - 2026-12-20 Fixed: The `%beta` and `%vec(5)` update after wake kicks (2026-12-18 entry) recomputed beta
   from `%vec(6)` and scaled `%vec(5)` by the ratio of two independently rounded betas. That shifted z by up
   to ~3 ulps, differently on different platforms, and moved even particles that were not kicked. The
