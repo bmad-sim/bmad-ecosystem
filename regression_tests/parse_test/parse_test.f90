@@ -26,6 +26,7 @@ real(rp) value, a0(12), a1(12), b0(12), b1(12), ae0(12), ae1(12), be0(12), be1(1
 integer i, j, inc_version, n_loc, nargs
 character(200) digested_file, lat_file
 character(1) delim
+character(8) :: slave_set_names(11) = [character(8):: 'B', 'B#1', 'B#2', 'S', 'S#1', 'S#2', 'QA', 'QB', 'QA\QB', 'QA\P', 'QM\1']
 logical err, delim_found
 
 !
@@ -109,6 +110,19 @@ write (1, '(2a)') '"Ele-Match-OK"  STR ', quote(logic_str(.not. err))
 write (1, '(a, 5f8.4)') '"Ele-Match-L"    ABS 0 ', lat%ele(1:5)%value(l$)
 write (1, '(a, 5f8.4)') '"Ele-Match-Tilt" ABS 0 ', lat%ele(1:5)%value(tilt$)
 write (1, '(a, 2f8.4)') '"Ele-Match-K1"   ABS 0 ', lat%ele(4:5)%value(k1$)
+
+! Setting super_slave and multipass_slave parameters after expand_lattice (issue #2328).
+
+call bmad_parser('slave_set.bmad', lat, make_mats6 = .false., err_flag = err)
+write (1, '(2a)') '"Slave-Set-OK"  STR ', quote(logic_str(.not. err))
+do i = 1, size(slave_set_names)
+  call lat_ele_locator (slave_set_names(i), lat, eles, n_loc)
+  ele => eles(1)%ele
+  write (1, '(a, f8.4, 2a)') '"Slave-Set-' // trim(ele%name) // '" STR "', ele%value(k1$), &
+                    ' ' // trim(csr_method_name(ele%csr_method)), ' ' // trim(space_charge_method_name(ele%space_charge_method)) // '"'
+enddo
+call lat_ele_locator ('QM\2', lat, eles, n_loc)
+write (1, '(a, f8.4)') '"Slave-Set-QM\2" ABS 0 ', eles(1)%ele%value(k1$)
 
 ! Control.bmad
 

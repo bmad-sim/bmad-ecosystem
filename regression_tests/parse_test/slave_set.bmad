@@ -1,0 +1,35 @@
+! Test setting super_slave and multipass_slave parameters after expand_lattice (issue #2328).
+! A set of a super_slave parameter goes to its super_lords and a set of a multipass_slave parameter
+! controlled by the multipass_lord goes to the multipass_lord.
+no_digested
+parameter[geometry] = open
+parameter[particle] = electron
+beginning[p0c] = 1e9
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+m1: marker
+m2: marker
+d: drift, l = 1
+b: sbend, l = 1, angle = 0.01
+mk: marker, superimpose, ref = b      ! Splits b into b#1 and b#2
+s: sbend, l = 1, angle = 0.01
+mk2: marker, superimpose, ref = s     ! Splits s into s#1 and s#2
+d2: drift, l = 2
+qa: quadrupole, l = 0.6, superimpose, ref = d2, offset = -0.2
+qb: quadrupole, l = 0.6, superimpose, ref = d2, offset = 0.2
+p: pipe, l = 0.4, superimpose, ref = qa, ref_origin = beginning, ele_origin = beginning
+dm: drift, l = 1
+qm: quadrupole, l = 0.4, superimpose, ref = dm
+mp: line[multipass] = (dm)
+ln: line = (d, m1, b, m2, s, d2, mp, mp)
+use, ln
+
+expand_lattice
+
+m1:m2[csr_method] = 1_dim          ! Range containing b#1 and b#2: Sets b.
+s#1[space_charge_method] = slice   ! Named super_slave: Sets s.
+s#2[k1] = 0.01                     ! Named super_slave: Sets s.
+qa\qb[k1] = 0.3                    ! Slave of qa and qb: Sets both.
+qa\p[k1] = 0.4                     ! Slave of qa and pipe p: Sets qa only.
+qm\2[k1] = 0.5                     ! Multipass_slave: Sets the multipass_lord qm.

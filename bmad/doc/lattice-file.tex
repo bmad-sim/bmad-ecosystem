@@ -545,6 +545,23 @@ syntax as discussed in Section~\sref{s:ele.match}. Example:
   5:32[x_limit] = 0.3         ! Sets elements with indexes 5 through 32 in branch 0.
 \end{example}
 
+\index{super_slave!setting parameters}\index{multipass_slave!setting parameters}
+The parameters of a \vn{super_slave} element (\sref{c:super}) are computed from the parameters of
+its \vn{super_lord} elements. Therefore, setting a \vn{super_slave} parameter sets the parameter in
+the \vn{super_lord} elements instead. This is true whether the \vn{super_slave} is named explicitly
+or is part of a range or wild card match. A \vn{super_lord} that does not have the parameter is
+skipped. For example, setting \vn{k1} for a slave of a quadrupole and a pipe sets \vn{k1} of the
+quadrupole. Similarly, setting a \vn{multipass_slave} parameter that is controlled by the
+\vn{multipass_lord} (\sref{c:multipass}) sets the parameter in the \vn{multipass_lord}. A lord that
+is matched through more than one slave, or directly as well as through a slave, is set only
+once. Example:
+\begin{example}
+  expand_lattice
+  b#1[csr_method] = 1_dim     ! Sets super_lord b (and hence all slaves of b).
+  m1:m2[k1] = 0.1             ! Super_slaves in the range: Their super_lords are set.
+\end{example}
+This is the same behavior as the \tao \vn{set element} command.
+
 %---------------------------------------------------------------------------
 \section{Nonstandard Parameter Syntax}
 \label{s:attrib.non}

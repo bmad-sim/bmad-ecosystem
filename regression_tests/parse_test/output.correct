@@ -13,6 +13,19 @@
 "Ele-Match-L"    ABS 0   0.0100  0.0300  0.2000  0.3000  0.3000
 "Ele-Match-Tilt" ABS 0   0.0200  0.0000  0.0200  0.0200  0.0000
 "Ele-Match-K1"   ABS 0   0.0000  0.0400
+"Slave-Set-OK"  STR "T"
+"Slave-Set-B" STR "  0.0000 1_Dim Off"
+"Slave-Set-B#1" STR "  0.0000 1_Dim Off"
+"Slave-Set-B#2" STR "  0.0000 1_Dim Off"
+"Slave-Set-S" STR "  0.0100 Off Slice"
+"Slave-Set-S#1" STR "  0.0100 Off Slice"
+"Slave-Set-S#2" STR "  0.0100 Off Slice"
+"Slave-Set-QA" STR "  0.4000 Off Off"
+"Slave-Set-QB" STR "  0.3000 Off Off"
+"Slave-Set-QA\QB" STR "  0.7000 Off Off"
+"Slave-Set-QA\P" STR "  0.4000 Off Off"
+"Slave-Set-QM\1" STR "  0.5000 Off Off"
+"Slave-Set-QM\2" ABS 0   0.5000
 "Control-K1-Q1"   ABS 0  1.20000000
 "Control-TILT-Q1" ABS 0  3.20000000
 "Control-K1-Q2"   ABS 0  2.20000000
