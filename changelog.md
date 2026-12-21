@@ -10,6 +10,10 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
+  `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
+  (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z
+  changes by a few ulps, and a particle whose momentum becomes zero or negative is marked as `lost_pz$`.
 - 2026-12-20 Fixed: The `%beta` and `%vec(5)` update after wake kicks (2026-12-18 entry) recomputed beta
   from `%vec(6)` and scaled `%vec(5)` by the ratio of two independently rounded betas. That shifted z by up
   to ~3 ulps, differently on different platforms, and moved even particles that were not kicked. The
