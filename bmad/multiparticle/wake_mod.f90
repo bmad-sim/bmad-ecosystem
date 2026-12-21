@@ -792,21 +792,12 @@ end subroutine track1_sr_wake
 ! Routine to make %beta and %vec(5) of the live particles consistent with %vec(6) after the wake
 ! routines have kicked %vec(6). The particle time, %t, is left unchanged.
 ! A particle whose momentum is zero or negative after the kick is marked as lost_pz$.
+! See update_beta_after_pz_kick for details.
 !
 ! The wake kicks change %vec(6) only. Tracking routines that use %beta, like the bmad_standard
 ! lcavity tracking which converts to energy coordinates, would otherwise use the velocity from before
 ! the kick. This shifts the arrival time of a particle in proportion to its energy kick, but with the
 ! opposite sign to the actual change in velocity.
-!
-! %beta and %vec(5) are scaled by beta_new/beta_old = 1 + d where d is computed from the change in
-! %vec(6) alone, without cancellation:
-!   eps = (pz_new - pz_old) / (1 + pz_old)                 ! Relative momentum change.
-!   g   = eps * (2 + eps)                                  ! (pc_new^2 - pc_old^2) / pc_old^2
-!   s   = E_new / E_old = sqrt(1 + g * (pc_old/E_old)^2)
-!   d   = g * (mc^2/E_old)^2 / (s * (1 + eps + s))
-! A particle that was not kicked is left bit-for-bit unchanged. Recomputing beta from %vec(6) and
-! scaling %vec(5) by the ratio of two independently rounded betas would instead shift z by a few ulps,
-! differently on different platforms, even with no kick.
 !
 ! Input:
 !   bunch      -- bunch_struct: Bunch after the wake kicks.
@@ -821,33 +812,13 @@ subroutine update_beta_after_energy_kicks (bunch, pz_old)
 implicit none
 
 type (bunch_struct), target :: bunch
-type (coord_struct), pointer :: p
-real(rp) pz_old(:), eps, g, s, d, mc2, pc_old, e2_old
+real(rp) pz_old(:)
 integer i
 
 !
 
 do i = 1, size(bunch%particle)
-  p => bunch%particle(i)
-  if (p%state /= alive$ .or. p%beta == 0) cycle
-  if (p%vec(6) == pz_old(i)) cycle
-  ! A decelerating kick can leave the particle with zero or negative momentum. Elements of zero length
-  ! have no tracking after the wake kick to catch this.
-  if (p%vec(6) <= -1) then
-    p%state = lost_pz$
-    cycle
-  endif
-
-  mc2 = mass_of(p%species)
-  pc_old = p%p0c * (1 + pz_old(i))
-  e2_old = pc_old**2 + mc2**2
-  eps = (p%vec(6) - pz_old(i)) / (1 + pz_old(i))
-  g = eps * (2 + eps)
-  s = sqrt(1 + g * pc_old**2 / e2_old)
-  d = g * (mc2**2 / e2_old) / (s * (1 + eps + s))
-
-  p%vec(5) = p%vec(5) + p%vec(5) * d
-  p%beta   = p%beta + p%beta * d
+  call update_beta_after_pz_kick (bunch%particle(i), pz_old(i))
 enddo
 
 end subroutine update_beta_after_energy_kicks
