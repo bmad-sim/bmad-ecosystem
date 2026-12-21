@@ -10,6 +10,12 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-21 Fixed: Tao commands like `set ele b* k1 = ele::b*[k1]|design` and `change ele b* k1 @ele::b*[k1]`
+  failed with an array size mismatch if the list matched both lords and their slaves. This came from
+  #2319, which dropped slaves whose lord is also matched from all `ele::` lists. Slaves are now only
+  dropped in the argument of `sum`, `average`, and `rms`, where double counting matters. Otherwise
+  there is again one value per matched element. `min` and `max` also use all matched elements, so
+  `max(ele::b*[beta_a])` includes values at the slaves.
 - 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z
