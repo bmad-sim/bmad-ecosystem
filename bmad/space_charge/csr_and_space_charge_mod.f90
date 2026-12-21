@@ -1753,8 +1753,8 @@ type (coord_struct), target :: particle(:)
 type (coord_struct), pointer :: p
 type (csr_bunch_slice_struct), pointer :: slice
 
-real(rp) zp, r1, r0, dz, dpz, nk(2), dnk(2,2), f0, f, beta0, dpx, dpy, x, y, f_tot
-real(rp) Evec(3), factor, pz0, dct_ave, new_beta, ef
+real(rp) zp, r1, r0, dz, dpz, nk(2), dnk(2,2), f0, f, pz_old, dpx, dpy, x, y, f_tot
+real(rp) Evec(3), factor, pz0, dct_ave, ef
 integer i, n, i0, i_del, ip
 
 ! CSR kick and Slice space charge kick
@@ -1764,7 +1764,7 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
 
   ! CSR-only kick (no space charge): each particle reads shared slice data and updates only its own vec(6).
   if (ele%csr_method == one_dim$ .and. ele%space_charge_method /= slice$) then
-    !$OMP parallel do default(none) shared(particle, csr, space_charge_com, global_com) private(ip, zp, i0, r1, r0, beta0)
+    !$OMP parallel do default(none) shared(particle, csr, space_charge_com, global_com) private(ip, zp, i0, r1, r0, pz_old)
     do ip = 1, size(particle)
       if (particle(ip)%state /= alive$) cycle
       zp = particle(ip)%vec(5)
@@ -1775,11 +1775,10 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
         call out_io (s_error$, 'csr_and_sc_apply_kicks', 'CSR INTERNAL ERROR!')
         if (global_com%exit_on_error) call err_exit
       endif
+      pz_old = particle(ip)%vec(6)
       particle(ip)%vec(6) = particle(ip)%vec(6) + r0 * csr%slice(i0)%kick_csr + r1 * csr%slice(i0+1)%kick_csr
       ! Must update beta and z due to the energy change
-      beta0 = particle(ip)%beta
-      call convert_pc_to ((1 + particle(ip)%vec(6)) * particle(ip)%p0c, particle(ip)%species, beta = particle(ip)%beta)
-      particle(ip)%vec(5) = particle(ip)%vec(5) * particle(ip)%beta / beta0
+      call update_beta_after_pz_kick (particle(ip), pz_old)
     enddo
     !$OMP end parallel do
 
@@ -1787,7 +1786,7 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
   ! General case with possible space charge
   !$OMP parallel do default(none) &
   !$OMP   shared(particle, csr, ele, space_charge_com, global_com) &
-  !$OMP   private(ip, p, slice, zp, i0, r1, r0, dpz, x, y, beta0, f0, f, dpx, dpy, nk, dnk)
+  !$OMP   private(ip, p, slice, zp, i0, r1, r0, dpz, x, y, pz_old, f0, f, dpx, dpy, nk, dnk)
   do ip = 1, size(particle)
     p => particle(ip)
     if (p%state /= alive$) cycle
@@ -1801,6 +1800,8 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
       call out_io (s_error$, 'csr_and_sc_apply_kicks', 'CSR INTERNAL ERROR!')
       if (global_com%exit_on_error) call err_exit
     endif
+
+    pz_old = p%vec(6)   ! For the beta and z update after the kicks.
 
     ! CSR kick
     ! We use a weighted average so that the integral varies smoothly as a function of particle%vec(5).
@@ -1869,9 +1870,7 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
 
     ! Must update beta and z due to the energy change (CSR, longitudinal and transverse space charge kicks).
 
-    beta0 = p%beta
-    call convert_pc_to ((1+p%vec(6))* p%p0c, p%species, beta = p%beta)
-    p%vec(5) = p%vec(5) * p%beta / beta0
+    call update_beta_after_pz_kick (p, pz_old)
   endif
 
 
@@ -1913,7 +1912,7 @@ type (csr_struct), target :: csr
 type (coord_struct), target :: particle(:)
 type (coord_struct), pointer :: p
 
-real(rp) :: dct_ave, factor, pz0, ef, dpz, new_beta
+real(rp) :: dct_ave, factor, pz0, ef, dpz, pz_old
 integer :: i, n, n_interp
 real(rp), allocatable :: x_interp(:), y_interp(:), z_interp(:), E_batch(:,:)
 integer, allocatable :: interp_idx(:)
@@ -1961,7 +1960,7 @@ enddo
 if (n_interp > 0) then
   call interpolate_field_batch(x_interp, y_interp, z_interp, csr%mesh3d, n_interp, E=E_batch)
 
-  !$OMP PARALLEL DO PRIVATE(n, i, p, factor, pz0, ef, dpz, new_beta)
+  !$OMP PARALLEL DO PRIVATE(n, i, p, factor, pz0, ef, dpz, pz_old)
   do n = 1, n_interp
     i = interp_idx(n)
     p => particle(i)
@@ -1972,10 +1971,9 @@ if (n_interp > 0) then
     p%vec(4) = p%vec(4) + E_batch(2,n) * factor / csr%mesh3d%gamma**2
     ef = E_batch(3,n) * factor
     dpz = sqrt_alpha(1 + p%vec(6), ef*ef + 2 * ef * pz0)
+    pz_old = p%vec(6)
     p%vec(6) = p%vec(6) + dpz
-    call convert_pc_to (p%p0c * (1 + p%vec(6)), p%species, beta = new_beta)
-    p%vec(5) = p%vec(5) * new_beta / p%beta
-    p%beta = new_beta
+    call update_beta_after_pz_kick (p, pz_old)
   enddo
   !$OMP END PARALLEL DO
 endif

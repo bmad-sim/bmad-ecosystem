@@ -10,6 +10,10 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
+  `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
+  (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z
+  changes by a few ulps, and a particle whose momentum becomes zero or negative is marked as `lost_pz$`.
 - 2026-12-20 Fixed: `long_term_tracking_mpi` hung with more than one process when `ltt%simulation_mode`
   was not upper case (issue #2196). The slaves compared the mode with `"BEAM"` before it was upcased,
   exited, and left the master waiting in `MPI_Barrier`. `ltt_read_params` now upcases the mode. Simulation
