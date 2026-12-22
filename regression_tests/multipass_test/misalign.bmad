@@ -1,0 +1,26 @@
+! Elements with no misalignment. The misalignments are set in multipass_test.f90 after parsing.
+! The elements ending in "2" are multipass and are otherwise the same as the ones ending in "1".
+
+no_digested
+
+parameter[geometry] = open
+parameter[particle] = electron
+beginning[p0c] = 1e9
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+b1: sbend, l = 1, angle = 0.1, e1 = 0.05, e2 = 0.05
+b2: b1
+q1: quadrupole, l = 1, k1 = 0.5
+q2: q1
+qg1: q1
+qg2: q1
+sm1: sad_mult, l = 1
+sm2: sm1
+
+g1: girder = {qg1}
+g2: girder = {qg2}
+
+multi: line[multipass] = (b2, q2, qg2, sm2)
+lat: line = (b1, q1, qg1, sm1, multi, multi)
+use, lat

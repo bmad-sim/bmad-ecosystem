@@ -149,6 +149,7 @@ if (associated(ele%wake)) then
 endif
 
 ! Transfer tilt to tilt_tot, etc.
+! Note: A multipass_slave gets the _tot values from the lord in makeup_multipass_slave.
 
 if (.not. associated(pointer_to_girder(ele)) .and. has_orientation_attributes(ele) &
                                                   .and. ele%slave_status /= multipass_slave$) then
@@ -156,16 +157,13 @@ if (.not. associated(pointer_to_girder(ele)) .and. has_orientation_attributes(el
   case (sbend$, rf_bend$)
     val(roll_tot$)     = val(roll$)
     val(ref_tilt_tot$) = val(ref_tilt$)
-    ele%bookkeeping_state%has_misalign = (val(ref_tilt_tot$) /= 0 .or. val(roll_tot$) /= 0)
 
   case (crystal$, mirror$, multilayer_mirror$)
     val(tilt_tot$)     = val(tilt$)
     val(ref_tilt_tot$) = val(ref_tilt$)
-    ele%bookkeeping_state%has_misalign = (val(ref_tilt_tot$) /= 0 .or. val(tilt_tot$) /= 0)
 
   case default
     val(tilt_tot$)     = val(tilt$)
-    ele%bookkeeping_state%has_misalign = (val(tilt_tot$) /= 0)
   end select
 
   val(x_offset_tot$) = val(x_offset$)
@@ -173,6 +171,21 @@ if (.not. associated(pointer_to_girder(ele)) .and. has_orientation_attributes(el
   val(z_offset_tot$) = val(z_offset$)
   val(x_pitch_tot$)  = val(x_pitch$)
   val(y_pitch_tot$)  = val(y_pitch$)
+endif
+
+! Set has_misalign from the _tot values. This must be done for a multipass_slave also.
+! Note: If an element is on a girder that is misaligned, has_misalign is set in makeup_control_slave.
+
+if (has_orientation_attributes(ele) .and. (ele%slave_status == multipass_slave$ .or. &
+                                                  .not. associated(pointer_to_girder(ele)))) then
+  select case (ele%key)
+  case (sbend$, rf_bend$)
+    ele%bookkeeping_state%has_misalign = (val(ref_tilt_tot$) /= 0 .or. val(roll_tot$) /= 0)
+  case (crystal$, mirror$, multilayer_mirror$)
+    ele%bookkeeping_state%has_misalign = (val(ref_tilt_tot$) /= 0 .or. val(tilt_tot$) /= 0)
+  case default
+    ele%bookkeeping_state%has_misalign = (val(tilt_tot$) /= 0)
+  end select
 
   ele%bookkeeping_state%has_misalign = (ele%bookkeeping_state%has_misalign .or. val(x_offset_tot$) /= 0 .or. &
                                         val(y_offset_tot$) /= 0 .or. val(z_offset_tot$) /= 0 .or. &

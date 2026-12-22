@@ -10,6 +10,13 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-21 Fixed: A misalignment of a multipass element was ignored in tracking if it was set after the
+  lattice was parsed and the element had no misalignment before that. This happened with a Tao `set`
+  command, with a second lattice file, and when the girder supporting the element was moved. `show ele`
+  gave the correct `Y_OFFSET_TOT`, etc. `attribute_bookkeeper` did not update
+  `%bookkeeping_state%has_misalign` for a multipass_slave, and most tracking routines only call
+  `offset_particle` if this is true. lcavity and rfcavity elements were not affected with bmad_standard
+  tracking. (#2333)
 - 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z
