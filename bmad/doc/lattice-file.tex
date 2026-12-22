@@ -546,23 +546,17 @@ syntax as discussed in Section~\sref{s:ele.match}. Example:
 \end{example}
 
 \index{super_slave!setting parameters}\index{multipass_slave!setting parameters}
-After lattice expansion, the parameters of a \vn{super_slave} element (\sref{c:super}) are computed
-from the parameters of its \vn{super_lord} elements. It is therefore an error to set a parameter of a
-\vn{super_slave} that is named directly. Set the parameter in the \vn{super_lord} instead. The
-exceptions are the length \vn{l}, and the \vn{type}, \vn{alias}, and \vn{descrip} strings, which may
-be set in the \vn{super_slave}. Similarly, it is an error to set a parameter of a directly named
-\vn{multipass_slave} (\sref{c:multipass}) if the parameter is controlled by the \vn{multipass_lord}.
-
-If, on the other hand, a slave is matched as part of a list, a range, or by using wild card
-characters, a parameter that is controlled by the lord is set in the lord. A \vn{super_lord} that does
-not have the parameter is skipped. For example, with a slave of a quadrupole and a pipe, setting
-\vn{k1} sets \vn{k1} of the quadrupole. A lord that is matched through more than one slave, or directly
-as well as through a slave, is set only once. Example:
+After lattice expansion, most parameters of a \vn{super_slave} element (\sref{c:super}) are not free to
+be set since they are computed from the parameters of the \vn{super_lord} elements. An exception is the
+length \vn{l}. Similarly, many parameters of a \vn{multipass_slave} element (\sref{c:multipass}) are
+controlled by the \vn{multipass_lord}. It is an error to set a parameter that is not free if the slave
+is named directly. Set the parameter in the lord instead. On the other hand, if the slave is matched as
+part of a list, a range, or by using wild card characters, the parameter is set in the lord. Example:
 \begin{example}
   expand_lattice
   b[k1] = 0.1                 ! OK: Sets super_lord b.
   b#1[k1] = 0.1               ! Error: b#1 is a super_slave of b.
-  m1:m2[k1] = 0.1             ! Super_slaves in the range: Their super_lords are set.
+  m1:m2[k1] = 0.1             ! If b#1 is in the range, b is set.
 \end{example}
 
 %---------------------------------------------------------------------------

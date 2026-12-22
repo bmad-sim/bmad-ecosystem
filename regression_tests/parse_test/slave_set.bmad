@@ -1,5 +1,5 @@
 ! Test setting super_slave and multipass_slave parameters after expand_lattice (issue #2328).
-! If slaves are matched by a range or wild card, parameters controlled by the lord are set in the lord.
+! If slaves are matched by a range or wild card, parameters not free in the slave are set in the lord.
 ! Setting such a parameter of a directly named slave is an error. This is checked in parse_test.f90.
 no_digested
 parameter[geometry] = open
@@ -15,23 +15,16 @@ b: sbend, l = 1, angle = 0.01
 mk: marker, superimpose, ref = b      ! Splits b into b#1 and b#2
 s: sbend, l = 1, angle = 0.01
 mk2: marker, superimpose, ref = s     ! Splits s into s#1 and s#2
-d2: drift, l = 2
-qa: quadrupole, l = 0.6, superimpose, ref = d2, offset = -0.2
-qb: quadrupole, l = 0.6, superimpose, ref = d2, offset = 0.2
-p: pipe, l = 0.4, superimpose, ref = qa, ref_origin = beginning, ele_origin = beginning
 dm: drift, l = 1
 qm: quadrupole, l = 0.4, superimpose, ref = dm
 mp: line[multipass] = (dm)
-ln: line = (d, m1, b, m2, s, d2, mp, mp)
+ln: line = (d, m1, b, m2, s, mp, mp)
 use, ln
 
 expand_lattice
 
-m1:m2[csr_method] = 1_dim          ! Range containing b#1 and b#2: Sets b.
-s#%[space_charge_method] = slice   ! Super_slaves s#1 and s#2: Sets s.
-s*[k1] = %[k1] + 0.01              ! Matches s, s#1, and s#2: Sets s once.
-qa\q%[k1] = 0.3                    ! Slave of qa and qb: Sets both.
-qa\p*[k1] = 0.4                    ! Slave of qa and pipe p: Sets qa only.
-qm\%[k1] = 0.5                     ! Multipass_slaves: Sets the multipass_lord qm.
-b#1[l] = 0.7                       ! The slave length is not computed from the lord so this is OK.
+m1:m2[k1] = 0.1      ! Range containing b#1 and b#2: Sets b.
+s#%[k1] = 0.01       ! Super_slaves s#1 and s#2: Sets s.
+qm\%[k1] = 0.5       ! Multipass_slaves: Sets the multipass_lord qm.
+b#1[l] = 0.7         ! The length is free in a super_slave.
 b#2[l] = 0.3

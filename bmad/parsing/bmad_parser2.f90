@@ -42,7 +42,7 @@ type (lat_struct), target :: lat
 type (lat_struct), optional :: parse_lat
 type (lat_struct) :: lat2
 type (ele_struct), pointer :: ele, param_ele, lord, slave, slave2
-type (ele_pointer_struct), allocatable :: eles(:), set_eles(:)
+type (ele_pointer_struct), allocatable :: eles(:)
 type (parser_ele_struct), pointer :: pele
 type (coord_struct), optional :: orbit(0:)
 type (parser_lat_struct), target :: plat
@@ -51,7 +51,7 @@ type (coord_array_struct), allocatable :: orb_array(:)
 real(rp) v1, v2
 
 integer ix_word, i, j, n, ix, ix1, ix2, n_plat_ele, ixx, ix_word_1
-integer key, n_max_old, n_loc, n_def_ele, is, is2, ib, ie, why_not_free, status, n_set, n_lord_set
+integer key, n_max_old, n_loc, n_def_ele, is, is2, ib, ie, why_not_free, status
 integer, pointer :: n_max
 
 character(*) lat_file
@@ -65,7 +65,7 @@ character(*), parameter :: r_name = 'bmad_parser2'
 logical, optional :: make_mats6, err_flag
 logical parsing, found, delim_found, err, key_here, move
 logical end_of_file, finished, good_attrib, wildcards_permitted, integer_permitted
-logical multiple_eles_here, heterogeneous_ele_list, bad_delim
+logical multiple_eles_here, heterogeneous_ele_list
 
 ! Init...
 
@@ -537,8 +537,6 @@ parsing_loop: do
     endif
 
     found = .false.
-    bad_delim = .false.
-    n_set = 0
 
     do i = 1, n_loc
       ele => eles(i)%ele
@@ -550,49 +548,26 @@ parsing_loop: do
       endif
 
       ! When setting a hetero set of eles, cycle if not a valid attrib for this ele
-      if (heterogeneous_ele_list .and. attribute_index(ele, word_2) == 0) cycle
+      if (heterogeneous_ele_list .and. attribute_index(ele, word_2) == 0) cycle  
 
-      found = .true.
-
-      ! The parameters of a slave are, with a few exceptions, computed from its lord(s) by the lattice bookkeeping.
-      ! So it is an error to set such a parameter when the slave is named directly (EG: "b#1[k1] = 0.1").
-
-      if (.not. multiple_eles_here .and. lord_controls_attribute(ele)) then
-        call lord_controlled_error(ele)
-        cycle
-      endif
-
-      ! If a super_slave is matched as part of a list, range, or wild card, the super_lords are set instead.
-      ! A lord that does not have the parameter is skipped (EG: k1 for a pipe lord of a quadrupole/pipe slave).
-      ! If no lord has the parameter, all the lords are set so that parser_set_attribute generates an error.
-      ! The slave length is not computed from the lords so this is always set in the slave.
-
-      if (multiple_eles_here .and. ele%slave_status == super_slave$ .and. &
-                                          attribute_name(ele, attribute_index(ele, word_2)) /= 'L') then
-        n_lord_set = 0
-        do j = 1, ele%n_lord
-          lord => pointer_to_lord(ele, j)
-          if (lord%lord_status /= super_lord$) cycle
-          if (attribute_index(lord, word_2) == 0) cycle
-          n_lord_set = n_lord_set + 1
-          call set_this_ele(lord)
-          if (bad_delim) exit
-        enddo
-
-        if (n_lord_set == 0 .and. .not. bad_delim) then
-          do j = 1, ele%n_lord
-            lord => pointer_to_lord(ele, j)
-            if (lord%lord_status /= super_lord$) cycle
-            call set_this_ele(lord)
-            if (bad_delim) exit
-          enddo
+      if (multiple_eles_here .and. (ele%slave_status == super_slave$ .or. ele%slave_status == multipass_slave$)) then
+        if (.not. attribute_free(ele, word_2, .false., why_not_free = why_not_free)) then
+          if (why_not_free == super_slave$ .or. why_not_free == multipass_slave$) then
+            ele => pointer_to_lord(ele, 1)
+            if (ele%slave_status == multipass_slave$) ele => pointer_to_lord(ele, 1)
+          endif
         endif
-
-      else
-        call set_this_ele(ele)
       endif
 
-      if (bad_delim) exit
+      bp_com%parse_line = parse_line_save
+      found = .true.
+      call parser_set_attribute (redef$, ele, delim, delim_found, err, check_free = .true., heterogeneous_ele_list = heterogeneous_ele_list)
+      if (.not. err .and. delim_found) then
+        call parser_error ('BAD DELIMITER: ' // delim)
+        exit
+      endif
+
+      call set_flags_for_changed_attribute (ele)
     enddo
 
     bp_com%parse_line = '' ! Needed if last call to parser_set_attribute did not have a set.
@@ -911,117 +886,5 @@ bp_com%parser_name = old_parser_name
 if (lat_file /= 'FROM: BMAD_PARSER') then
   if (allocated (bp_com%lat_file_names)) deallocate (bp_com%lat_file_names)
 endif
-
-!------------------------------------------------------------------------
-contains
-
-! Return True if the attribute word_2 of a super_slave or multipass_slave is computed from the lord(s) so
-! that a value put in the slave would be lost.
-! Note: attribute_free is not used for super_slaves since what it considers free is not the same as what is
-! independent of the lords.
-
-function lord_controls_attribute(slave_ele) result (lord_controls)
-
-type (ele_struct), target :: slave_ele
-integer why_not
-logical lord_controls
-
-!
-
-lord_controls = .false.
-
-select case (slave_ele%slave_status)
-case (super_slave$)
-  select case (attribute_name(slave_ele, attribute_index(slave_ele, word_2)))
-  case ('L', 'TYPE', 'ALIAS', 'DESCRIP')
-  case default
-    lord_controls = .true.
-  end select
-
-case (multipass_slave$)
-  select case (attribute_name(slave_ele, attribute_index(slave_ele, word_2)))
-  case ('APERTURE_AT', 'APERTURE_TYPE')   ! A slave may have a value different from the lord.
-  case default
-    if (.not. attribute_free(slave_ele, word_2, .false., why_not_free = why_not)) lord_controls = (why_not == multipass_slave$)
-  end select
-end select
-
-end function lord_controls_attribute
-
-!------------------------------------------------------------------------
-! contains
-
-! Error message when the attribute word_2 of a directly named slave cannot be set.
-
-subroutine lord_controlled_error(slave_ele)
-
-type (ele_struct), target :: slave_ele
-type (ele_struct), pointer :: this_lord
-integer k
-character(20) slave_type
-character(200) lord_names
-
-!
-
-slave_type = 'SUPER_SLAVE'
-if (slave_ele%slave_status == multipass_slave$) slave_type = 'MULTIPASS_SLAVE'
-
-lord_names = ''
-do k = 1, slave_ele%n_lord
-  this_lord => pointer_to_lord(slave_ele, k)
-  if (this_lord%lord_status /= super_lord$ .and. this_lord%lord_status /= multipass_lord$) cycle
-  if (this_lord%slave_status == multipass_slave$) this_lord => pointer_to_lord(this_lord, 1)
-  if (lord_names /= '') lord_names = trim(lord_names) // ', '
-  lord_names = trim(lord_names) // ' ' // this_lord%name
-enddo
-
-call parser_error ('CANNOT SET ' // trim(word_2) // ' OF ' // trim(slave_type) // ' ELEMENT: ' // slave_ele%name, &
-                   'SINCE THIS IS COMPUTED FROM THE LORD ELEMENT(S). INSTEAD, SET THE LORD:' // trim(lord_names))
-
-end subroutine lord_controlled_error
-
-!------------------------------------------------------------------------
-! contains
-
-! Set the attribute word_2 of this_ele using the value in parse_line_save.
-! If this_ele is a multipass_slave and the attribute is controlled by the multipass_lord, the lord is set instead.
-! An element is set at most once per set statement. For example, "m1:m2[k1] = ran()" sets lord B once
-! if B has super_slaves B#1 and B#2 between m1 and m2.
-
-subroutine set_this_ele(this_ele)
-
-type (ele_struct), target :: this_ele
-type (ele_struct), pointer :: e
-integer k
-
-!
-
-e => this_ele
-
-if (multiple_eles_here .and. e%slave_status == multipass_slave$) then
-  if (.not. attribute_free(e, word_2, .false., why_not_free = why_not_free)) then
-    if (why_not_free == multipass_slave$) e => pointer_to_lord(e, 1)
-  endif
-endif
-
-do k = 1, n_set
-  if (associated(set_eles(k)%ele, e)) return
-enddo
-
-n_set = n_set + 1
-call re_allocate_eles (set_eles, n_set, .true.)
-set_eles(n_set)%ele => e
-
-bp_com%parse_line = parse_line_save
-call parser_set_attribute (redef$, e, delim, delim_found, err, check_free = .true., heterogeneous_ele_list = heterogeneous_ele_list)
-if (.not. err .and. delim_found) then
-  call parser_error ('BAD DELIMITER: ' // delim)
-  bad_delim = .true.
-  return
-endif
-
-call set_flags_for_changed_attribute (e)
-
-end subroutine set_this_ele
 
 end subroutine

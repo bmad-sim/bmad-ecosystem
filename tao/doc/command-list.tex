@@ -1387,7 +1387,8 @@ logical or integer) attributes.
 Note: The parameters of a \vn{super_slave} element are computed from its \vn{super_lord}
 elements. Therefore, setting a parameter of a \vn{super_slave}, whether named explicitly or as part
 of a range or wild card match, sets the parameter in the \vn{super_lord} elements instead. This is
-different from a lattice file where setting a \vn{super_slave} that is named explicitly is an error
+different from a lattice file where setting a parameter that is not free in a \vn{super_slave} that is
+named explicitly is an error
 (\bmad manual section ``Lattice Element Parameters'').
 
 Examples:

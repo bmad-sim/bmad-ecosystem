@@ -2487,6 +2487,7 @@ type (ele_attribute_struct) attrib_info
 type (all_pointer_struct) a_ptr
 
 character(*) attrib_name
+integer why_not_free
 logical is_problem, is_free
 
 ! Attributes may be definitely free, definitely dependent, or may be free or
@@ -2506,8 +2507,17 @@ if (attrib_info%state == dependent$) then
 endif
 
 if (logic_option(.false., check_free)) then
-  is_free = attribute_free (ele, attrib_name, .false.)
+  is_free = attribute_free (ele, attrib_name, .false., why_not_free = why_not_free)
   if (.not. is_free) then
+    ! A slave parameter that is controlled by the lord would be overwritten by the lattice bookkeeping.
+    if (why_not_free == super_slave$ .or. why_not_free == multipass_slave$) then
+      call parser_error ('PARAMETER NOT FREE TO BE SET: ' // attrib_name, &
+                         'FOR ' // trim(control_name(why_not_free)) // ' ELEMENT: ' // ele%name, &
+                         'SET THE PARAMETER IN THE LORD ELEMENT INSTEAD.')
+      is_problem = .true.
+      return
+    endif
+
     call pointer_to_attribute(ele, attrib_name, .true., a_ptr, err_flag, .false., do_unlink = (how == redef$))
     call set_flags_for_changed_attribute (ele, a_ptr%r, .true.)
   endif
