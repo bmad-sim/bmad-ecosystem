@@ -75,6 +75,29 @@ if (can_use_cache) then
   call set_from_cache(ele, cache, p_type, include_kck, is_set, can_use_cache);  if (is_set) return
 endif
 
+! A multipass_slave has its multipoles stored in the lord.
+! The field is the same for all passes so normalized magnetic multipoles scale as 1/p0c.
+! Note: The a and b calculated here are in the body frame which is common to the slave and the lord.
+
+has_poles = .false.
+
+if (ele%slave_status == multipass_slave$) then
+  lord => pointer_to_multipass_lord(ele)
+  call multipole_ele_to_ab (lord, .false., ix_pole_max, a, b, pole_type)
+  has_poles = (ix_pole_max > -1)
+
+  if (has_poles .and. p_type == magnetic$ .and. lord%value(p0c$) /= 0 .and. ele%value(p0c$) /= 0) then
+    factor = lord%value(p0c$) / ele%value(p0c$)
+    a = factor * a
+    b = factor * b
+  endif
+
+  if (ele%key == multipole$) then
+    if (present(b1)) b1 = pull_this_b1(a, b, ix_pole_max)
+    return
+  endif
+endif
+
 ! Multipole ele 
 
 if (ele%key == multipole$) then
@@ -222,11 +245,13 @@ if (ele%slave_status == slice_slave$ .or. ele%slave_status == super_slave$) then
   return
 endif
 
-! Not a slave
+! Not a slave. A multipass_slave has been handled above except for the kicks.
 
-call pointer_to_ele_multipole (ele, a_pole, b_pole, ksl_pole, pole_type)
-has_poles = (ele%multipoles_on .and. associated(a_pole))
-if (has_poles) call convert_this_ab (ele, p_type, a_pole, b_pole, a, b)
+if (ele%slave_status /= multipass_slave$) then
+  call pointer_to_ele_multipole (ele, a_pole, b_pole, ksl_pole, pole_type)
+  has_poles = (ele%multipoles_on .and. associated(a_pole))
+  if (has_poles) call convert_this_ab (ele, p_type, a_pole, b_pole, a, b)
+endif
 
 ! The kicks are only needed if they are to be added in or are to be cached.
 

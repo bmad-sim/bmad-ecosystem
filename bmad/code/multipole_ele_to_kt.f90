@@ -54,7 +54,10 @@ if (ele%key == multipole$) then
     return
   endif
 
+  ! The multipoles of a multipass_slave are stored in the lord.
+
   lord => pointer_to_super_lord(ele)
+  if (lord%slave_status == multipass_slave$) lord => pointer_to_multipass_lord(lord)
   call pointer_to_ele_multipole (lord, knl_pole, tilt_pole, ksl_pole, pole_type)
 
   if (all(ksl_pole == 0)) then
@@ -72,8 +75,14 @@ if (ele%key == multipole$) then
     enddo
   endif
 
-  if (ele%field_master .and. ele%value(p0c$) /= 0) then
+  ! Note: field_master is always True for a multipass_slave so the lord setting must be used.
+  ! The field is the same for all passes so normalized multipoles scale as 1/p0c.
+
+  if (lord%field_master .and. ele%value(p0c$) /= 0) then
     factor = charge_of(ele%ref_species) * c_light / ele%value(p0c$)
+    knl = factor * knl
+  elseif (lord%lord_status == multipass_lord$ .and. lord%value(p0c$) /= 0 .and. ele%value(p0c$) /= 0) then
+    factor = lord%value(p0c$) / ele%value(p0c$)
     knl = factor * knl
   endif
 
