@@ -1,6 +1,6 @@
 ! Test setting super_slave and multipass_slave parameters after expand_lattice (issue #2328).
-! A set of a super_slave parameter goes to its super_lords and a set of a multipass_slave parameter
-! controlled by the multipass_lord goes to the multipass_lord.
+! If slaves are matched by a range or wild card, parameters controlled by the lord are set in the lord.
+! Setting such a parameter of a directly named slave is an error. This is checked in parse_test.f90.
 no_digested
 parameter[geometry] = open
 parameter[particle] = electron
@@ -28,8 +28,10 @@ use, ln
 expand_lattice
 
 m1:m2[csr_method] = 1_dim          ! Range containing b#1 and b#2: Sets b.
-s#1[space_charge_method] = slice   ! Named super_slave: Sets s.
-s#2[k1] = 0.01                     ! Named super_slave: Sets s.
-qa\qb[k1] = 0.3                    ! Slave of qa and qb: Sets both.
-qa\p[k1] = 0.4                     ! Slave of qa and pipe p: Sets qa only.
-qm\2[k1] = 0.5                     ! Multipass_slave: Sets the multipass_lord qm.
+s#%[space_charge_method] = slice   ! Super_slaves s#1 and s#2: Sets s.
+s*[k1] = %[k1] + 0.01              ! Matches s, s#1, and s#2: Sets s once.
+qa\q%[k1] = 0.3                    ! Slave of qa and qb: Sets both.
+qa\p*[k1] = 0.4                    ! Slave of qa and pipe p: Sets qa only.
+qm\%[k1] = 0.5                     ! Multipass_slaves: Sets the multipass_lord qm.
+b#1[l] = 0.7                       ! The slave length is not computed from the lord so this is OK.
+b#2[l] = 0.3

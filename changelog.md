@@ -10,14 +10,14 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
-- 2026-12-20 Fixed: After `expand_lattice`, setting a `super_slave` parameter in a lattice file was
-  silently ignored when the slave was named directly (`b#1[k1] = 0.1`), and also in a range or wild card
-  match (`m1:m2[csr_method] = 1_dim`) when `attribute_free` counted the parameter as free on the slave.
-  The value was put in the slave and then overwritten from the lord by the lattice bookkeeping. A
-  `super_slave` set now goes to its `super_lord`s, as Tao's `set element` does. Lords without the
-  parameter are skipped, and lords are set once per statement. A set of a `multipass_slave` parameter
-  that the `multipass_lord` controls now goes to the lord when the slave is named directly too, not
-  only in a range. Issue #2328. Regression test `parse_test` covers these cases.
+- 2026-12-21 Fixed: After `expand_lattice`, setting a slave parameter in a lattice file was silently ignored
+  if the bookkeeping computes the parameter from the lord. This is now an error when the slave is named
+  directly (`b#1[k1] = 0.1`), for both `super_slave` and `multipass_slave` elements. The length, `type`,
+  `alias`, and `descrip` of a `super_slave` can still be set. When a `super_slave` is matched by a list,
+  range, or wild card (`m1:m2[csr_method] = 1_dim`), its `super_lord`s are now set for all parameters
+  except the length, not only for the ones `attribute_free` says are not free. Lords without the
+  parameter are skipped, and lords are set once per statement. Issue #2328. Regression test `parse_test`
+  covers these cases.
 - 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z

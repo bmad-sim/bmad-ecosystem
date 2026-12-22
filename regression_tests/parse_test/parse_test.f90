@@ -27,6 +27,9 @@ integer i, j, inc_version, n_loc, nargs
 character(200) digested_file, lat_file
 character(1) delim
 character(8) :: slave_set_names(11) = [character(8):: 'B', 'B#1', 'B#2', 'S', 'S#1', 'S#2', 'QA', 'QB', 'QA\QB', 'QA\P', 'QM\1']
+character(40) :: slave_set_lines(9) = [character(40):: 'b#1[k1] = 0.1', 'b#1[csr_method] = off', &
+            'b#1[tracking_method] = runge_kutta', 'qa\qb[k1] = 0.1', 'qm\2[k1] = 0.1', &
+            'b#1[type] = "abc"', 'qm\2[aperture_at] = both_ends', 'qm\2[csr_method] = 1_dim', 'b[k1] = 0.2']
 logical err, delim_found
 
 !
@@ -123,6 +126,27 @@ do i = 1, size(slave_set_names)
 enddo
 call lat_ele_locator ('QM\2', lat, eles, n_loc)
 write (1, '(a, f8.4)') '"Slave-Set-QM\2" ABS 0 ', eles(1)%ele%value(k1$)
+call lat_ele_locator ('B B#1 B#2', lat, eles, n_loc)
+write (1, '(a, 3f8.4)') '"Slave-Set-L" ABS 1E-12 ', (eles(i)%ele%value(l$), i = 1, 3)
+
+! It is an error to set a parameter of a directly named slave if the parameter is controlled by the lord.
+! The lattice must not be modified by such a set.
+
+global_com%exit_on_error = .false.
+call output_direct (-1, .false., s_blank$, s_error$)
+
+do i = 1, size(slave_set_lines)
+  open (2, file = 'z.bmad')
+  write (2, '(a)') trim(slave_set_lines(i))
+  close (2)
+  call bmad_parser2 ('z.bmad', lat, make_mats6 = .false., err_flag = err)
+  call lat_ele_locator ('B', lat, eles, n_loc)
+  write (1, '(a, i0, 3a, f8.4, 2a)') '"Slave-Set-Err', i, '" STR "', logic_str(err), ' ', &
+                                        eles(1)%ele%value(k1$), ' ' // trim(csr_method_name(eles(1)%ele%csr_method)), '"'
+enddo
+
+call output_direct (-1, .true., s_blank$, s_error$)
+global_com%exit_on_error = .true.
 
 ! Control.bmad
 

@@ -26,6 +26,16 @@
 "Slave-Set-QA\P" STR "  0.4000 Off Off"
 "Slave-Set-QM\1" STR "  0.5000 Off Off"
 "Slave-Set-QM\2" ABS 0   0.5000
+"Slave-Set-L" ABS 1E-12   1.0000  0.7000  0.3000
+"Slave-Set-Err1" STR "T   0.0000 1_Dim"
+"Slave-Set-Err2" STR "T   0.0000 1_Dim"
+"Slave-Set-Err3" STR "T   0.0000 1_Dim"
+"Slave-Set-Err4" STR "T   0.0000 1_Dim"
+"Slave-Set-Err5" STR "T   0.0000 1_Dim"
+"Slave-Set-Err6" STR "F   0.0000 1_Dim"
+"Slave-Set-Err7" STR "F   0.0000 1_Dim"
+"Slave-Set-Err8" STR "F   0.0000 1_Dim"
+"Slave-Set-Err9" STR "F   0.2000 1_Dim"
 "Control-K1-Q1"   ABS 0  1.20000000
 "Control-TILT-Q1" ABS 0  3.20000000
 "Control-K1-Q2"   ABS 0  2.20000000

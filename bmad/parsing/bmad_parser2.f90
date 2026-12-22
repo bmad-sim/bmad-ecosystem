@@ -554,13 +554,21 @@ parsing_loop: do
 
       found = .true.
 
-      ! The parameters of a super_slave are computed from its super_lords by the lattice bookkeeping.
-      ! So, as with Tao's "set ele" command, a set of a super_slave parameter is applied to the super_lords.
-      ! This is true whether the super_slave is matched by name or as part of a range or wild card match.
+      ! The parameters of a slave are, with a few exceptions, computed from its lord(s) by the lattice bookkeeping.
+      ! So it is an error to set such a parameter when the slave is named directly (EG: "b#1[k1] = 0.1").
+
+      if (.not. multiple_eles_here .and. lord_controls_attribute(ele)) then
+        call lord_controlled_error(ele)
+        cycle
+      endif
+
+      ! If a super_slave is matched as part of a list, range, or wild card, the super_lords are set instead.
       ! A lord that does not have the parameter is skipped (EG: k1 for a pipe lord of a quadrupole/pipe slave).
       ! If no lord has the parameter, all the lords are set so that parser_set_attribute generates an error.
+      ! The slave length is not computed from the lords so this is always set in the slave.
 
-      if (ele%slave_status == super_slave$) then
+      if (multiple_eles_here .and. ele%slave_status == super_slave$ .and. &
+                                          attribute_name(ele, attribute_index(ele, word_2)) /= 'L') then
         n_lord_set = 0
         do j = 1, ele%n_lord
           lord => pointer_to_lord(ele, j)
@@ -907,6 +915,74 @@ endif
 !------------------------------------------------------------------------
 contains
 
+! Return True if the attribute word_2 of a super_slave or multipass_slave is computed from the lord(s) so
+! that a value put in the slave would be lost.
+! Note: attribute_free is not used for super_slaves since what it considers free is not the same as what is
+! independent of the lords.
+
+function lord_controls_attribute(slave_ele) result (lord_controls)
+
+type (ele_struct), target :: slave_ele
+integer why_not
+logical lord_controls
+
+!
+
+lord_controls = .false.
+
+select case (slave_ele%slave_status)
+case (super_slave$)
+  select case (attribute_name(slave_ele, attribute_index(slave_ele, word_2)))
+  case ('L', 'TYPE', 'ALIAS', 'DESCRIP')
+  case default
+    lord_controls = .true.
+  end select
+
+case (multipass_slave$)
+  select case (attribute_name(slave_ele, attribute_index(slave_ele, word_2)))
+  case ('APERTURE_AT', 'APERTURE_TYPE')   ! A slave may have a value different from the lord.
+  case default
+    if (.not. attribute_free(slave_ele, word_2, .false., why_not_free = why_not)) lord_controls = (why_not == multipass_slave$)
+  end select
+end select
+
+end function lord_controls_attribute
+
+!------------------------------------------------------------------------
+! contains
+
+! Error message when the attribute word_2 of a directly named slave cannot be set.
+
+subroutine lord_controlled_error(slave_ele)
+
+type (ele_struct), target :: slave_ele
+type (ele_struct), pointer :: this_lord
+integer k
+character(20) slave_type
+character(200) lord_names
+
+!
+
+slave_type = 'SUPER_SLAVE'
+if (slave_ele%slave_status == multipass_slave$) slave_type = 'MULTIPASS_SLAVE'
+
+lord_names = ''
+do k = 1, slave_ele%n_lord
+  this_lord => pointer_to_lord(slave_ele, k)
+  if (this_lord%lord_status /= super_lord$ .and. this_lord%lord_status /= multipass_lord$) cycle
+  if (this_lord%slave_status == multipass_slave$) this_lord => pointer_to_lord(this_lord, 1)
+  if (lord_names /= '') lord_names = trim(lord_names) // ', '
+  lord_names = trim(lord_names) // ' ' // this_lord%name
+enddo
+
+call parser_error ('CANNOT SET ' // trim(word_2) // ' OF ' // trim(slave_type) // ' ELEMENT: ' // slave_ele%name, &
+                   'SINCE THIS IS COMPUTED FROM THE LORD ELEMENT(S). INSTEAD, SET THE LORD:' // trim(lord_names))
+
+end subroutine lord_controlled_error
+
+!------------------------------------------------------------------------
+! contains
+
 ! Set the attribute word_2 of this_ele using the value in parse_line_save.
 ! If this_ele is a multipass_slave and the attribute is controlled by the multipass_lord, the lord is set instead.
 ! An element is set at most once per set statement. For example, "m1:m2[k1] = ran()" sets lord B once
@@ -922,7 +998,7 @@ integer k
 
 e => this_ele
 
-if (e%slave_status == multipass_slave$) then
+if (multiple_eles_here .and. e%slave_status == multipass_slave$) then
   if (.not. attribute_free(e, word_2, .false., why_not_free = why_not_free)) then
     if (why_not_free == multipass_slave$) e => pointer_to_lord(e, 1)
   endif
