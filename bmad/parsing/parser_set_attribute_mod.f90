@@ -267,7 +267,7 @@ if ((ele%key == overlay$ .or. ele%key == group$ .or. ele%key == ramper$) .and. (
 
     a_ptr%r = value
 
-    if (attrib_free_problem(word)) return
+    if (attrib_free_problem(word, hetero_list)) return
     
     err_flag = .false.
     return
@@ -809,7 +809,7 @@ endif
 ! "SURFACE" is old style
 
 ix_attrib = attribute_index(ele, word, attrib_word)
-if (attrib_free_problem(word)) return
+if (attrib_free_problem(word, hetero_list)) return
 
 if (word == "SURFACE") then
   ix_attrib = 999
@@ -2481,14 +2481,14 @@ end function parser_find_ele_for_attrib_transfer
 !--------------------------------------------------------
 ! contains
 
-function attrib_free_problem (attrib_name) result (is_problem)
+function attrib_free_problem (attrib_name, hetero_list) result (is_problem)
 
 type (ele_attribute_struct) attrib_info
 type (all_pointer_struct) a_ptr
 
 character(*) attrib_name
 integer why_not_free
-logical is_problem, is_free
+logical hetero_list, is_problem, is_free
 
 ! Attributes may be definitely free, definitely dependent, or may be free or
 ! dependent depending upon the state of other element parameters.

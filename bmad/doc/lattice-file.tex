@@ -551,7 +551,8 @@ be set since they are computed from the parameters of the \vn{super_lord} elemen
 length \vn{l}. Similarly, many parameters of a \vn{multipass_slave} element (\sref{c:multipass}) are
 controlled by the \vn{multipass_lord}. It is an error to set a parameter that is not free if the slave
 is named directly. Set the parameter in the lord instead. On the other hand, if the slave is matched as
-part of a list, a range, or by using wild card characters, the parameter is set in the lord. Example:
+part of a list, a range, or by using wild card characters, the parameter is set in the lord and there
+is no error. Example:
 \begin{example}
   expand_lattice
   b[k1] = 0.1                 ! OK: Sets super_lord b.
