@@ -10,6 +10,11 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-24 Fixed: Translation to Elegant `ematrix` elements (`taylor`, `match`, and elements replaced by a
+  matrix model such as `sol_quad`). Second order `taylor` terms were written as `Rij` instead of `Tijk`, so they
+  replaced the first order terms. Bmad phase space coordinates are now converted to Elegant coordinates:
+  slopes instead of momenta, and path length, which has the opposite sign to z and includes the element length.
+  The length of a `match` element is now also written.
 - 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z
