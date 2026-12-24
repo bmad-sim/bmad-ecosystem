@@ -1,6 +1,6 @@
 !+
 ! Subroutine tao_evaluate_element_parameters (err, param_name, values, print_err, dflt_ele,
-!                                               dflt_source, dflt_component, dflt_uni, dflt_eval_point, info)
+!                                               dflt_source, dflt_component, dflt_uni, dflt_eval_point, info, drop_slaves)
 !
 ! Routine to evaluate a lattice element parameter of the form 
 !     <universe>@ele::{<ele_class>}::<ele_name_or_num>[<parameter>]{|<component>}
@@ -8,10 +8,12 @@
 !     <universe>@ele_mid::{<ele_class>}::<ele_name_or_num>[<parameter>]{|<component>}
 ! Note: size(values) can be zero without an error.
 !
-! If the element list matches both a super_lord or multipass_lord and its slaves, the slaves are dropped so 
-! that each physical element is counted once. For example, if bend B has a marker superimposed in its middle,
-! "ele::b*[angle]" matches B along with its super_slaves B#1 and B#2. Only B will be used. If the lord
-! is not matched, the slaves are kept. For example, "ele::b#*[angle]" will return the angles of B#1 and B#2.
+! If drop_slaves = True, and if the element list matches both a super_lord or multipass_lord and its slaves, the
+! slaves are dropped so that each physical element is counted once. For example, if bend B has a marker superimposed
+! in its middle, "ele::b*[angle]" matches B along with its super_slaves B#1 and B#2. Only B will be used. If the
+! lord is not matched, the slaves are kept. For example, "ele::b#*[angle]" will return the angles of B#1 and B#2.
+! drop_slaves should only be True when the values are to be accumulated (EG: the argument of "sum"). Otherwise, the
+! values need to correspond one-to-one with the elements matched. EG: "set ele b* k1 = ele::b*[k1]|design".
 ! 
 ! Input:
 !   param_name      -- character(*): parameter name.
@@ -21,6 +23,7 @@
 !   dflt_component  -- character(*), optional: Default component
 !   dflt_uni        -- integer, optional: Default universe to use.
 !   dflt_eval_point -- integer, optional: Evaluation point: anchor_beginning$, anchor_center$, or anchor_end$.
+!   drop_slaves     -- logical, optional: Drop slaves whose lord is also matched? Default is False. See above.
 !
 ! Output:
 !   err       -- logical: True if there is an error in syntax. False otherwise
@@ -29,7 +32,7 @@
 !-
 
 subroutine tao_evaluate_element_parameters (err, param_name, values, print_err, dflt_ele, &
-                                             dflt_source, dflt_component, dflt_uni, dflt_eval_point, info)
+                                             dflt_source, dflt_component, dflt_uni, dflt_eval_point, info, drop_slaves)
 
 use tao_interface, except_dummy => tao_evaluate_element_parameters
 
@@ -55,6 +58,7 @@ integer i, j, ix, num, ix1, ios, n_tot, ix_start, where
 logical err, valid, use_dflt_ele
 logical :: print_err
 logical, allocatable :: this_u(:), in_list(:)
+logical, optional :: drop_slaves
 integer, allocatable :: ix_offset(:)
 
 !
@@ -151,7 +155,7 @@ else
     u => s%u(i)
     call tao_locate_elements (class_ele, u%ix_uni, eles, err)
     if (err) return
-    call drop_slaves_of_listed_lords(eles)
+    if (logic_option(.false., drop_slaves)) call drop_slaves_of_listed_lords(eles)
     call re_allocate (values, n_tot + size(eles))
     if (present(info)) call tao_re_allocate_expression_info(info, n_tot+size(eles))
 
