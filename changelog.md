@@ -10,6 +10,10 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-24 Fixed: Translation of `patch` elements to Elegant (issue #1198). A patch was translated to a
+  `malign`, which only adds constants to the particle coordinates and so is not a rotation, plus a `rotate`
+  that was used in the beam line but never defined. A patch is now translated to an `ematrix` that is the
+  linearization of the patch map about the reference orbit. Reference energy changes are included.
 - 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z

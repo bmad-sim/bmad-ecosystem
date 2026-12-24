@@ -9,6 +9,9 @@
 !
 ! Note: sol_quad elements are replaced by a drift-matrix-drift model.
 !
+! Note: A patch element is translated to an Elegant EMATRIX element, preceded by a drift if there is a
+! finite z_offset. See the patch_translate routine below for details.
+!
 ! Note: A wiggler or undulator is translated to an Elegant CWIGGLER element along with an SDDS
 ! file, or a pair of files, holding the harmonic expansion of the field. The Cartesian harmonic
 ! expansion used by CWIGGLER is the same one used by a Bmad cartesian_map so the translation is
@@ -19,9 +22,9 @@
 ! Input:
 !   out_file_name     -- character(*): Name of the mad output lattice file.
 !   lat               -- lat_struct: Holds the lattice information.
-!   ref_orbit(0:)     -- coord_struct, allocatable, optional: Referece orbit for sad_mult and patch elements.
-!                          This argument must be present if the lattice has sad_mult or patch elements and is
-!                          being translated to MAD-8 or SAD.
+!   ref_orbit(0:)     -- coord_struct, allocatable, optional: Reference orbit. The matrix for a patch element is
+!                          the linearization of the patch map about this orbit. If not present, the zero
+!                          orbit is used. 
 !   use_matrix_model  -- logical, optional: Use a drift-matrix_drift model for wigglers/undulators?
 !                           [A MAD "matrix" is a 2nd order Taylor map.] This switch is ignored for SAD conversion.
 !                           Default is False -> Use a CWIGGLER element.
@@ -65,7 +68,7 @@ real(rp), optional :: dr12_drift_max
 real(rp) field, hk, vk, limit(2), length, a, b, f, e2, beta, r_max, r0, dr12_max
 real(rp), pointer :: val(:)
 real(rp) knl(0:n_pole_maxx), tilts(0:n_pole_maxx), a_pole(0:n_pole_maxx), b_pole(0:n_pole_maxx)
-real(rp) tilt, x_pitch, y_pitch, etilt, epitch, eyaw, offset(3), w_mat(3,3)
+real(rp) slope(2), tilt, x_pitch, y_pitch, etilt, epitch, eyaw, offset(3), w_mat(3,3)
 
 integer, optional :: ix_branch
 integer, allocatable :: n_repeat(:), an_indexx(:)
@@ -450,6 +453,11 @@ do
     ix_ele = ix_ele + 1
     ele => branch_out%ele(ix_ele)
     val => ele%value
+    ! The orbit at the patch entrance must now include the drift.
+    call orbit_to_slopes (orbit_out(ix_ele-1), slope)
+    orbit_out(ix_ele-1)%vec(1) = orbit_out(ix_ele-1)%vec(1) + val(z_offset$) * slope(1)
+    orbit_out(ix_ele-1)%vec(3) = orbit_out(ix_ele-1)%vec(3) + val(z_offset$) * slope(2)
+    val(l$) = val(l$) - val(z_offset$)
     val(z_offset$) = 0
   endif
 enddo
@@ -750,14 +758,7 @@ do
     elegant_params(:7) = [character(40):: 'l', 'voltage', 'frequency', 'tilt', 'dx', 'dy', 'dz']
 
   case (patch$)   ! Elegant
-    if (ele%value(tilt$) /= 0) then
-      write (line_out, '(2a)') trim(ele%name) // '_rot: rotate'
-      call value_to_line (line_out, ele%value(tilt$),  'tilt', 'R')
-    endif
-
-    write (line_out, '(2a)') trim(ele%name) // ': malign'
-    bmad_params(:7) = [character(40):: 'x_offset', 'y_offset', 'z_offset', 't_offset', 'e_tot_offset', 'x_pitch', 'y_pitch']
-    elegant_params(:7) = [character(40):: 'dx', 'dy', 'dz', 'dt', 'de', 'dxp', 'dyp']
+    call patch_translate (ele, orbit_out(ix_ele-1), line_out)
 
   case (floor_shift$)   ! Elegant
     write (line_out, '(2a)') trim(ele%name) // ': floor'
@@ -875,10 +876,6 @@ do n = 1, branch_out%n_ele_track
     endif
   endif
 
-  if (ele%key == patch$ .and. ele%value(tilt$) /= 0) then
-    line_out = trim(line_out) // ', ' //  trim(ele%name) // '_rot'
-  endif
-
   ! Output line if long enough or at end
 
   if (n == branch_out%n_ele_track .or. iout > 48) then
@@ -964,6 +961,134 @@ enddo
 write (iu, '(2a)') trim(line_out), trim(eol_char)
 
 end subroutine write_line
+
+!------------------------------------------------------------------------
+! contains
+!+
+! Subroutine orbit_to_slopes (orbit, slope)
+!
+! Convert from Bmad phase space momenta to the slopes dx/dz and dy/dz used by Elegant.
+! An orbit that is not alive (EG: not set) is taken to be the zero orbit.
+!-
+
+subroutine orbit_to_slopes (orbit, slope)
+
+type (coord_struct) orbit
+real(rp) slope(2)
+
+!
+
+if (orbit%state /= alive$) orbit%vec = 0
+slope = [orbit%vec(2), orbit%vec(4)] / sqrt((1 + orbit%vec(6))**2 - orbit%vec(2)**2 - orbit%vec(4)**2)
+
+end subroutine orbit_to_slopes
+
+!------------------------------------------------------------------------
+! contains
+!+
+! Subroutine patch_translate (ele, orbit, line_out)
+!
+! Translate a patch to an Elegant EMATRIX element.
+!
+! Elegant tracks with
+!   v_out = C + R * v_in,   v = (x, x', y, y', s, delta)
+! where x' and y' are slopes, s is the distance traveled by the particle (so an increase in s is a
+! decrease in Bmad z), and delta is the relative deviation from the central momentum.
+! 
+! In these coordinates the patch map (see track_a_patch) is, with W the inverse patch rotation matrix:
+!   r = W * (x - x_offset, y - y_offset, -z_offset)       ! Position in exit coordinates
+!   d = W * (x', y', 1)                                   ! Direction in exit coordinates
+!   x_out  = r(1) - r(3) * d(1)/d(3)                      ! Drift to the exit face
+!   x'_out = d(1)/d(3)
+!   s_out  = s - r(3) * sqrt(1 + x'^2 + y'^2) / d(3) - beta * c * t_offset
+!   delta_out = (1 + delta) * p0c_start / p0c - 1
+! and similarly for y. R is the Jacobian evaluated at the reference orbit and C is set so that the
+! reference orbit is transformed exactly. 
+!
+! The t_offset term is negative since t_offset shifts the reference time and not the particle time. 
+! DELTAP, which is in units of m*c, is the change in the central momentum. 
+!
+! Note: Elegant only uses the length for calculating the position along the beam line. The floor 
+! coordinates calculated by Elegant will not show the transverse offsets and rotations of a patch.
+!
+! Input:
+!   ele       -- ele_struct: Patch element.
+!   orbit     -- coord_struct: Reference orbit at the entrance to the patch.
+!
+! Output:
+!   line_out  -- character(*): Elegant element definition.
+!-
+
+subroutine patch_translate (ele, orbit, line_out)
+
+type (ele_struct) ele
+type (coord_struct) orbit
+real(rp) ww(3,3), r(3), d(3), slope(2), vec_in(6), vec_out(6), rmat(6,6), cvec(6)
+real(rp) h, p_ratio, pc, beta, mc2, ct
+integer i, j, k, m
+character(*) line_out
+
+!
+
+call orbit_to_slopes (orbit, slope)
+! The particle s at the entrance is arbitrary and is set to zero.
+vec_in = [orbit%vec(1), slope(1), orbit%vec(3), slope(2), 0.0_rp, orbit%vec(6)]
+
+mc2 = mass_of(ele%ref_species)
+p_ratio = ele%value(p0c_start$) / ele%value(p0c$)
+pc = ele%value(p0c_start$) * (1 + vec_in(6))
+beta = pc / sqrt(pc**2 + mc2**2)
+ct = c_light * ele%value(t_offset$)
+
+call floor_angles_to_w_mat (ele%value(x_pitch$), ele%value(y_pitch$), ele%value(tilt$), w_mat_inv = ww)
+r = matmul(ww, [vec_in(1) - ele%value(x_offset$), vec_in(3) - ele%value(y_offset$), -ele%value(z_offset$)])
+d = matmul(ww, [slope(1), slope(2), 1.0_rp])
+h = sqrt(1 + slope(1)**2 + slope(2)**2)
+
+if (d(3) <= 0) call out_io (s_error$, r_name, &
+          'PATCH THAT REVERSES THE DIRECTION OF THE LONGITUDINAL AXIS CANNOT BE TRANSLATED TO ELEGANT: ' // ele%name)
+
+! i = 1 -> x-plane, i = 2 -> y-plane.
+
+rmat = 0
+
+do i = 1, 2
+  k = 2*i - 1
+  vec_out(k)   = r(i) - r(3) * d(i) / d(3)
+  vec_out(k+1) = d(i) / d(3)
+  do j = 1, 2
+    m = 2*j - 1
+    rmat(k,m)     = ww(i,j) - ww(3,j) * d(i) / d(3)
+    rmat(k+1,m+1) = rmat(k,m) / d(3)
+    rmat(k,m+1)   = -r(3) * rmat(k+1,m+1)
+  enddo
+  rmat(5,k)   = -ww(3,i) * h / d(3)
+  rmat(5,k+1) = -r(3) * (slope(i) / (h * d(3)) - h * ww(3,i) / d(3)**2)
+enddo
+
+vec_out(5) = -r(3) * h / d(3) - beta * ct
+rmat(5,5) = 1
+rmat(5,6) = -ct * beta * (1 - beta**2) / (1 + vec_in(6))
+
+vec_out(6) = (1 + vec_in(6)) * p_ratio - 1
+rmat(6,6) = p_ratio
+
+cvec = vec_out - matmul(rmat, vec_in)
+
+!
+
+line_out = trim(ele%name) // ': ematrix'
+call value_to_line (line_out, ele%value(l$), 'l', 'R')
+if (p_ratio /= 1) call value_to_line (line_out, (ele%value(p0c$) - ele%value(p0c_start$)) / mc2, 'deltap', 'R')
+
+do i = 1, 6
+  call value_to_line (line_out, cvec(i), 'c' // int_str(i), 'R')
+  do j = 1, 6
+    call value_to_line (line_out, rmat(i,j), 'r' // int_str(i) // int_str(j), 'R')
+  enddo
+enddo
+
+end subroutine patch_translate
 
 !------------------------------------------------------------------------
 ! contains
