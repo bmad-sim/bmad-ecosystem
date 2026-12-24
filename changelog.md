@@ -14,10 +14,24 @@ Types of entries:
   `multipass_slave` in a lattice file (`b#1[k1] = 0.1`) was silently ignored if `attribute_free` says
   the parameter is controlled by the lord. This is now an error. Issue #2328. Regression test
   `parse_test` covers this.
+- 2026-12-21 Fixed: Tao commands like `set ele b* k1 = ele::b*[k1]|design` and `change ele b* k1 @ele::b*[k1]`
+  failed with an array size mismatch if the list matched both lords and their slaves. This came from
+  #2319, which dropped slaves whose lord is also matched from all `ele::` lists. Slaves are now only
+  dropped in the argument of `sum`, `average`, and `rms`, where double counting matters. Otherwise
+  there is again one value per matched element. `min` and `max` also use all matched elements, so
+  `max(ele::b*[beta_a])` includes values at the slaves.
 - 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z
   changes by a few ulps, and a particle whose momentum becomes zero or negative is marked as `lost_pz$`.
+- 2026-12-20 Fixed: `long_term_tracking_mpi` hung with more than one process when `ltt%simulation_mode`
+  was not upper case (issue #2196). The slaves compared the mode with `"BEAM"` before it was upcased,
+  exited, and left the master waiting in `MPI_Barrier`. `ltt_read_params` now upcases the mode. Simulation
+  modes other than `"BEAM"` also hung with more than one process, and crashed after the run with one
+  process. They are now run by the master alone, the same way as with `long_term_tracking`. The
+  `"INDIVIDUAL"` mode MPI code, which never worked, is removed. With one process, `"BEAM"` mode now calls
+  `mpi_finalize` before stopping. The `Number_of_wake_elements` header line no longer prints garbage
+  when the lattice has no wakes.
 - 2026-12-20 Fixed: The `%beta` and `%vec(5)` update after wake kicks (2026-12-18 entry) recomputed beta
   from `%vec(6)` and scaled `%vec(5)` by the ratio of two independently rounded betas. That shifted z by up
   to ~3 ulps, differently on different platforms, and moved even particles that were not kicked. The
