@@ -27,6 +27,8 @@ integer i, j, inc_version, n_loc, nargs
 character(200) digested_file, lat_file
 character(1) delim
 character(8) :: slave_set_names(9) = [character(8):: 'B', 'B#1', 'B#2', 'S', 'S#1', 'S#2', 'QM', 'QM\1', 'QM\2']
+character(8) :: slave_method_names(15) = [character(8):: 'B', 'B#1', 'B#2', 'S', 'S#1', 'S#2', 'QM', 'QM\1', 'QM\1#1', &
+                                                 'QM\2', 'QM\2#1', 'P', 'P#1', 'Q', 'P\Q']
 character(40) :: slave_set_lines(7) = [character(40):: 'b#1[k1] = 0.2', 'b#1[tracking_method] = runge_kutta', &
             'qm\2[k1] = 0.2', 'b#1[csr_method] = 1_dim', 'qm\2[csr_method] = 1_dim', 'b#1[l] = 0.7', 'b[k1] = 0.3']
 logical err, delim_found
@@ -121,6 +123,13 @@ do i = 1, size(slave_set_names)
   call lat_ele_locator (slave_set_names(i), lat, eles, n_loc)
   ele => eles(1)%ele
   write (1, '(a, 2f8.4)') '"Slave-Set-' // trim(ele%name) // '" ABS 1E-12 ', ele%value(k1$), ele%value(l$)
+enddo
+
+do i = 1, size(slave_method_names)
+  call lat_ele_locator (slave_method_names(i), lat, eles, n_loc)
+  ele => eles(1)%ele
+  write (1, '(5a)') '"Slave-Method-' // trim(ele%name) // '" STR "', trim(csr_method_name(ele%csr_method)), &
+                                                      '  ', trim(space_charge_method_name(ele%space_charge_method)), '"'
 enddo
 
 ! It is an error to set a parameter of a directly named slave if the parameter is not free in the slave.

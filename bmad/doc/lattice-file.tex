@@ -552,7 +552,8 @@ length \vn{l}. Similarly, many parameters of a \vn{multipass_slave} element (\sr
 controlled by the \vn{multipass_lord}. It is an error to set a parameter that is not free if the slave
 is named directly. Set the parameter in the lord instead. On the other hand, if the slave is matched as
 part of a list, a range, or by using wild card characters, the parameter is set in the lord and there
-is no error. Example:
+is no error. This includes setting \vn{csr_method} and \vn{space_charge_method} in a \vn{super_slave}. Note:
+Setting a lord affects all of the lord's slaves including any that are not matched. Example:
 \begin{example}
   expand_lattice
   b[k1] = 0.1                 ! OK: Sets super_lord b.
