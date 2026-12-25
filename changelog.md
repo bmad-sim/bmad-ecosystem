@@ -15,8 +15,9 @@ Types of entries:
   `super_slave` since the bookkeeping overwrites the slave value with the `super_lord` value. The
   super_lords that control the slave value are now also set. Note: This can turn on (or off) CSR and
   space charge in elements where such a set previously had no effect. Setting a directly named slave
-  (`b#1[csr_method] = 1_dim`) still has no effect.
-  Issue #2328. Regression test `parse_test` covers this.
+  (`b#1[csr_method] = 1_dim`), which was also silently ignored, is now an error. The exception is an
+  `em_field` slave with multiple lords where the slave value is used. Issue #2328. Regression test
+  `parse_test` covers this.
 - 2026-12-21 Fixed: After `expand_lattice`, setting a parameter of a directly named `super_slave` or
   `multipass_slave` in a lattice file (`b#1[k1] = 0.1`) was silently ignored if `attribute_free` says
   the parameter is controlled by the lord. This is now an error. Issue #2328. Regression test

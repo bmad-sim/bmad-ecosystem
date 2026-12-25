@@ -29,8 +29,9 @@ character(1) delim
 character(8) :: slave_set_names(9) = [character(8):: 'B', 'B#1', 'B#2', 'S', 'S#1', 'S#2', 'QM', 'QM\1', 'QM\2']
 character(8) :: slave_method_names(15) = [character(8):: 'B', 'B#1', 'B#2', 'S', 'S#1', 'S#2', 'QM', 'QM\1', 'QM\1#1', &
                                                  'QM\2', 'QM\2#1', 'P', 'P#1', 'Q', 'P\Q']
-character(40) :: slave_set_lines(7) = [character(40):: 'b#1[k1] = 0.2', 'b#1[tracking_method] = runge_kutta', &
-            'qm\2[k1] = 0.2', 'b#1[csr_method] = 1_dim', 'qm\2[csr_method] = 1_dim', 'b#1[l] = 0.7', 'b[k1] = 0.3']
+character(40) :: slave_set_lines(9) = [character(40):: 'b#1[k1] = 0.2', 'b#1[tracking_method] = runge_kutta', &
+            'qm\2[k1] = 0.2', 'b#1[csr_method] = 1_dim', 'qm\2[csr_method] = 1_dim', 'b#1[l] = 0.7', 'b[k1] = 0.3', &
+            'b#1[space_charge_method] = slice', 'b[csr_method] = off']
 logical err, delim_found
 
 !
