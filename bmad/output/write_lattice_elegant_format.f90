@@ -85,7 +85,7 @@ character(2) continue_char, eol_char, comment_char, separator_char
 character(1), parameter :: num(9) = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
 
 logical, optional :: use_matrix_model, include_apertures, err
-logical init_needed, err_flag, monopole
+logical init_needed, z_ok, err_flag, monopole
 logical parsing, warn_printed, converted, ptc_exact_model
 logical print_err, wig_note_printed, wig_ok
 
@@ -293,27 +293,45 @@ do
         write (kicker_ele%name, '(a1, a, i0)') key_name(ele%key), '_KICKER_', j_count
         kicker_ele%value(hkick$) = val(hkick$) / 2
         kicker_ele%value(vkick$) = val(vkick$) / 2
+
+        ! Change in z with the kick distributed through the element.
+        call init_coord(orb_start, orbit_out(ix_ele-1)%vec, ele, upstream_end$)
+        call track1 (orb_start, ele, branch_out%param, orb_end)
+        z_ok = (orb_end%state == alive$)
+        f = orb_end%vec(5) - orb_start%vec(5)
+
         val(hkick$) = 0; val(vkick$) = 0
         if (ele%key == sbend$) then
-          f = val(dg$) * val(l$) / 2
-          kicker_ele%value(hkick$) = kicker_ele%value(hkick$) - cos(ele%value(ref_tilt_tot$)) * f
-          kicker_ele%value(vkick$) = kicker_ele%value(vkick$) - sin(ele%value(ref_tilt_tot$)) * f
+          a = val(dg$) * val(l$) / 2
+          kicker_ele%value(hkick$) = kicker_ele%value(hkick$) - cos(ele%value(ref_tilt_tot$)) * a
+          kicker_ele%value(vkick$) = kicker_ele%value(vkick$) - sin(ele%value(ref_tilt_tot$)) * a
           val(dg$) = 0
         endif
-        !!! write (taylor_ele%name, '(a, i0)') 'Z_SHIFTER', j_count 
-        taylor_ele%name = ele%name
+
+        ! And subtract the change in z with half the kick applied before the element.
+        orb_start%vec(2) = orb_start%vec(2) + kicker_ele%value(hkick$)
+        orb_start%vec(4) = orb_start%vec(4) + kicker_ele%value(vkick$)
+        call track1 (orb_start, ele, branch_out%param, orb_end)
+        f = f - (orb_end%vec(5) - orb_start%vec(5))
+        if (.not. z_ok .or. orb_end%state /= alive$) f = 0
+
+        write (taylor_ele%name, '(a, i0)') 'Z_SHIFTER', j_count
         taylor_ele%logic = .true.
         call taylor_make_unit(taylor_ele%taylor)
-        orb_start = orbit_out(ix_ele-1)
-        orb_start%vec(2) = orb_start%vec(2) - kicker_ele%value(hkick$)
-        orb_start%vec(4) = orb_start%vec(4) - kicker_ele%value(vkick$)
-        call track1 (orb_start, ele, branch_out%param, orb_end) 
-        ele%key = -1  ! Mark to ignore
-        f = (ele%map_ref_orb_out%vec(5) - ele%map_ref_orb_in%vec(5)) - (orb_end%vec(5) - orb_start%vec(5))
         call add_taylor_term (taylor_ele%taylor(5), f, [0, 0, 0, 0, 0, 0])
-        call insert_element (lat_out, kicker_ele, ix_ele+1, branch_out%ix_branch, orbit_out)
-        call insert_element (lat_out, taylor_ele, ix_ele+2, branch_out%ix_branch, orbit_out)
-        call insert_element (lat_out, kicker_ele, ix_ele+3, branch_out%ix_branch, orbit_out)
+
+        ! Note: The ele pointer is invalid after an insert.
+        call insert_element (lat_out, kicker_ele, ix_ele, branch_out%ix_branch, orbit_out)
+        call insert_element (lat_out, kicker_ele, ix_ele+2, branch_out%ix_branch, orbit_out)
+        call insert_element (lat_out, taylor_ele, ix_ele+3, branch_out%ix_branch, orbit_out)
+
+        ! The reference orbit at the ends of the element now has the kicker kicks.
+        if (present(ref_orbit)) then
+          orbit_out(ix_ele)%vec(2)   = orbit_out(ix_ele)%vec(2)   + kicker_ele%value(hkick$)
+          orbit_out(ix_ele)%vec(4)   = orbit_out(ix_ele)%vec(4)   + kicker_ele%value(vkick$)
+          orbit_out(ix_ele+1)%vec(2) = orbit_out(ix_ele+1)%vec(2) - kicker_ele%value(hkick$)
+          orbit_out(ix_ele+1)%vec(4) = orbit_out(ix_ele+1)%vec(4) - kicker_ele%value(vkick$)
+        endif
         cycle
       endif
     endif
@@ -692,7 +710,7 @@ do
     else
       write (line_out, '(2a)') trim(ele%name) // ': rcol'
     endif
-    call value_to_line (line_out, ab_ele%value(l$), 'l', 'R')
+    call value_to_line (line_out, ele%value(l$), 'l', 'R')
 
     r_max = (ele%value(x2_limit$) + ele%value(x1_limit$)) / 2
     r0 = (ele%value(x2_limit$) - ele%value(x1_limit$)) / 2
