@@ -10,6 +10,10 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-21 Fixed: After `expand_lattice`, setting a parameter of a directly named `super_slave` or
+  `multipass_slave` in a lattice file (`b#1[k1] = 0.1`) was silently ignored if `attribute_free` says
+  the parameter is controlled by the lord. This is now an error. Issue #2328. Regression test
+  `parse_test` covers this.
 - 2026-12-21 Fixed: Tao commands like `set ele b* k1 = ele::b*[k1]|design` and `change ele b* k1 @ele::b*[k1]`
   failed with an array size mismatch if the list matched both lords and their slaves. This came from
   #2319, which dropped slaves whose lord is also matched from all `ele::` lists. Slaves are now only
