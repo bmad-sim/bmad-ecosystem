@@ -410,6 +410,20 @@ the original set of bins. The density is considered to vary linearly between the
 points. For a description of the parameters that affect the CSR calculation see
 Section~\sref{s:sc.com}.
 
+The CSR calculation needs the path of the beam centroid upstream of the kick point. Within a lattice
+element, the centroid path is modeled by a cubic spline that matches the centroid position and
+direction at the element ends. This is not accurate for an orbit that oscillates within the
+element. To handle this, \vn{wiggler} and \vn{undulator} elements that have \vn{field_calc} set to
+\vn{planar_model} or \vn{helical_model} are automatically subdivided in the CSR calculation into
+segments with each segment having its own spline. The number of segments is the larger of the
+number of CSR tracking steps through the element and eight segments per wiggler period. The centroid
+positions at the segment boundaries are found by tracking the centroid through the element. Since
+\vn{bmad_standard} tracking through such an element does not produce a horizontally wiggling orbit,
+\vn{runge_kutta} tracking is used to find the centroid orbit if the element's \vn{tracking_method}
+is not \vn{runge_kutta}, \vn{time_runge_kutta}, or \vn{symp_lie_bmad}. Note that the \vn{1_dim}
+calculation only uses the projection of the centroid orbit onto the horizontal plane. Thus the
+vertical oscillation of the centroid in a helical or tilted wiggler is ignored.
+
 %-----------------------------------------------------------------   
 \subsection{Slice Space Charge Calculation}
 \label{s:sc.slice}
