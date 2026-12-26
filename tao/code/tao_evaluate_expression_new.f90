@@ -121,7 +121,7 @@ err_flag = .false.
 tao_tree = tao_eval_node_struct(tree%type, tree%name, 1.0_rp, null(), null(), null(), null())
 call bmad_tree_to_tao_tree(tree, tao_tree, expression, err_flag); if (err_flag) return
 call deallocate_expression_tree(tree)
-call tree_param_evaluate(tao_tree, expression, err_flag, printit); if (err_flag) return
+call tree_param_evaluate(tao_tree, expression, .false., err_flag, printit); if (err_flag) return
 
 if (s%global%verbose_on) call tao_type_expression_tree(tao_tree)
 
@@ -364,7 +364,10 @@ end subroutine bmad_tree_to_tao_tree
 !----------------------------------------------------------------------------------------------------
 ! contains
 
-recursive subroutine tree_param_evaluate(tao_tree, expression, err_flag, printit)
+! drop_slaves is True if tao_tree is (part of) the argument of a function that accumulates values. In this case,
+! if an "ele::" list matches both a lord and its slaves, the slaves are dropped to avoid double counting.
+
+recursive subroutine tree_param_evaluate(tao_tree, expression, drop_slaves, err_flag, printit)
 
 implicit none
 
@@ -372,7 +375,7 @@ type (tao_eval_node_struct), target :: tao_tree
 type (tao_eval_node_struct), pointer :: tnode, snode
 
 integer in, ix, n_node
-logical err_flag, in_compound, in_comp, printit
+logical drop_slaves, drop, err_flag, in_compound, in_comp, printit
 
 character(*) expression
 character(60) saved_prefix
@@ -460,11 +463,19 @@ do in = 1, n_node
 
     call tao_param_value_routine (tnode%name, use_good_user, saved_prefix, tnode, err_flag, printit, &
                dflt_component, default_source, dflt_ele_ref, dflt_ele_start, dflt_ele, dflt_dat_or_var_index, &
-               dflt_uni, dflt_eval_point, dflt_s_offset, dflt_orbit, datum)
+               dflt_uni, dflt_eval_point, dflt_s_offset, dflt_orbit, datum, drop_slaves)
     if (err_flag) return
 
   case (square_brackets$, func_parens$, parens$, comma$, compound$)
-    call tree_param_evaluate(tnode, expression, err_flag, printit)
+    drop = drop_slaves
+    if (tnode%type == func_parens$ .and. in < n_node) then  ! The function node comes just after the argument node.
+      select case (tao_tree%node(in+1)%name)
+      case ('sum', 'average', 'mean', 'rms');   drop = .true.
+      case ('min', 'max');                      drop = .false.   ! Duplicates do not matter but dropped values do.
+      end select
+    endif
+
+    call tree_param_evaluate(tnode, expression, drop, err_flag, printit)
     if (err_flag) return
     if (tnode%type == compound$) then
       ix = index(tnode%node(1)%name, '|')
