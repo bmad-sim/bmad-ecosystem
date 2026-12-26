@@ -10,6 +10,26 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-24 Fixed: In translating to MAD-8, MAD-X or Elegant, an element with a finite `hkick` or `vkick` (EG: a
+  `quadrupole`) was replaced by two kickers and a unit matrix, so the element's own fields and length were lost.
+  The element is now kept between the two kickers. Also the length of collimators is now written for Elegant.
+  When translating to MAD without a reference orbit, the fringe maps of a `quadrupole` or `sbend` are now calculated
+  using a properly initialized zero orbit. Before, the maps were garbage or the program stopped.
+- 2026-12-24 Fixed: Translation to Elegant `ematrix` elements (`taylor`, `match`, and elements replaced by a
+  matrix model such as `sol_quad`). Second order `taylor` terms were written as `Rij` instead of `Tijk`, so they
+  replaced the first order terms. Bmad phase space coordinates are now converted to Elegant coordinates:
+  slopes instead of momenta, and path length, which has the opposite sign to z and includes the element length.
+  The length of a `match` element is now also written.
+- 2026-12-21 Fixed: After `expand_lattice`, setting a parameter of a directly named `super_slave` or
+  `multipass_slave` in a lattice file (`b#1[k1] = 0.1`) was silently ignored if `attribute_free` says
+  the parameter is controlled by the lord. This is now an error. Issue #2328. Regression test
+  `parse_test` covers this.
+- 2026-12-21 Fixed: Tao commands like `set ele b* k1 = ele::b*[k1]|design` and `change ele b* k1 @ele::b*[k1]`
+  failed with an array size mismatch if the list matched both lords and their slaves. This came from
+  #2319, which dropped slaves whose lord is also matched from all `ele::` lists. Slaves are now only
+  dropped in the argument of `sum`, `average`, and `rms`, where double counting matters. Otherwise
+  there is again one value per matched element. `min` and `max` also use all matched elements, so
+  `max(ele::b*[beta_a])` includes values at the slaves.
 - 2026-12-21 Fixed: The magnetic and electric multipoles of a multipass element were ignored in tracking,
   except with runge_kutta, and a multipass `multipole` element gave a segmentation fault when the lattice
   was parsed. `makeup_multipass_slave` removed the multipoles of the slave and did not transfer the ones
@@ -24,6 +44,14 @@ Types of entries:
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z
   changes by a few ulps, and a particle whose momentum becomes zero or negative is marked as `lost_pz$`.
+- 2026-12-20 Fixed: `long_term_tracking_mpi` hung with more than one process when `ltt%simulation_mode`
+  was not upper case (issue #2196). The slaves compared the mode with `"BEAM"` before it was upcased,
+  exited, and left the master waiting in `MPI_Barrier`. `ltt_read_params` now upcases the mode. Simulation
+  modes other than `"BEAM"` also hung with more than one process, and crashed after the run with one
+  process. They are now run by the master alone, the same way as with `long_term_tracking`. The
+  `"INDIVIDUAL"` mode MPI code, which never worked, is removed. With one process, `"BEAM"` mode now calls
+  `mpi_finalize` before stopping. The `Number_of_wake_elements` header line no longer prints garbage
+  when the lattice has no wakes.
 - 2026-12-20 Fixed: The `%beta` and `%vec(5)` update after wake kicks (2026-12-18 entry) recomputed beta
   from `%vec(6)` and scaled `%vec(5)` by the ratio of two independently rounded betas. That shifted z by up
   to ~3 ulps, differently on different platforms, and moved even particles that were not kicked. The

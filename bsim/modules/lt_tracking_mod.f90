@@ -321,6 +321,10 @@ if (ltt%particle_output_file /= '') then
   stop
 endif
 
+! Upcase now since long_term_tracking_mpi checks the mode before ltt_init_params is called.
+
+call upcase_string(ltt%simulation_mode)
+
 end subroutine ltt_read_params
 
 !-------------------------------------------------------------------------------------------
@@ -491,6 +495,7 @@ endif
 ! Get list of wake elements.
 
 n = 0
+call re_allocate(ltt_com%ix_wake_ele, 0)
 do i = 1, branch%n_ele_track
   if (.not. associated(pointer_to_wake_ele(branch%ele(i), dummy))) cycle
   n = n + 1

@@ -545,6 +545,21 @@ syntax as discussed in Section~\sref{s:ele.match}. Example:
   5:32[x_limit] = 0.3         ! Sets elements with indexes 5 through 32 in branch 0.
 \end{example}
 
+\index{super_slave!setting parameters}\index{multipass_slave!setting parameters}
+After lattice expansion, most parameters of a \vn{super_slave} element (\sref{c:super}) are not free to
+be set since they are computed from the parameters of the \vn{super_lord} elements. An exception is the
+length \vn{l}. Similarly, many parameters of a \vn{multipass_slave} element (\sref{c:multipass}) are
+controlled by the \vn{multipass_lord}. It is an error to set a parameter that is not free if the slave
+is named directly. Set the parameter in the lord instead. On the other hand, if the slave is matched as
+part of a list, a range, or by using wild card characters, the parameter is set in the lord and there
+is no error. Example:
+\begin{example}
+  expand_lattice
+  b[k1] = 0.1                 ! OK: Sets super_lord b.
+  b#1[k1] = 0.1               ! Error: b#1 is a super_slave of b.
+  m1:m2[k1] = 0.1             ! If b#1 is in the range, b is set.
+\end{example}
+
 %---------------------------------------------------------------------------
 \section{Nonstandard Parameter Syntax}
 \label{s:attrib.non}

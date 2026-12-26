@@ -462,20 +462,28 @@ at the middle of the element. For parameters that do not vary, like the quadrupo
 Element list format (\sref{s:ele.list.format}) is used for the \vn{<element_list>} so an array of
 elements can be defined.
 
-If the \vn{<element_list>} matches both a \vn{super_lord} or \vn{multipass_lord} element and that
-lord's slave elements, the slaves are dropped from the list so that each physical element is
-counted only once. For example, if bend \vn{B1} has a marker superimposed at its center, \vn{B1} is
-a \vn{super_lord} with \vn{super_slave} elements \vn{B1\#1} and \vn{B1\#2}. The token
-\vn{ele::sbend::b*[angle]} would match all three elements but only \vn{B1} is used, so the expression
+An \vn{<element_list>} may match both a \vn{super_lord} or \vn{multipass_lord} element and that lord's
+slave elements. For example, if bend \vn{B1} has a marker superimposed at its center, \vn{B1} is a
+\vn{super_lord} with \vn{super_slave} elements \vn{B1\#1} and \vn{B1\#2}, and the token
+\vn{ele::sbend::b*[angle]} will match all three elements. Generally, there will be one value for each
+element matched. This means that values and elements correspond when setting parameters. Example:
+\begin{example}
+  set ele sbend::b* k1 = ele::sbend::b*[k1]|design
+\end{example}
+The exception is when the token is in the argument of a function that accumulates values: \vn{sum},
+\vn{average}, or \vn{rms}. In this case, slaves whose lord is also matched are dropped from the list so
+that each physical element is counted only once. For example, the expression
 \begin{example}
   sum(abs(ele::sbend::b*[angle]))
 \end{example}
 does not double count the bend angle of \vn{B1}. Slaves are kept when their lord is not
-matched. For example, \vn{ele::b1\#*[angle]} gives the angles of \vn{B1\#1} and \vn{B1\#2}.
+matched. For example, \vn{sum(ele::b1\#*[angle])} sums the angles of \vn{B1\#1} and \vn{B1\#2}.
 The same holds for multipass: If a \vn{multipass_lord} \vn{B2} is matched, its \vn{multipass_slave}
 elements (\vn{B2\textbackslash{}1}, \vn{B2\textbackslash{}2}, etc.) are dropped so the element is counted once and not once per
-pass. To get per-pass values, use a list that does not match the lord, for example
-\vn{ele::b2\textbackslash{}*[angle]}.
+pass. To accumulate per-pass values, use a list that does not match the lord, for example
+\vn{sum(ele::b2\textbackslash{}*[angle])}. Slaves are not dropped with the \vn{min} and \vn{max} functions since
+duplicate values do not matter here and since something like \vn{max(ele::b*[beta_a])} should
+include the values at the slave elements.
 
 For element parameter that evaluate to a logical, if they are used on the right hand side of an
 expression where the result is a real number, a \vn{True} value will be converted to a value of
