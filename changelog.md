@@ -14,6 +14,16 @@ Types of entries:
   `malign`, which only adds constants to the particle coordinates and so is not a rotation, plus a `rotate`
   that was used in the beam line but never defined. A patch is now translated to an `ematrix` that is the
   linearization of the patch map about the reference orbit. Reference energy changes are included.
+- 2026-12-21 Fixed: After `expand_lattice`, setting a parameter of a directly named `super_slave` or
+  `multipass_slave` in a lattice file (`b#1[k1] = 0.1`) was silently ignored if `attribute_free` says
+  the parameter is controlled by the lord. This is now an error. Issue #2328. Regression test
+  `parse_test` covers this.
+- 2026-12-21 Fixed: Tao commands like `set ele b* k1 = ele::b*[k1]|design` and `change ele b* k1 @ele::b*[k1]`
+  failed with an array size mismatch if the list matched both lords and their slaves. This came from
+  #2319, which dropped slaves whose lord is also matched from all `ele::` lists. Slaves are now only
+  dropped in the argument of `sum`, `average`, and `rms`, where double counting matters. Otherwise
+  there is again one value per matched element. `min` and `max` also use all matched elements, so
+  `max(ele::b*[beta_a])` includes values at the slaves.
 - 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z

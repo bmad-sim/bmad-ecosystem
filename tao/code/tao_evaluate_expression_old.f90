@@ -405,7 +405,7 @@ parsing_loop: do
         call push_stack (stk, i_lev, numeric$)
         call tao_param_value_routine (word, use_good_user, saved_prefix, stk(i_lev), err, printit, &
                dflt_component, default_source, dflt_ele_ref, dflt_ele_start, dflt_ele, dflt_dat_or_var_index, &
-               dflt_uni, dflt_eval_point, dflt_s_offset, dflt_orbit, datum)
+               dflt_uni, dflt_eval_point, dflt_s_offset, dflt_orbit, datum, in_accumulator_func(op, i_op))
         if (err) then
           if (printit) call out_io (s_error$, r_name, &
                           'ERROR IN EVALUATING EXPRESSION: ' // expression, &
@@ -477,7 +477,7 @@ parsing_loop: do
     call push_stack (stk, i_lev, numeric$)
     call tao_param_value_routine (word, use_good_user, saved_prefix, stk(i_lev), err, printit, &
             dflt_component, default_source, dflt_ele_ref, dflt_ele_start, dflt_ele, dflt_dat_or_var_index, &
-            dflt_uni, dflt_eval_point, dflt_s_offset, dflt_orbit, datum)
+            dflt_uni, dflt_eval_point, dflt_s_offset, dflt_orbit, datum, in_accumulator_func(op, i_op))
     if (err) then
       if (printit) call out_io (s_error$, r_name, &
                         'ERROR IN EXPRESSION: ' // expression, &
@@ -628,6 +628,34 @@ if (i_lev > size(op_stack)) call re_allocate(op_stack, 2*i_lev)
 op_stack(i_lev) = this_type
 
 end subroutine push_op_stack
+
+!-------------------------------------------------------------------------
+! contains
+
+! Is the word being evaluated (part of) the argument of a function that accumulates values?
+! If so, slaves in an "ele::" list whose lord is also in the list are dropped to avoid double counting.
+
+function in_accumulator_func (op_stack, i_lev) result (in_func)
+
+integer op_stack(:), i_lev, i
+logical in_func
+
+!
+
+in_func = .false.
+
+do i = i_lev, 2, -1
+  if (op_stack(i) /= l_func_parens$) cycle
+  select case (op_stack(i-1))
+  case (sum$, average$, rms$)
+    in_func = .true.
+    return
+  case (min$, max$)     ! Duplicates do not matter but dropped values do.
+    return
+  end select
+enddo
+
+end function in_accumulator_func
 
 !-------------------------------------------------------------------------
 ! contains

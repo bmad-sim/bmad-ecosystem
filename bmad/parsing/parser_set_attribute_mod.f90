@@ -267,7 +267,7 @@ if ((ele%key == overlay$ .or. ele%key == group$ .or. ele%key == ramper$) .and. (
 
     a_ptr%r = value
 
-    if (attrib_free_problem(word)) return
+    if (attrib_free_problem(word, hetero_list)) return
     
     err_flag = .false.
     return
@@ -809,7 +809,7 @@ endif
 ! "SURFACE" is old style
 
 ix_attrib = attribute_index(ele, word, attrib_word)
-if (attrib_free_problem(word)) return
+if (attrib_free_problem(word, hetero_list)) return
 
 if (word == "SURFACE") then
   ix_attrib = 999
@@ -2481,13 +2481,14 @@ end function parser_find_ele_for_attrib_transfer
 !--------------------------------------------------------
 ! contains
 
-function attrib_free_problem (attrib_name) result (is_problem)
+function attrib_free_problem (attrib_name, hetero_list) result (is_problem)
 
 type (ele_attribute_struct) attrib_info
 type (all_pointer_struct) a_ptr
 
 character(*) attrib_name
-logical is_problem, is_free
+integer why_not_free
+logical hetero_list, is_problem, is_free
 
 ! Attributes may be definitely free, definitely dependent, or may be free or
 ! dependent depending upon the state of other element parameters.
@@ -2506,8 +2507,17 @@ if (attrib_info%state == dependent$) then
 endif
 
 if (logic_option(.false., check_free)) then
-  is_free = attribute_free (ele, attrib_name, .false.)
+  is_free = attribute_free (ele, attrib_name, .false., why_not_free = why_not_free)
   if (.not. is_free) then
+    ! A slave parameter that is controlled by the lord would be overwritten by the lattice bookkeeping.
+    if (why_not_free == super_slave$ .or. why_not_free == multipass_slave$) then
+      call parser_error ('PARAMETER NOT FREE TO BE SET: ' // attrib_name, &
+                         'FOR ' // trim(control_name(why_not_free)) // ' ELEMENT: ' // ele%name, &
+                         'SET THE PARAMETER IN THE LORD ELEMENT INSTEAD.')
+      is_problem = .true.
+      return
+    endif
+
     call pointer_to_attribute(ele, attrib_name, .true., a_ptr, err_flag, .false., do_unlink = (how == redef$))
     call set_flags_for_changed_attribute (ele, a_ptr%r, .true.)
   endif
