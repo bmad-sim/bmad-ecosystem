@@ -21,11 +21,11 @@ real(rp) r, z1, z2
 real(rp), allocatable :: val(:)
 integer i, iu, ii, expo(6)
 
-logical err, dflt_source(16)
+logical err, dflt_source(20)
 
 character(*) cmd_str
 character(200) excite_zero(3), veto
-character(60) :: expr(16) = [character(60):: &
+character(60) :: expr(20) = [character(60):: &
                   'q*d[2:4]|design', &
                   '[anomalous_moment_of(proton), mass_of(electron)]', &
                   '(46.5/anomalous_moment_of(proton))^2-pi', &
@@ -39,6 +39,10 @@ character(60) :: expr(16) = [character(60):: &
                   'data::twiss.end[1]|model-design+1e-10', &
                   '[1,2] - [3, lat::r.11[beginning&end->-0.5*l]]', &
                   'sum(abs(ele::sbend::b*[angle]))', &
+                  'sum(ele::b1#*[l])', &
+                  'ele::sbend::b*[l]', &
+                  'min(ele::sbend::b*[l])', &
+                  'ele::sbend::b*[g] / sum(ele::sbend::b*[l])', &
                   'ran_gauss() + ran_gauss(0.1) + ran()', &
                   'ele::q1-1[l]', &
                   'ele::q1+1[l]' &
@@ -136,6 +140,13 @@ write(iu, '(a, es18.10)')  '"Integral g^3 * b_hat * n_0" REL 4E-9         ', tao
 write(iu, '(a, es18.10)')  '"Integral g^3 * b_hat * dn/ddelta" REL 4E-9   ', tao_branch%spin%integral_bdn
 write(iu, '(a, es18.10)')  '"Integral g^3 (1 - 2(n * s_hat)/9)" REL 4E-9  ', tao_branch%spin%integral_1ns
 write(iu, '(a, es18.10)')  '"Integral g^3 * 11 (dn/ddelta)^2 / 9" REL 4E-9', tao_branch%spin%integral_dn2
+
+! Setting an array of elements to an array of values. b1 is a super_lord so the list has a lord along with its slaves.
+! This is done last since the lattice is modified.
+
+call tao_set_elements_cmd ('sbend::b*', 'k1', '0.1 * ele::sbend::b*[g]', .false.)
+call tao_evaluate_expression('ele::sbend::b*[k1]', 0, .false., val, err)
+write (iu, '(a, 9es18.10)') '"set-ele-array-k1" REL 1E-9', val
 
 !
 

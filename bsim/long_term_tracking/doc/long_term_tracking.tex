@@ -162,7 +162,10 @@ the typical command will look like
 \begin{code}
 mpiexec -n <num_processes> long_term_tracking_mpi {<master_input_file_name>}
 \end{code}
-where \vn{<num_processes>} is the number of processes. 
+where \vn{<num_processes>} is the number of processes. Only the \vn{"BEAM"} simulation mode
+(\sref{s:sim.modes}) is spread over the processes. With any other simulation mode, the master
+process runs the simulation alone, the same way as the single threaded version, and the other
+processes exit.
 
 %------------------------------------------------------------------
 \Section{Definition of Some Terms}

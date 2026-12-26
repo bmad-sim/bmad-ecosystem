@@ -3594,6 +3594,13 @@ subroutine unlink_wall3d (wall3d)
   type (wall3d_struct), pointer :: wall3d(:)
 end subroutine
 
+subroutine update_beta_after_pz_kick (orbit, pz_old)
+  import
+  implicit none
+  type (coord_struct) orbit
+  real(rp) pz_old
+end subroutine
+
 subroutine update_floor_angles (floor, floor0)
   import
   implicit none

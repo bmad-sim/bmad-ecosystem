@@ -120,6 +120,7 @@ real(rp) t0, dt, dt_phase, kx0, ky0, ff0, w_norm, w_skew
 real(rp) omega, f_damp, f_exp, ff, c_dt, s_dt, kx, ky, vec(6)
 real(rp) c_a, s_a, kxx, exp_shift, a_sin, b_sin, t_cut
 real(rp) da_sin, da_cos, db_sin, db_cos
+real(rp), allocatable :: pz_old(:)
 
 integer n_mode, i, j, k, i0, n
 
@@ -138,6 +139,8 @@ if (ele%wake%lr%amp_scale == 0) return
 
 n_mode = size(ele%wake%lr%mode)
 if (n_mode == 0) return  
+
+pz_old = bunch%particle%vec(6)   ! For update_beta_after_energy_kicks
 
 ! To prevent floating point overflow, the %a and %b factors are shifted 
 ! to be with respect to lr%t_ref which is the wake reference time.
@@ -285,6 +288,8 @@ do i = 1, size(ele%wake%lr%mode)
   mode%a_cos = mode%a_cos + da_cos
 
 enddo  ! Wake modes
+
+call update_beta_after_energy_kicks (bunch, pz_old)
 
 end subroutine track1_lr_wake
 
@@ -714,6 +719,7 @@ type (coord_struct), pointer :: particle
 type (coord_struct), pointer :: p(:)
 
 real(rp) sr02
+real(rp), allocatable :: pz_old(:)
 integer i, j, k, i1, i2, n_sr_long, n_sr_trans, k_start, n_live
 
 logical wake_here
@@ -757,20 +763,64 @@ ele%wake%sr%trans%a_sin = 0
 ele%wake%sr%trans%a_cos = 0
 ele%wake%sr%z_ref_trans = p(i1)%vec(5)
 
+pz_old = p%vec(6)   ! For update_beta_after_energy_kicks
+
 ! Z-wake
 
 call sr_z_long_wake(ele, bunch, p((i1+i2)/2)%vec(5))
 
 ! Loop over all particles in the bunch and apply the mode wakes
 
-if (size(ele%wake%sr%long) == 0 .and. size(ele%wake%sr%trans) == 0) return
+if (size(ele%wake%sr%long) /= 0 .or. size(ele%wake%sr%trans) /= 0) then
+  do j = 1, n_live
+    particle => p(bunch%ix_z(j))  ! Particle to kick
+    call sr_longitudinal_wake_particle (ele, particle)
+    call sr_transverse_wake_particle (ele, particle)
+  enddo
+endif
 
-do j = 1, n_live
-  particle => p(bunch%ix_z(j))  ! Particle to kick
-  call sr_longitudinal_wake_particle (ele, particle)
-  call sr_transverse_wake_particle (ele, particle)
-enddo
+call update_beta_after_energy_kicks (bunch, pz_old)
 
 end subroutine track1_sr_wake
+
+!--------------------------------------------------------------------------
+!--------------------------------------------------------------------------
+!--------------------------------------------------------------------------
+!+
+! Subroutine update_beta_after_energy_kicks (bunch, pz_old)
+!
+! Routine to make %beta and %vec(5) of the live particles consistent with %vec(6) after the wake
+! routines have kicked %vec(6). The particle time, %t, is left unchanged.
+! A particle whose momentum is zero or negative after the kick is marked as lost_pz$.
+! See update_beta_after_pz_kick for details.
+!
+! The wake kicks change %vec(6) only. Tracking routines that use %beta, like the bmad_standard
+! lcavity tracking which converts to energy coordinates, would otherwise use the velocity from before
+! the kick. This shifts the arrival time of a particle in proportion to its energy kick, but with the
+! opposite sign to the actual change in velocity.
+!
+! Input:
+!   bunch      -- bunch_struct: Bunch after the wake kicks.
+!   pz_old(:)  -- real(rp): %vec(6) of each particle before the wake kicks.
+!
+! Output:
+!   bunch     -- bunch_struct: Bunch with %beta and %vec(5) updated and %state set to lost_pz$ if needed.
+!-
+
+subroutine update_beta_after_energy_kicks (bunch, pz_old)
+
+implicit none
+
+type (bunch_struct), target :: bunch
+real(rp) pz_old(:)
+integer i
+
+!
+
+do i = 1, size(bunch%particle)
+  call update_beta_after_pz_kick (bunch%particle(i), pz_old(i))
+enddo
+
+end subroutine update_beta_after_energy_kicks
 
 end module
