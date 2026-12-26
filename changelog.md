@@ -24,6 +24,13 @@ Types of entries:
   `multipass_slave` in a lattice file (`b#1[k1] = 0.1`) was silently ignored if `attribute_free` says
   the parameter is controlled by the lord. This is now an error. Issue #2328. Regression test
   `parse_test` covers this.
+- 2026-12-21 Fixed: A misalignment of a multipass element was ignored in tracking if it was set after the
+  lattice was parsed and the element had no misalignment before that. This happened with a Tao `set`
+  command, with a second lattice file, and when the girder supporting the element was moved. `show ele`
+  gave the correct `Y_OFFSET_TOT`, etc. `attribute_bookkeeper` did not update
+  `%bookkeeping_state%has_misalign` for a multipass_slave, and most tracking routines only call
+  `offset_particle` if this is true. lcavity and rfcavity elements were not affected with bmad_standard
+  tracking. (#2333)
 - 2026-12-21 Fixed: Tao commands like `set ele b* k1 = ele::b*[k1]|design` and `change ele b* k1 @ele::b*[k1]`
   failed with an array size mismatch if the list matched both lords and their slaves. This came from
   #2319, which dropped slaves whose lord is also matched from all `ele::` lists. Slaves are now only
