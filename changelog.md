@@ -10,6 +10,16 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-24 Fixed: In translating to MAD-8, MAD-X or Elegant, an element with a finite `hkick` or `vkick` (EG: a
+  `quadrupole`) was replaced by two kickers and a unit matrix, so the element's own fields and length were lost.
+  The element is now kept between the two kickers. Also the length of collimators is now written for Elegant.
+  When translating to MAD without a reference orbit, the fringe maps of a `quadrupole` or `sbend` are now calculated
+  using a properly initialized zero orbit. Before, the maps were garbage or the program stopped.
+- 2026-12-24 Fixed: Translation to Elegant `ematrix` elements (`taylor`, `match`, and elements replaced by a
+  matrix model such as `sol_quad`). Second order `taylor` terms were written as `Rij` instead of `Tijk`, so they
+  replaced the first order terms. Bmad phase space coordinates are now converted to Elegant coordinates:
+  slopes instead of momenta, and path length, which has the opposite sign to z and includes the element length.
+  The length of a `match` element is now also written.
 - 2026-12-24 Fixed: After `expand_lattice`, setting `csr_method` or `space_charge_method` in a lattice file
   using a range, list, or wild cards (`m1:m2[csr_method] = 1_dim`) was silently ignored for any matched
   `super_slave` since the bookkeeping overwrites the slave value with the `super_lord` value. The
