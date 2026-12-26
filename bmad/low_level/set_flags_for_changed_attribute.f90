@@ -162,7 +162,8 @@ logical, optional :: set_dependent
 a_ptr => attrib
 
 if (ele%key /= taylor$ .or. ele%tracking_method /= taylor$) then
-  if (associated(a_ptr, ptc_com%exact_model) .or. associated(a_ptr, ptc_com%exact_misalign)) then
+  if (associated(a_ptr, ptc_com%exact_model) .or. associated(a_ptr, ptc_com%exact_misalign) .or. &
+      associated(a_ptr, ptc_com%pancake_symplectic) .or. associated(a_ptr, ptc_com%pancake_canonical)) then
     call kill_taylor (ele%spin_taylor)
     call kill_taylor (ele%taylor)
   endif
@@ -448,6 +449,13 @@ if (associated(a_ptr, ele%value(ds_step$)) .or. associated(a_ptr, ele%value(num_
     call this_multipass_slave_xfer(ele, ds_step$)
   endif
   return
+endif
+
+! Like ds_step, csr_ds_step is not overwritten by makeup_multipass_slave so a change in the lord must be
+! explicitly transferred to the slaves.
+
+if (associated(a_ptr, ele%value(csr_ds_step$)) .and. ele%lord_status == multipass_lord$) then
+  call this_multipass_slave_xfer(ele, csr_ds_step$)
 endif
 
 if (dep2_set .and. has_hkick_attributes(ele%key) .and. ele%key /= elseparator$) then

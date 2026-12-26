@@ -5,7 +5,7 @@
 !
 ! Note: You need to call set_ptc before using this routine.
 !
-! Note: If ele contains a gen_grad_map, this routine may not be called in between calls to 
+! Note: If ele contains a gen_gradients, this routine may not be called in between calls to 
 !   FPP alloc and kill since the setting up of the PTC pancake uses FPP.
 !
 ! Input:
@@ -32,6 +32,7 @@ subroutine ele_to_fibre (ele, ptc_fibre, use_offsets, err_flag, integ_order, ste
 use ptc_interface_mod, dummy => ele_to_fibre
 use madx_ptc_module, pi_dum => pi, pi2_dum => twopi
 use dabnew_pancake
+use gen_gradients_mod
 
 implicit none
 
@@ -41,9 +42,12 @@ type (ele_struct), pointer :: field_ele, ele2
 type (cartesian_map_term1_struct), pointer :: wt
 type (cartesian_map_struct), pointer :: cm
 type (cylindrical_map_struct), pointer :: cy
-type (gen_grad_map_struct), pointer :: gg_map
-type (gen_grad1_struct), pointer :: gg
-type (gg_taylor_struct), target :: gg_taylor(3)
+type (gen_gradients_struct), pointer :: gg_map
+type (gen_grad_curve_struct), pointer :: gg
+real(rp) :: gg_gval(3, 0:gg_coef_max_n$, 0:gg_coef_max_m$+1)
+real(rp) :: gg_kcoef(6, 0:gg_coef_max_pq$, 0:gg_coef_max_pq$)
+real(rp) :: gg_kbump(4:6, 0:gg_coef_max_pq$, 0:gg_coef_max_pq$)
+type (gg_taylor_struct), target :: gg_taylor(3), gg_a(3)
 type (gg_taylor_term_struct), pointer :: tm
 type (taylor_struct) spin_taylor(0:3)
 type (fibre), pointer :: ptc_fibre
@@ -61,17 +65,18 @@ real(rp), pointer :: val(:)
 real(rp), target :: value0(num_ele_attrib$)
 real(rp) a_pole(0:n_pole_maxx), b_pole(0:n_pole_maxx)
 real(rp) an_ptc(n_pole_maxx+1), bn_ptc(n_pole_maxx+1)
-real(rp) ld, hd, lc, hc, angc, xc, dc
+real(rp) ld, hd, lc, hc, angc, xc, dc, crab_bn1
 real(rp), parameter :: dz_pan7(0:6) = [0.0_rp, 1.0_rp/9.0_rp, 1.0_rp/6.0_rp, 1.0_rp/3.0_rp, 1.0_rp/2.0_rp, 2.0_rp/3.0_rp, 5.0_rp/6.0_rp]
 
 complex(rp) k_0
 
 integer, optional :: integ_order, steps
 integer i, ii, j, k, m, n, key, n_term, exception, ix, met, net, ap_type, ap_pos, ns, n_map, n_mult
-integer np, max_order, ix_pole_max, nn, n_period, icoef, n_step, n_pan, field(8)
+integer np, max_order, ix_pole_max, nn, n_period, icoef, n_step, n_pan, field(12), n_ord_pan, gfac, ib
 integer, allocatable :: pancake_field(:,:)
 
-logical use_offsets, err_flag, kill_spin_fringe, onemap, found, is_planar_wiggler, use_taylor, done_it, change
+logical use_offsets, err_flag, kill_spin_fringe, onemap, found, is_planar_wiggler, use_taylor, done_it
+logical change, pancake_canonical, has_elec
 logical, optional :: for_layout
 
 character(24) pancake_name
@@ -126,7 +131,7 @@ ele2 => pointer_to_field_ele(ele, 1, s_rel)
 n_map = 0
 if (associated(ele2%cylindrical_map)) n_map = n_map + 1
 if (associated(ele2%cartesian_map)) n_map = n_map + 1
-if (associated(ele2%gen_grad_map)) n_map = n_map + 1
+if (associated(ele2%gen_gradients)) n_map = n_map + 1
 
 if (n_map > 1) then
   call out_io (s_fatal$, r_name, 'PTC TRACKING IS ONLY ABLE TO HANDLE A SINGLE FIELD MAP IN AN ELEMENT.', &
@@ -218,6 +223,17 @@ ptc_key%list%kill_exi_spin = (ix == entrance_end$ .or. ix == no_end$ .or. kill_s
 if (key == sbend$ .and. val(l$) == 0) key = kicker$
 if (ele2%field_calc == fieldmap$ .and. ele2%tracking_method /= bmad_standard$ .and. &
                                                               .not. use_taylor) key = wiggler$
+
+! Electric fields present? If so the element is translated to a PTC sbend (see below).
+! An electric multipole field over zero length gives no kick (same as Bmad) so it is ignored.
+! A PTC wiggler cannot be translated to an sbend so electric multipoles are ignored.
+
+has_elec = (key /= multipole$ .and. (associated(ele%a_pole_elec) .or. key == elseparator$))
+if (has_elec .and. key /= elseparator$ .and. leng == 0) has_elec = .false.
+if (has_elec .and. (key == wiggler$ .or. key == undulator$)) then
+  call out_io (s_warn$, r_name, 'ELECTRIC MULTIPOLES OF A WIGGLER OR UNDULATOR ARE IGNORED BY PTC. FOR: ' // ele%name)
+  has_elec = .false.
+endif
 
 select case (key)
 
@@ -378,6 +394,7 @@ case (rfcavity$, lcavity$)
 
   ix = nint(ele%value(cavity_type$))
   if (ele%tracking_method == bmad_standard$) ix = ptc_standard$
+  if (ix == traveling_wave$ .and. leng == 0) ix = ptc_standard$  ! A PTC twcavity must have a length.
 
   select case (ix)
   case (traveling_wave$)
@@ -498,11 +515,15 @@ endif
 
 ! Electric fields present? Everything is an sbend!
 
-if (key /= multipole$ .and. (associated(ele%a_pole_elec) .or. key == elseparator$)) then
+if (has_elec) then
   ptc_key%magnet = 'sbend'
   ptc_key%model = 'DRIFT_KICK'   ! PTC demands this.
   ptc_key%exact = .true.  ! PTC does not implement a non-exact model when there are electric fields.
   SOLVE_ELECTRIC = .true.
+  ! A standing wave cavity sets the length to l_active. The sbend must have the full element length.
+  ptc_key%list%l = leng
+  ptc_key%list%h1 = 0
+  ptc_key%list%h2 = 0
   if (leng == 0) then
     call out_io (s_fatal$, r_name, 'ZERO LENGTH ELEMENT WITH AN ELECTRIC FIELD NOT ALLOWED IN PTC: ' // ele%name)
     if (global_com%exit_on_error) call err_exit
@@ -510,12 +531,35 @@ if (key /= multipole$ .and. (associated(ele%a_pole_elec) .or. key == elseparator
   endif
 endif
 
+! A zero length quadrupole, sextupole, etc. with usethin = False is a thick element with zero length
+! in PTC which applies no multipole kicks. Use a thin multipole instead.
+
+if (leng == 0 .and. (ptc_key%magnet == 'quadrupole' .or. ptc_key%magnet == 'sextupole' .or. &
+                                                                     ptc_key%magnet == 'octupole')) then
+  ptc_key%magnet = 'multipole'
+endif
+
 ! Magnetic multipole components
 ! Set for lcavity and rfcavity is after fibre is instantiated.
+! For a crab_cavity, the PTC cavity modulates the multipoles set here by the RF so only the RF
+! deflecting field is set here. The static kicks and multipoles are set after the fibre is instantiated.
 
-call ele_to_ptc_magnetic_bn_an (ele, bn_ptc, an_ptc, n_mult)
+if (ele%key == crab_cavity$) then
+  call ele_to_ptc_magnetic_bn_an (ele, bn_ptc, an_ptc, n_mult, crab_bn1)
+  ptc_key%list%k  = 0
+  ptc_key%list%ks = 0
+  ptc_key%list%k(1) = crab_bn1
+  ptc_key%list%nmul = 1
+else
+  call ele_to_ptc_magnetic_bn_an (ele, bn_ptc, an_ptc, n_mult)
+endif
 
-if (ele%key /= lcavity$ .and. ele%key /= rfcavity$) then
+! The PTC wiggler integrator does not apply multipole kicks.
+if (ptc_key%magnet == 'wiggler' .and. n_mult > 0) then
+  call out_io (s_warn$, r_name, 'HKICK, VKICK AND MAGNETIC MULTIPOLES OF A WIGGLER OR UNDULATOR ARE IGNORED BY PTC. FOR: ' // ele%name)
+endif
+
+if (ele%key /= lcavity$ .and. ele%key /= rfcavity$ .and. ele%key /= crab_cavity$) then
   ptc_key%list%k  = bn_ptc
   ptc_key%list%ks = an_ptc
   ptc_key%list%nmul = n_mult
@@ -533,31 +577,57 @@ if (associated(ele2%cylindrical_map) .and. ele2%field_calc == fieldmap$) then
   m_abell = maxval(ele%cylindrical_map%m)
 endif
 
-! Gen_grad_map
+! Gen_gradients
 
-if (associated(ele2%gen_grad_map) .and. ele2%field_calc == fieldmap$) then
+if (associated(ele2%gen_gradients) .and. ele2%field_calc == fieldmap$) then
 
-  if (nint(ele2%value(integrator_order$)) /= 6) ele2%value(integrator_order$) = 4
-  ptc_key%method = nint(ele2%value(integrator_order$))
+  ! pancake_symplectic and pancake_canonical are ptc_com settings (ptc_com[pancake_symplectic], etc).
+  ! pancake_canonical is only used when pancake_symplectic = F and is forced True when symplectic.
+  ! Compute the effective canonical flag locally so ptc_com is not mutated.
 
-  if (nint(ele2%value(integrator_order$)) == 4) then
-    n_step = max(nint(ele%value(l$) / (4.0_rp*ele2%value(ds_step$))), 1)
-    n_pan = n_step * 4 + 1
+  pancake_canonical = (ptc_com%pancake_canonical .or. ptc_com%pancake_symplectic)
+
+  ! Force the pancake integrator order to a supported value (4 or 6). The z-sampling loop below
+  ! only handles these two orders. n_step is the number of integration steps and n_pan is the
+  ! number of pancake field planes that must be filled. PTC (set_pancake_constants is passed
+  ! n_step) allocates the plane array from n_step: for the symplectic scheme the planes are the
+  ! order-4/6 Yoshida sub-nodes (n_step*3 / n_step*7 planes); for the non-symplectic scheme the
+  ! planes are uniform (n_step*2+1) or dz_pan7 sub-nodes (n_step*7+1). n_pan must match exactly
+  ! [see pancake_bmad_empty0 in forest Sn_mad_like.f90].
+
+  n_ord_pan = nint(ele2%value(integrator_order$))
+  if (n_ord_pan /= 6) n_ord_pan = 4
+  ptc_key%method = n_ord_pan
+
+  if (ptc_com%pancake_symplectic) then
+    if (n_ord_pan == 4) then
+      n_step = max(nint(ele%value(l$) / (2.0_rp*ele2%value(ds_step$))), 1)
+      n_pan = n_step * 3
+    else
+      n_step = max(nint(ele%value(l$) / (7.0_rp*ele2%value(ds_step$))), 1)
+      n_pan = n_step * 7
+    endif
+
   else
-    n_step = max(nint(ele%value(l$) / (7.0_rp*ele2%value(ds_step$))), 1)
-    n_pan = n_step * 7 + 1
-    dz_step = ele%value(l$) / n_step
+    if (n_ord_pan == 4) then
+      n_step = max(nint(ele%value(l$) / (2.0_rp*ele2%value(ds_step$))), 1)
+      n_pan = n_step * 2 + 1
+    else
+      n_step = max(nint(ele%value(l$) / (7.0_rp*ele2%value(ds_step$))), 1)
+      n_pan = n_step * 7 + 1
+    endif
   endif
 
-  gg_map => ele2%gen_grad_map(1)
+  dz_step = ele%value(l$) / n_step
+  gg_map => ele2%gen_gradients(1)
 
   if (key == sbend$ .and. ele%value(g$) /= 0) then
     ld = ele%value(l$)
     hd = ele%value(g$)
     lc = ele%value(l$)   ! Integration length
 
-    if (gg_map%curved_ref_frame) then
-      hc = ele%value(g$) ! pancake curvature = ele curvature
+    if (gg_map%g_ref /= 0) then
+      hc = gg_map%g_ref  ! pancake curvature = gen_gradients reference-frame curvature
       angc = (ele%value(angle$) - (n_pan-1) * ele2%value(ds_step$) * ele%value(g$)) / 2
       xc = gg_map%r0(1) * cos(ele%value(angle$)/2) - ele%value(rho$) * (1 - cos(angc))
       dc = gg_map%r0(1) * sin(ele%value(angle$)/2) + ele%value(rho$) * sin(angc)
@@ -593,11 +663,25 @@ if (associated(ele2%gen_grad_map) .and. ele2%field_calc == fieldmap$) then
   call str_substitute(pancake_name, ':', '-')  ! Make valid file name
 
   ! Note: True => Not canonical tracking.
-  call set_pancake_constants(n_pan, angc, xc, dc, gg_map%r0(2), hc, lc, hd, ld, .true., pancake_name)
+  call set_pancake_constants(n_step, angc, xc, dc, gg_map%r0(2), hc, lc, hd, ld, pancake_canonical, ptc_com%pancake_symplectic, pancake_name)
+
+  ! Max total monomial order of the field map: mark every present GG order and let the coefficient
+  ! table (which folds in the g_ref-dependent higher-degree terms) tell us the highest x^p*y^q degree.
+
+  gg_gval = 0
+  do i = 1, size(gg_map%curve)
+    gg => gg_map%curve(i)
+    do m = 0, gg%m_max
+      gg_gval(gg%kind, gg%n, m) = 1
+    enddo
+  enddo
+  call gg_accumulate_coefs (gg_map%g_ref, gg_gval, .true., .false., gg_kcoef, gg_kbump)
 
   max_order = 0
-  do i = 1, size(gg_map%gg)
-    max_order = max(max_order, gg_map%gg(i)%m+gg_map%gg(i)%n_deriv_max)
+  do i = 0, gg_coef_max_pq$        ! x power
+    do m = 0, gg_coef_max_pq$      ! y power
+      if (any(gg_kcoef(1:3,i,m) /= 0)) max_order = max(max_order, i+m)
+    enddo
   enddo
 
   ptc_key%magnet = 'PANCAKEBMADZERO'
@@ -700,7 +784,7 @@ endif
 
 !----------------------------------------------
 
-if (ele%key == lcavity$ .or. ele%key == rfcavity$) then
+if (ele%key == lcavity$ .or. ele%key == rfcavity$ .or. ele%key == crab_cavity$) then
   if (ptc_fibre%mag%kind == kind4) then
     do i = n_mult, 1, -1
       call add_to_cavity(ptc_fibre, i, 0, bn_ptc(i))
@@ -720,8 +804,19 @@ if (ptc_key%magnet == 'PANCAKEBMADZERO') then
   call init_pancake (max_order+1, 2)
 
   field = 0
+  icoef = 0   ! Must be zeroed: daall0_pancake treats a nonzero handle as an already-allocated vector.
+  gfac = 0
   call alloc_pancake(field)
   call daall0_pancake(icoef)
+  call daall0_pancake(gfac)
+
+  ! (1 + g_ref*x) curved-frame metric factor applied to the As potential block. Constant in z.
+  call dacon_pancake(gfac, 1.0_rp)
+  if (gg_map%g_ref /= 0) then
+    call dacon_pancake(icoef, 0.0_rp)
+    call dapok_pancake(icoef, [1, 0], gg_map%g_ref)   ! g_ref * x
+    call daadd_pancake(gfac, icoef, gfac)
+  endif
 
   do j = 1, n_pan
     call kill(ptc_fibre%mag%pa%b(j))
@@ -732,25 +827,70 @@ if (ptc_key%magnet == 'PANCAKEBMADZERO') then
   ff = rel_charge * charge_of(ele%ref_species) * c_light / ele2%value(p0c$)
 
   do i = 0, n_pan-1
-    if (nint(ele2%value(integrator_order$)) == 4) then
-      z = z0 + i * ele%value(l$) / (n_pan - 1)
+    if (ptc_com%pancake_symplectic) then
+      select case (n_ord_pan)
+      case (1)
+        z = z0 + i * ele%value(l$) / n_pan
+      case (2)
+        z = z0 + dz_step/2.0_rp + i * dz_step
+      case (4)
+        k = i / 3
+        z = z0 + (k + dz_s_pan3(i-3*k)) * dz_step
+      case (6)
+        k = i / 7
+        z = z0 + (k + dz_s_pan7(i-7*k)) * dz_step
+      end select
+
     else
-      k = i / 7
-      z = z0 + (k + dz_pan7(i-7*k)) * dz_step
+      select case (n_ord_pan)
+      case (4)
+        z = z0 + i * ele%value(l$) / (n_pan - 1)
+      case (6)
+        k = i / 7
+        z = z0 + (k + dz_pan7(i-7*k)) * dz_step
+      end select
     endif
 
-    call gen_grad_at_s_to_gg_taylor(ele2, gg_map, z, gg_taylor)
+    call gen_grad_at_s_to_gg_taylor(ele2, gg_map, z, gg_taylor)   ! B = (Bx, By, Bs)
+    call gen_grad_at_s_to_gg_a_taylor(ele2, gg_map, z, gg_a)      ! A = (Ax, Ay, As)
+
+    ! Field: field(1:3) = (Bx, By, Bs).
 
     do j = 1, 3
       call dacon_pancake(field(j), 0.0_rp)
       do k = 1, size(gg_taylor(j)%term)
         tm => gg_taylor(j)%term(k)
-        coef = ff * tm%coef 
+        coef = ff * tm%coef
         call dacon_pancake(icoef, 0.0_rp)
         call dapok_pancake(icoef, tm%expn, coef)
         call daadd_pancake(field(j), icoef, field(j))
       enddo
       !! call dapri_pancake(field(j), 6)  ! Taylor print
+    enddo
+
+    ! Vector potential: for A_j (j = 1,2,3 = Ax,Ay,As) store the value and its transverse
+    ! derivatives in the field slots  ib = (4,7,10):  field(ib) = A_j, field(ib+1) = dA_j/dx,
+    ! field(ib+2) = dA_j/dy.
+
+    do j = 1, 3
+      ib = 4 + 3 * (j - 1)
+      call dacon_pancake(field(ib), 0.0_rp)
+      do k = 1, size(gg_a(j)%term)
+        tm => gg_a(j)%term(k)
+        coef = ff * tm%coef
+        call dacon_pancake(icoef, 0.0_rp)
+        call dapok_pancake(icoef, tm%expn, coef)
+        call daadd_pancake(field(ib), icoef, field(ib))
+      enddo
+      call dader_pancake(1, field(ib), field(ib+1))   ! dA_j/dx
+      call dader_pancake(2, field(ib), field(ib+2))   ! dA_j/dy
+    enddo
+
+    ! The As block (slots 10:12) carries the curved-frame metric factor (1 + g_ref*x). The
+    ! derivatives were formed from the raw As above, so multiply value and derivatives alike.
+
+    do k = 10, 12
+      call damul_pancake(field(k), gfac, field(k))
     enddo
 
     call set_tree_g_pancake(ptc_fibre%mag%pa%b(i+1), field)
@@ -759,6 +899,7 @@ if (ptc_key%magnet == 'PANCAKEBMADZERO') then
 
   call kill_pancake(field)
   call dadal1_pancake(icoef)
+  call dadal1_pancake(gfac)
 endif
 
 
@@ -849,7 +990,7 @@ endif
 ! The E-field units that PTC wants on input are MV/m (MAD convention). 
 ! Note: PTC convert MV/m to GV/m internally.
 
-if (key /= multipole$ .and. (associated(ele%a_pole_elec) .or. key == elseparator$)) then
+if (has_elec) then
   if (key /= sbend$) then
     ptc_fibre%mag%p%bend_fringe = .false.
     ptc_fibre%magp%p%bend_fringe = .false.
@@ -933,7 +1074,7 @@ ptc_fibre = energy_work
 ! FieldMap cartesian_map element. 
 ! Include all wiggler elements even planar_model with field_calc = bmad_standard$
 
-if (.not. use_taylor .and. .not. associated(ele2%gen_grad_map) .and. .not. associated(ele2%cylindrical_map) .and. &
+if (.not. use_taylor .and. .not. associated(ele2%gen_gradients) .and. .not. associated(ele2%cylindrical_map) .and. &
       (key == wiggler$ .or. key == undulator$ .or. (associated(ele2%cartesian_map) .and. ele2%field_calc == fieldmap$))) then
 
   

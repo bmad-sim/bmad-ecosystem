@@ -542,7 +542,7 @@ ie = ie_start
 s_target = s_start
 ele => point_to_this_ele (branch%ele(ie), rad_map_save)
 ix_slice = -1  ! ix_slice will equal -1 if not tracking internally in a sliced element.
-n_slice = max(1, int(1.01_rp*ele%value(l$) / ds_save))
+n_slice = comb_n_slice(ele, ds_save)
 
 do
   n_loop = n_loop + 1
@@ -596,8 +596,10 @@ do
       endif
 
       if (err) then
+        ix_track = ie
+        tao_model_ele(ie)%beam = beam   ! Make sure we save lost info.
         calc_ok = .false.
-        return
+        exit
       endif
     endif
 
@@ -691,11 +693,16 @@ do
       ie = 1
     endif
     ele => point_to_this_ele (branch%ele(ie), rad_map_save, ele)
-    n_slice = max(1, int(1.01_rp*ele%value(l$) / ds_save))
+    n_slice = comb_n_slice(ele, ds_save)
   endif
 enddo
 
 if (associated(ele%rad_map)) ele%rad_map = rad_map_save
+
+! slice_ele is a local temporary. Fortran does not deallocate the pointer components (EG %rad_map)
+! of a local variable so this must be done by hand to prevent a memory leak.
+
+call deallocate_ele_pointers (slice_ele)
 
 ! only post total lost if no extraction or extracting to a turned off lattice
 
@@ -703,6 +710,7 @@ n_lost = 0
 do n_bunch = 1, size(beam%bunch)
   n_lost = n_lost + count(beam%bunch(n_bunch)%particle(:)%state /= alive$ .and. beam%bunch(n_bunch)%particle(:)%state /= pre_born$)
 enddo
+
 if (n_lost /= 0) &
   call out_io (s_blank$, r_name, "Total number of lost particles by the end of universe \I2\: \I5\.", &
                                   i_array = [u%ix_uni, n_lost])
@@ -711,6 +719,31 @@ tao_branch%track_state = ix_track
 
 !-----------------------------------------------------------------------
 contains
+
+function comb_n_slice (ele, ds_save) result (n_slice)
+
+! Number of slices an element is divided into for comb (bunch_params_comb) tracking.
+! Elements whose transport cannot be divided longitudinally (EG a Taylor map, which has no
+! length dependence) are tracked as a whole. Otherwise each slice would apply the full map.
+! This mirrors the element types that split_lat and create_element_slice refuse to split.
+
+type (ele_struct) ele
+real(rp) ds_save
+integer n_slice
+
+!
+
+select case (ele%key)
+case (taylor$, match$, custom$, hybrid$)
+  n_slice = 1
+case default
+  n_slice = max(1, int(1.01_rp*ele%value(l$) / ds_save))
+end select
+
+end function comb_n_slice
+
+!-----------------------------------------------------------------------
+! contains
 
 function point_to_this_ele (target_ele, rad_map_save, old_ele) result (ptr_ele)
 

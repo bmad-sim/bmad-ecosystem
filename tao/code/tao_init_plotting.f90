@@ -54,7 +54,7 @@ integer, parameter :: int_g$ = int_garbage$
 
 character(*) plot_file_in
 character(len(plot_file_in)) plot_file_array
-character(200) plot_file, full_file_name
+character(n_file_max_len) plot_file, full_file_name
 character(100) graph_name
 character(80) label
 character(40) str, old_name
@@ -99,8 +99,6 @@ region%name  = ''       ! a region exists only if its name is not blank
 include_default_plots = .true.
 
 plot_page = tao_plot_page_input()
-plot_page%title%y = 0.99
-plot_page%subtitle%y = 0.97
 plot_page%size = [500, 600]
 plot_page%border = qp_rect_struct(0.001_rp, 0.001_rp, 0.001_rp, 0.001_rp, '%PAGE')
 
@@ -1755,7 +1753,7 @@ endif
 !---------------
 ! deta/ds dispersion derivative plot
 
-if (all(s%plot_page%template%name /= 'deta_ds_dispersion')) then
+if (all(s%plot_page%template%name /= 'deta_ds')) then
   call default_plot_init (np, plt, default_plot_g1c2)
   plt%name           = 'deta_ds'
   plt%description    = 'deta/ds dispersion derivatives'
@@ -1801,6 +1799,58 @@ if (all(s%plot_page%template%name /= 'etap_dispersion')) then
   crv%name         = 'y'
   crv%g => grph
   crv%data_type = 'etap.y'
+  crv%legend_text  = 'etap_y'
+endif
+
+!---------------
+! Nonlocal dispersion plot
+
+if (all(s%plot_page%template%name /= 'nonloc_dispersion')) then
+  call default_plot_init (np, plt, default_plot_g1c2)
+  plt%name           = 'nonloc_dispersion'
+  plt%description    = 'X & Y Nonlocal Dispersion (relative to pz at start)'
+
+  grph => plt%graph(1)
+  grph%p => plt
+  grph%title         = 'Nonlocal Dispersion'
+  grph%y%label       = '\gy\fn\dX\u, \gy\fn\dY\u [m]'
+
+  crv => grph%curve(1)
+  crv%name         = 'x'
+  crv%g => grph
+  crv%data_type    = 'eta_nonloc.x'
+  crv%legend_text  = '\gy\fn\dX\u'
+
+  crv => grph%curve(2)
+  crv%name         = 'y'
+  crv%g => grph
+  crv%data_type = 'eta_nonloc.y'
+  crv%legend_text  = '\gy\fn\dY\u'
+endif
+
+!---------------
+! Nonlocal etap dispersion derivative plot
+
+if (all(s%plot_page%template%name /= 'nonloc_etap_dispersion')) then
+  call default_plot_init (np, plt, default_plot_g1c2)
+  plt%name           = 'nonloc_etap_dispersion'
+  plt%description    = 'Nonlocal Momentum dispersion (relative to pz at start)'
+
+  grph => plt%graph(1)
+  grph%p => plt
+  grph%title         = 'Nonlocal Momentum Dispersion'
+  grph%y%label       = 'dp\dx\u/dp\dz0\u, dp\dy\u/dp\dz0\u'
+
+  crv => grph%curve(1)
+  crv%name         = 'x'
+  crv%g => grph
+  crv%data_type    = 'etap_nonloc.x'
+  crv%legend_text  = 'etap_x'
+
+  crv => grph%curve(2)
+  crv%name         = 'y'
+  crv%g => grph
+  crv%data_type = 'etap_nonloc.y'
   crv%legend_text  = 'etap_y'
 endif
 

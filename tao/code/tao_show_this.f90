@@ -18,11 +18,11 @@ subroutine tao_show_this (what, result_id, lines, nl)
 use tao_top10_mod, dummy => tao_show_this
 use tao_c_interface_mod, only: tao_c_interface_com
 use tao_command_mod, only: tao_next_switch, tao_next_word
-use tao_version_mod
+use tao_command_names_mod, only: tao_show_what_names, tao_switches_for
 use location_encode_mod, only: location_encode
 use transfer_map_mod, only: transfer_map_from_s_to_s, mat6_from_s_to_s
 use opti_de_mod, only: opti_de_param
-use wall3d_mod, only: calc_wall_radius
+use wall3d_mod, only: calc_wall_radius, wall3d_section_index
 use twiss_and_track_mod, only: twiss_and_track_at_s
 use ptc_spin, only: c_linear_map, assignment(=)
 use pointer_lattice, only: operator(.sub.), operator(**), operator(*), alloc, kill, print, ci_phasor, assignment(=)
@@ -32,6 +32,7 @@ use photon_target_mod, only: to_surface_coords
 use expression_mod, only: expression_stack_to_string, split_expression_string
 use beam_utils, only: calc_bunch_params_z_slice
 use bmad_parser_struct, only: bp_com
+use bmad_version_mod
 
 implicit none
 
@@ -248,14 +249,7 @@ if (ix_word > 2 .and. index('csr_param', what2(:ix_word)) == 1)        what2 = '
 if (ix_word > 3 .and. index('space_charge_com', what2(:ix_word)) == 1) what2 = 'global -space_charge_com ' // what2(ix_word+1:)
 if (ix_word > 2 .and. index('floor_plan', what2(:ix_word)) == 1)       what2 = 'plot -floor_plan ' // what2(ix_word+1:)
 
-call match_word (what2, [character(20):: 'alias', 'beam', 'branch', 'building_wall', &
-        'chromaticity', 'constraints', 'control', 'curve', 'data', 'debug', &
-        'derivative', 'dynamic_aperture', 'element', 'emittance', 'field', 'global', 'graph', &
-        'history', 'hom', 'internal', 'key_bindings', 'lattice', 'matrix', 'merit', 'normal_form', &
-        'optimizer', 'orbit', 'particle', 'plot', 'ptc', 'radiation_integrals', 'rampers', 'spin', 'string', &
-        'symbolic_numbers', 'taylor_map',  'top10', &
-        'track', 'tune', 'twiss_and_orbit', 'universe', 'use', 'value', 'variables', 'version', &
-        'wake_elements', 'wall', 'wave'], ix, matched_name = show_what)
+call match_word (what2, tao_show_what_names, ix, matched_name = show_what)
 if (ix == 0) then
   nl=1; lines(1) = 'SHOW WHAT? WORD NOT RECOGNIZED: ' // what
   return
@@ -286,6 +280,105 @@ case ('alias')
   enddo
 
 !----------------------------------------------------------------------
+! attribute
+! Output is in Bmad lattice file format. EG: "Q1[K1] = 1.2345...E-001"
+
+case ('attribute')
+
+  s_fmt = 'es25.17e3'
+  line = ''
+
+  do
+    call tao_next_switch (what2, [character(20):: '#format'], .true., switch, err, print_err = .false.)
+    if (err) return
+    select case (switch)
+    case ('#format')
+      call tao_next_word(what2, s_fmt)
+    case ('')
+      exit
+    case default
+      line = trim(line) // ' ' // trim(switch)
+    end select
+    if (what2 == '') exit
+  enddo
+
+  ! Syntax is either "<ele_list> <attrib>" or "<ele_list>[<attrib>]".
+
+  call string_trim(line, line, ix)
+  n = len_trim(line)
+  ix = index(line, '[', .true.)
+  if (n > 0 .and. line(n:n) == ']' .and. ix > 1) then
+    attrib = line(ix+1:n-1)
+    line = line(:ix-1)
+  else
+    ix = index(line(1:n), ' ', .true.)
+    if (ix == 0) then
+      nl=1; lines(1) = 'SYNTAX IS: "show attribute {#format <fmt>} <ele_list> <attribute>"'
+      return
+    endif
+    attrib = line(ix+1:n)
+    line = line(:ix-1)
+  endif
+  call str_upcase(attrib, attrib)
+  call string_trim(attrib, attrib, ix)
+
+  call tao_pick_universe (line, line, picked_uni, err, ix_u)
+  if (err) return
+  call tao_locate_elements (line, ix_u, eles, err)
+  if (err) return
+
+  call re_allocate (lines, nl+size(eles)+10, .false.)
+  nl0 = nl
+  found = .false.
+
+  do i = 1, size(eles)
+    ele => eles(i)%ele
+    ! Slave names like "Q1#2" or "Q1\2" are not valid in a lattice file.
+    if (ele%slave_status == super_slave$ .or. ele%slave_status == multipass_slave$) cycle
+    call pointer_to_attribute (ele, attrib, .false., a_ptr, err_flag, .false.)
+    if (err_flag) cycle
+
+    a_type = attribute_type(attrib, ele)
+    if (associated(a_ptr%r)) then
+      val = a_ptr%r
+    elseif (associated(a_ptr%i)) then
+      val = a_ptr%i
+    endif
+
+    if (a_type == is_switch$ .or. a_type == is_species$) then
+      if (.not. associated(a_ptr%r) .and. .not. associated(a_ptr%i)) cycle
+      str = switch_attrib_value_name(attrib, val, ele)
+    elseif (associated(a_ptr%l)) then
+      if (a_ptr%l) then
+        str = 'T'
+      else
+        str = 'F'
+      endif
+    elseif (associated(a_ptr%i) .or. (associated(a_ptr%r) .and. a_type == is_integer$)) then
+      write (str, '(i0)') nint(val)
+    elseif (associated(a_ptr%r)) then
+      write (str, '(' // trim(s_fmt) // ')', iostat = ios) val
+      ! For some funny reason ios can be zero on a bad format so check for a star in the string.
+      if (ios /= 0 .or. index(str, '*') /= 0) then
+        nl=1; lines(1) = 'BAD FORMAT OR VALUE/FORMAT MISMATCH: ' // s_fmt
+        return
+      endif
+    else
+      cycle   ! Not a printable attribute.
+    endif
+
+    found = .true.
+    line1 = trim(ele%name) // '[' // trim(attrib) // '] = ' // trim(adjustl(str))
+    if (any(lines(nl0+1:nl) == line1)) cycle   ! Avoid duplicates when there are multiple elements with the same name.
+    nl=nl+1; lines(nl) = line1
+  enddo
+
+  if (.not. found) then
+    nl=1; lines(1) = 'NO (NON-SLAVE) ELEMENTS FOUND WITH PRINTABLE ATTRIBUTE: ' // attrib
+    return
+  endif
+
+!----------------------------------------------------------------------
 ! beam
 
 case ('beam')
@@ -295,7 +388,7 @@ case ('beam')
   zb = -1
 
   do 
-    call tao_next_switch (what2, [character(16):: '-universe', '-lattice', '-comb', '-z'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show beam'), .true., switch, err)
     if (err) return
     if (switch == '') exit
 
@@ -706,7 +799,7 @@ case ('beam')
 case ('branch')
 
   do 
-    call tao_next_switch (what2, ['-universe'], .false., switch, err);  if (err) return
+    call tao_next_switch (what2, tao_switches_for('show branch'), .false., switch, err);  if (err) return
     if (switch == '') exit
 
     select case (switch)
@@ -814,7 +907,7 @@ case ('chromaticity')
   what_to_show = ''
 
   do 
-    call tao_next_switch (what2, [character(16):: '-universe', '-taylor'], .false., switch, err);  if (err) return
+    call tao_next_switch (what2, tao_switches_for('show chromaticity'), .false., switch, err);  if (err) return
     if (switch == '') exit
 
     select case (switch)
@@ -962,7 +1055,7 @@ case ('curve')
   attrib0 = ''
 
   do
-    call tao_next_switch (what2, [character(20):: '-symbol', '-line', '-no_header'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show curve'), .true., switch, err)
     if (err) return
     select case (switch)
     case ('');           exit
@@ -1474,7 +1567,7 @@ case ('derivative')
   word2 = ''    ! variables
 
   do
-    call tao_next_switch (what2, ['-derivative_recalc'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show derivative'), .true., switch, err)
 
     if (err) return
     if (switch == '') exit
@@ -1608,10 +1701,7 @@ case ('element')
   name = ''
 
   do
-    call tao_next_switch (what2, [character(16):: '-taylor', '-em_field', &
-                '-all', '-data', '-design', '-no_slaves', '-wall', '-base', &
-                '-field', '-floor_coords', '-xfer_mat', '-ptc', '-everything', &
-                '-attributes', '-no_super_slaves', '-radiation_kick', '-internal'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show element'), .true., switch, err)
     if (err) return
     select case (switch)
     case ('');                  exit
@@ -1821,13 +1911,14 @@ case ('emittance')
   what_to_show = ''
 
   do 
-    call tao_next_switch (what2, [character(16):: '-universe', '-element', '-xmatrix', '-sigma_matrix'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show emittance'), .true., switch, err)
     if (err) return
     if (switch == '') exit
 
     select case (switch)
 
     case ('-universe')
+      call tao_next_word(what2, aname)
       read (aname, *, iostat = ios) ix
       u => tao_pointer_to_universe(ix)
       if (aname == '' .or. ios /= 0 .or. .not. associated(u)) then
@@ -1957,8 +2048,7 @@ case ('field')
   n_count = 0          ! Counter for non-switch args. 
 
   do
-    call tao_next_switch (what2, [character(16):: '-derivatives', '-grid_pt', '-percent_len', '-absolute_s'], &
-                                                                       .true., switch, err, .true.)
+    call tao_next_switch (what2, tao_switches_for('show field'), .true., switch, err, .true.)
     if (err) return
     select case (switch)
     case ('');               exit
@@ -2113,8 +2203,7 @@ case ('global')
   what_to_show = 'global'
 
   do
-    call tao_next_switch (what2, [character(20):: '-optimization', '-bmad_com', '-environment', &
-                    '-csr_param', '-space_charge_com', '-ran_state', '-ptc_com', '-internal'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show global'), .true., switch, err)
     if (err) return
 
     select case (switch)
@@ -2215,6 +2304,7 @@ case ('global')
     call write_this_arg (nl, lines, '  -init_file', s%init%init_file_arg)
     call write_this_arg (nl, lines, '  -lattice_file', s%init%lattice_file_arg)
     call write_this_arg (nl, lines, '  -log_startup', s%init%log_startup_arg)
+    if (s%init%n_threads_arg > 0) call write_this_arg (nl, lines, '  -n_threads', int_str(s%init%n_threads_arg))
     call write_this_arg (nl, lines, '  -no_stopping', s%init%no_stopping_arg)
     call write_this_arg (nl, lines, '  -noinit', s%init%noinit_arg)
     call write_this_arg (nl, lines, '  -noplot', s%init%noplot_arg)
@@ -2336,6 +2426,8 @@ case ('global')
     nl=nl+1; write(lines(nl), lmt) '  %exact_misalign             = ', ptc_com%exact_misalign
     nl=nl+1; write(lines(nl), lmt) '  %translate_patch_drift_time = ', ptc_com%translate_patch_drift_time
     nl=nl+1; write(lines(nl), lmt) '  %print_info_messages        = ', ptc_com%print_info_messages
+    nl=nl+1; write(lines(nl), lmt) '  %pancake_symplectic         = ', ptc_com%pancake_symplectic
+    nl=nl+1; write(lines(nl), lmt) '  %pancake_canonical          = ', ptc_com%pancake_canonical
 
   ! Internal parameters are not of general interest.
   case ('-internal')
@@ -2366,7 +2458,7 @@ case ('graph')
   if (allocated(graph)) deallocate(graph)
 
   do
-    call tao_next_switch (what2, [character(8):: '-debug', '-rms'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show graph'), .true., switch, err)
     if (err) return
     select case (switch)
     case ('')
@@ -2544,7 +2636,7 @@ case ('history')
   show_all = .false.
 
   do 
-    call tao_next_switch (what2, [character(8):: '-no_num', '-all', '-filed'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show history'), .true., switch, err)
 
     if (err) return
     if (switch == '') exit
@@ -2642,7 +2734,7 @@ case ('hom')
 
 case ('internal')
 
-  call tao_next_switch (what2, [character(16):: '-pipe', '-control'], .true., switch, err)
+  call tao_next_switch (what2, tao_switches_for('show internal'), .true., switch, err)
   select case (switch)
 
   ! Format: show -pipe_buffer
@@ -2785,13 +2877,7 @@ case ('lattice')
   ! get command line switches
 
   do
-    call tao_next_switch (what2, [character(32):: &
-        '-branch', '-blank_replacement', '-lords', '-center', '-middle', &
-        '-tracking_elements', '-0undef', '-beginning', '-pipe', &
-        '-no_label_lines', '-no_tail_lines', '-custom', '-s', '-radiation_integrals', '-remove_line_if_zero', &
-        '-base', '-design', '-floor_coords', '-orbit', '-attribute', '-all', '-no_slaves', '-energy', &
-        '-spin', '-undef0', '-no_super_slaves', '-sum_radiation_integrals', '-python', '-universe', '-rms', &
-        '-6d_radiation_integrals', '-ri_radiation_integrals'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show lattice'), .true., switch, err)
     if (err) return
     if (switch == '') exit
     select case (switch)
@@ -3909,7 +3995,7 @@ case ('particle')
   ix_p = 1
 
   do
-    call tao_next_switch (what2, [character(16):: '-element', '-particle', '-bunch', '-lost', '-all'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show particle'), .true., switch, err)
     if (err) return
 
     select case (switch)
@@ -4064,8 +4150,7 @@ case ('plot')
   attrib0 = ''
 
   do
-    call tao_next_switch (what2, [character(16) :: '-floor_plan', '-lat_layout', '-templates', &
-                                     '-global', '-regions', '-plot_page', '-page'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show plot'), .true., switch, err)
     if (err) return
     select case (switch)
     case ('') 
@@ -4192,8 +4277,8 @@ case ('plot')
                                                           quote(s%plot_page%title%units), quote(s%plot_page%title%justify)
     nl=nl+1; write(lines(nl), amt)  '  %subtitle%string               = ', quote(s%plot_page%subtitle%string)
     nl=nl+1; write(lines(nl), '(a, 2f10.3, 2x, a, 2x, a)') &
-                                    '  %subtitle%x, y, units, justify = ', s%plot_page%title%x, s%plot_page%title%y, &
-                                                          quote(s%plot_page%title%units), quote(s%plot_page%title%justify)
+                                    '  %subtitle%x, y, units, justify = ', s%plot_page%subtitle%x, s%plot_page%subtitle%y, &
+                                                          quote(s%plot_page%subtitle%units), quote(s%plot_page%subtitle%justify)
     nl=nl+1; write(lines(nl), imt)  '  %size                          = ', nint(s%plot_page%size)
     nl=nl+1; write(lines(nl), imt)  '  %n_curve_pts                   = ', s%plot_page%n_curve_pts
     nl=nl+1; write(lines(nl), '(a, 4(f0.3, 2x), a)') &
@@ -4285,7 +4370,7 @@ case ('ptc')
   what_to_show = ''
 
   do
-    call tao_next_switch (what2, [character(24):: '-emittance'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show ptc'), .true., switch, err)
     if (err) return
 
     select case (switch)
@@ -4319,7 +4404,7 @@ case ('radiation_integrals')
   b_name = ''
 
   do
-    call tao_next_switch (what2, [character(20):: '-branch'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show radiation_integrals'), .true., switch, err)
     if (err) return
     select case (switch)
     case ('')
@@ -4448,7 +4533,7 @@ case ('rampers')
   show_energy = .false.
 
   do 
-    call tao_next_switch (what2, [character(16):: '-universe', '-energy_show'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show rampers'), .true., switch, err)
     if (err) return
     if (switch == '') exit
 
@@ -4544,9 +4629,7 @@ case ('spin')
   veto = ''
 
   do
-    call tao_next_switch (what2, [character(24):: '-element', '-n_axis', '-l_axis', &
-                            '-g_map', '-flip_n_axis', '-x_zero', '-y_zero', &
-                            '-z_zero', '-ignore_kinetic', '-isf', '-spin_tune'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show spin'), .true., switch, err)
     if (err) return
 
     select case (switch)
@@ -4625,7 +4708,11 @@ case ('spin')
       ctaylor(i) = ptc_nf%isf%x(i)
     enddo
 
-    call type_complex_taylors(ctaylor, out_type = 'SPIN')
+    call type_complex_taylors(ctaylor, lines = alloc_lines, n_lines = n, out_type = 'SPIN')
+    if (nl+n > size(lines)) call re_allocate(lines, nl+n, .false.)
+    do i = 1, n
+      nl=nl+1; lines(nl) = ' ' // alloc_lines(i)
+    enddo
     return
   endif
   
@@ -4641,7 +4728,11 @@ case ('spin')
     ptc_nf  => tao_branch%ptc_normal_form
     ctaylor1 = ptc_nf%spin_tune
 
-    call type_complex_taylors([ctaylor1], out_type = 'NONE')
+    call type_complex_taylors([ctaylor1], lines = alloc_lines, n_lines = n, out_type = 'NONE')
+    if (nl+n > size(lines)) call re_allocate(lines, nl+n, .false.)
+    do i = 1, n
+      nl=nl+1; lines(nl) = ' ' // alloc_lines(i)
+    enddo
     return   
   endif
 
@@ -5004,7 +5095,7 @@ case ('symbolic_numbers')
   what_to_show = 'tao'
 
   do
-    call tao_next_switch (what2, [character(24):: '-physical_constants', '-lattice_constants'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show symbolic_numbers'), .true., switch, err)
     if (err) return
     select case (switch)
     case ('');           exit
@@ -5074,9 +5165,7 @@ case ('taylor_map', 'matrix')
   endif
 
   do
-    call tao_next_switch (what2, [character(20):: '-order', '-s', '-ptc', '-eigen_modes', '-elements', &
-              '-lattice_format', '-universe', '-angle_coordinates', '-number_format', '-inverse', &
-              '-radiation', '-scibmad', '-noclean'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show ' // trim(show_what)), .true., switch, err)
     if (err) return
     if (switch == '') exit
 
@@ -5489,10 +5578,7 @@ case ('track')
   lat_type = model$
 
   do 
-    call tao_next_switch (what2, [character(16):: '-e_field', '-b_field', '-velocity', '-momentum', &
-                '-energy', '-position', '-no_label_lines', '-s', '-spin', '-points', '-time', &
-                '-range', '-twiss', '-dispersion', '-branch', '-universe', '-design', '-base', '-element'], &
-                .false., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show track'), .false., switch, err)
 
     if (err) return
     if (switch == '') exit
@@ -5681,7 +5767,7 @@ case ('twiss_and_orbit')
 
   do 
 
-    call tao_next_switch (what2, [character(16):: '-branch', '-universe', '-design', '-base'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show twiss_and_orbit'), .true., switch, err)
     if (err) return
     if (switch == '') exit
 
@@ -5819,7 +5905,7 @@ case ('universe')
   b_name = ''
 
   do
-    call tao_next_switch (what2, [character(20):: '-branch'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show universe'), .true., switch, err)
     if (err) return
     select case (switch)
     case ('')
@@ -6173,8 +6259,7 @@ case ('variables')
   attrib0 = ''
 
   do
-    call tao_next_switch (what2, [character(16):: '-bmad_format', '-good_opt_only', & 
-                                                   '-no_label_lines', '-universe'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show variables'), .true., switch, err)
     if (err) return
 
     select case (switch)  
@@ -6399,7 +6484,7 @@ case ('variables')
 
 case ('version')
 
-  nl=nl+1; lines(nl) = 'Date: ' // tao_version_date
+  nl=nl+1; lines(nl) = 'Version: ' // bmad_version_date
 
 !----------------------------------------------------------------------
 ! wake_elements
@@ -6441,8 +6526,7 @@ case ('wall')
 
 
   do
-    call tao_next_switch (what2, [character(16):: '-section', '-element', &
-                                   '-angle', '-s', '-branch'], .true., switch, err)
+    call tao_next_switch (what2, tao_switches_for('show wall'), .true., switch, err)
     if (err) return
     if (switch == '') exit
     select case (switch)
@@ -6534,8 +6618,8 @@ case ('wall')
       return
     endif
 
-    ix1 = bracket_index (s1 - 1d-10, wall%section%s, 1)
-    ix2 = bracket_index (s2 + 1d-10, wall%section%s, 1) 
+    ix1 = wall3d_section_index (s1 - 1d-10, wall)
+    ix2 = wall3d_section_index (s2 + 1d-10, wall)
     ix1 = ix1 + 1
 
   elseif (attrib0 /= '') then

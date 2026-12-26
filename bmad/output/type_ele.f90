@@ -73,8 +73,8 @@ type (cylindrical_map_struct), pointer :: cl_map
 type (cylindrical_map_term1_struct), pointer :: cl_term
 type (grid_field_struct), pointer :: g_field
 type (grid_field_pt1_struct), pointer :: g_pt
-type (gen_grad_map_struct), pointer :: gg_map
-type (gen_grad1_struct), pointer :: gg
+type (gen_gradients_struct), pointer :: gg_map
+type (gen_grad_curve_struct), pointer :: gg
 type (wall3d_struct), pointer :: wall3d
 type (wall3d_section_struct), pointer :: section
 type (wall3d_vertex_struct), pointer :: v
@@ -560,19 +560,19 @@ endif
 
 ! Gen_Grad_field
 
-if (associated(ele%gen_grad_map)) then
+if (associated(ele%gen_gradients)) then
   if (integer_option(no$, type_field) == no$) then
-    nl=nl+1; write (li(nl), '(a, i5)') 'Number of Gen_Grad_field modes:', size(ele%gen_grad_map)
+    nl=nl+1; write (li(nl), '(a, i5)') 'Number of Gen_Gradients modes:', size(ele%gen_gradients)
   else
     nl2 = 10; if (type_field == all$) nl2 = 999
     nl=nl+1; li(nl) = ''
     if (ele%field_calc == bmad_standard$) then
-      nl=nl+1; li(nl) = 'Gen_Grad_field: [NOT USED SINCE FIELD_CALC = BMAD_STANDARD]'
+      nl=nl+1; li(nl) = 'Gen_Gradients: [NOT USED SINCE FIELD_CALC = BMAD_STANDARD]'
     else
-      nl=nl+1; li(nl) = 'Gen_Grad_field:'
+      nl=nl+1; li(nl) = 'Gen_Gradients:'
     endif
-    do im = 1, size(ele%gen_grad_map)
-      gg_map => ele%gen_grad_map(im)
+    do im = 1, size(ele%gen_gradients)
+      gg_map => ele%gen_gradients(im)
       if (gg_map%master_parameter == 0) then
         name = '<None>'
       else
@@ -583,20 +583,20 @@ if (associated(ele%gen_grad_map)) then
       nl=nl+1; write (li(nl), '(a, es16.8)')  '  field_scale:       ', gg_map%field_scale
       nl=nl+1; write (li(nl), '(a, 3es16.8)') '  r0:                ', gg_map%r0
       nl=nl+1; write (li(nl), '(a, es16.8)')  '  dz:                ', gg_map%dz
+      nl=nl+1; write (li(nl), '(a, es16.8)')  '  g_ref:             ', gg_map%g_ref
       nl=nl+1; write (li(nl), '(a, 2i5)')     '  iz0, iz1:          ', gg_map%iz0, gg_map%iz1
       nl=nl+1; write (li(nl), '(2a)')         '  master_parameter:  ', trim(name)
       nl=nl+1; write (li(nl), '(2a)')         '  ele_anchor_pt:     ', anchor_pt_name(gg_map%ele_anchor_pt)
-      nl=nl+1; write (li(nl), '(a, l1)')      '  curved_ref_frame   ', gg_map%curved_ref_frame
-      do ig = 1, size(gg_map%gg)
-        gg => gg_map%gg(ig)
-        nl=nl+1; write (li(nl), '(4x, i0, a, i0, 2x, a)') ig, ': Curve m = ', gg%m, expression_op_name(gg%sincos)
+      do ig = 1, size(gg_map%curve)
+        gg => gg_map%curve(ig)
+        nl=nl+1; write (li(nl), '(4x, i0, a, i0)') ig, ': Curve kind = ' // trim(gg_kind_name(gg%kind)) // ', n = ', gg%n
         nl=nl+1; write (li(nl), '(9x, a)') 'Z  Derivs....'
         do n = lbound(gg%deriv,1), ubound(gg%deriv,1)
           if (n - lbound(gg%deriv,1) > 10) then
             nl=nl+1; li(nl) = '      ... etc. ...'
             exit
           endif
-          nl=nl+1; write(li(nl), '(i10, f10.6, 99es14.6)') n, n*gg_map%dz, gg%deriv(n, 0:gg%n_deriv_max)
+          nl=nl+1; write(li(nl), '(i10, f10.6, 99es14.6)') n, n*gg_map%dz, gg%deriv(n, 0:gg%m_max)
         enddo
       enddo
     enddo
@@ -1682,7 +1682,7 @@ character(*) attrib_name
 character(40) a_name, a2_name
 logical is_2nd_col_attrib
 
-character(42), parameter :: att_name(118) = [character(42):: 'X_PITCH', 'Y_PITCH', 'X_OFFSET', &
+character(42), parameter :: att_name(121) = [character(42):: 'X_PITCH', 'Y_PITCH', 'X_OFFSET', &
                 'Y_OFFSET', 'Z_OFFSET', 'REF_TILT', 'TILT', 'ROLL', 'X1_LIMIT', 'Y1_LIMIT', &
                 'FB1', 'FQ1', 'LORD_PAD1', 'HKICK', 'VKICK', 'KICK', 'FRINGE_TYPE', 'DS_STEP', 'R0_MAG', &
                 'KS', 'K1', 'K2', 'G', 'DG', 'G_TOT', 'H1', 'E1', 'FINT', 'HGAP', &
@@ -1699,11 +1699,11 @@ character(42), parameter :: att_name(118) = [character(42):: 'X_PITCH', 'Y_PITCH
                 'F_FACTOR', 'EXACT_MULTIPOLES', 'CROSSING_TIME', 'SPIN_TRACKING_MODEL', 'VOLTAGE_ERR', &
                 'SPIN_DN_DPZ_X', 'INHERIT_FROM_FORK', 'N_PERIOD', 'G_MAX', 'PC_STRONG', &
                 'BETA_A_STORED', 'ALPHA_A_STORED', 'ETA_X_STORED', 'ETAP_X_STORED', 'PHI_A_STORED', &
-                'CMAT_11_STORED', 'CMAT_21_STORED', &
+                'CMAT_11_STORED', 'CMAT_21_STORED', 'SPIN_X_STORED', 'DCMAT_DPZ_11_STORED', 'DCMAT_DPZ_21_STORED', &
                 'DBETA_DPZ_A_STORED', 'DALPHA_DPZ_A_STORED', 'DETA_DPZ_X_STORED', 'DETAP_DPZ_X_STORED', &
                 'X_STORED', 'Y_STORED', 'Z_STORED', 'PHI_A_STORED']
 
-character(42), parameter :: att2_name(118) = [character(42):: 'X_PITCH_TOT', 'Y_PITCH_TOT', 'X_OFFSET_TOT', &
+character(42), parameter :: att2_name(121) = [character(42):: 'X_PITCH_TOT', 'Y_PITCH_TOT', 'X_OFFSET_TOT', &
                 'Y_OFFSET_TOT', 'Z_OFFSET_TOT', 'REF_TILT_TOT', 'TILT_TOT', 'ROLL_TOT', 'X2_LIMIT', 'Y2_LIMIT', &
                 'FB2', 'FQ2', 'LORD_PAD2', 'BL_HKICK', 'BL_VKICK', 'BL_KICK', 'FRINGE_AT', 'NUM_STEPS', 'R0_ELEC', &
                 'BS_FIELD', 'B1_GRADIENT', 'B2_GRADIENT', 'B_FIELD', 'DB_FIELD', 'B_FIELD_TOT', 'H2', 'E2', 'FINTX', 'HGAPX', &
@@ -1720,7 +1720,7 @@ character(42), parameter :: att2_name(118) = [character(42):: 'X_PITCH_TOT', 'Y_
                 'SCATTER_METHOD', 'FIDUCIAL_PT', 'S_BETA_MIN', 'RECALC', 'GRADIENT_ERR', &
                 'SPIN_DN_DPZ_Y', 'MODE_FLIP', 'L_PERIOD', 'B_MAX', 'E_TOT_STRONG', &
                 'BETA_B_STORED', 'ALPHA_B_STORED', 'ETA_Y_STORED', 'ETAP_Y_STORED', 'PHI_N_STORED', &
-                'CMAT_12_STORED', 'CMAT_22_STORED', &
+                'CMAT_12_STORED', 'CMAT_22_STORED', 'SPIN_Y_STORED', 'DCMAT_DPZ_12_STORED', 'DCMAT_DPZ_22_STORED', &
                 'DBETA_DPZ_B_STORED', 'DALPHA_DPZ_B_STORED', 'DETA_DPZ_Y_STORED', 'DETAP_DPZ_Y_STORED', &
                 'PX_STORED', 'PY_STORED', 'PZ_STORED', 'PHI_B_STORED']
 

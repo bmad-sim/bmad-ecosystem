@@ -1158,7 +1158,10 @@ end function tao_pointer_to_datum_ele
 recursive &
 subroutine tao_param_value_routine (str, use_good_user, saved_prefix, stack, err_flag, print_err, dflt_component, &
                     dflt_source, dflt_ele_ref, dflt_ele_start, dflt_ele, dflt_dat_or_var_index, dflt_uni, &
-                    dflt_eval_point, dflt_s_offset, dflt_orbit, datum)
+                    dflt_eval_point, dflt_s_offset, dflt_orbit, datum, drop_slaves)
+
+! drop_slaves is passed to tao_evaluate_element_parameters. It is set True when evaluating the argument of
+! a function, like "sum", that accumulates values.
 
 type (tao_eval_node_struct) stack
 type (tao_eval_node_struct), allocatable :: stack2(:)
@@ -1191,6 +1194,7 @@ character(len(str)) :: str2, word2
 character(*), parameter :: r_name = 'tao_param_value_routine'
 
 logical use_good_user, err_flag, print_err, print_error, delim_found, valid_value, exterminate
+logical, optional :: drop_slaves
 
 ! See if it is a constant like pi, etc.
 
@@ -1331,7 +1335,7 @@ if (source == 'lat' .or. source == 'beam') then
 
 elseif (source == 'ele') then
   call tao_evaluate_element_parameters (err_flag, name, stack%value, print_err, dflt_ele, &
-                                                  dflt_source, dflt_component, dflt_uni, dflt_eval_point, stack%info)
+                                     dflt_source, dflt_component, dflt_uni, dflt_eval_point, stack%info, drop_slaves)
   stack%type = ele_num$
 
   if (err_flag) then
@@ -2113,7 +2117,8 @@ else
   vec = bunch_params%centroid%vec
 endif
 
-position = orbit_to_local_curvilinear(orbit, ele, relative_to = downstream_end$)
+! Local z must be relative to the entrance end (z = L at the exit) for coords_local_curvilinear_to_floor.
+position = orbit_to_local_curvilinear(orbit, ele)
 position = coords_local_curvilinear_to_floor (position, ele, .false., &
                                     end_origin = downstream_end$, downstream_dir_ref = .true.)
 

@@ -8,7 +8,8 @@ module fringe_mod
 
 use bmad_routine_interface
 
-! Private routines for exact_bend_edge_kick
+! Private routines for exact_bend_edge_kick and exact_bend_edge_kick_ptc
+private bmad_rot_xz, bmad_wedger, bmad_fringe_dipoler
 private ptc_rot_xz, ptc_wedger, ptc_fringe_dipoler
 
 contains
@@ -217,12 +218,18 @@ end subroutine linear_bend_edge_kick
 !+
 ! Subroutine hwang_bend_edge_kick (ele, param, particle_at, orb, mat6, make_matrix)
 !
-! Subroutine to track through the edge field of an sbend using a 2nd order map.
+! Subroutine to track through the edge field of an sbend using a symplectic 2nd order map.
 ! Adapted from:
-!   Hwang and S. Y. Lee, 
+!   K. Hwang and S. Y. Lee, 
 !   "Dipole Fringe Field Thin Map for Compact Synchrotrons",
-!   Phys. Rev. ST Accel. Beams, 12, 122401, (2015).
+!   Phys. Rev. ST Accel. Beams, 18, 122401, (2015).
 ! See the Bmad manual for details.
+!
+! The Lie generator is Omega = K + B where K is independent of the transverse momenta and
+! B = B1 + B2 + B3 is linear in them. The map is the product
+!   exp(:K/2:) exp(:B1:) exp(:B2:) exp(:B3:) exp(:K/2:)
+! where each factor is evaluated exactly. Since {K, {K, B}} = 0, this agrees with exp(:Omega:)
+! through second order and is exactly symplectic. Backwards time tracking uses the exact inverse map.
 !
 ! Input:
 !   orb         -- Coord_struct: Starting coords.
@@ -246,26 +253,25 @@ type (coord_struct) orb
 type (lat_param_struct) param
 
 real(rp), optional :: mat6(6,6)
-real(rp) e, g_tot, fint_gap, gt, cos_e, sin_e, tan_e, sec_e, v(6), w(6), k1_tane
-real(rp) gt2, gs2, c_dir, k1, kmat(6,6), e_factor, fg_factor
-real(rp) dx, dpx, dy, dpy, dz, td
+real(rp) e, g_tot, fint_gap, cos_e, sin_e, tan_e, sec_e, v(6), mat6_save(6,6)
+real(rp) c_dir, k1, td, b_sign, rel_p, f, c_y2, c_x3, c_xy2, c_b
 integer particle_at, element_end, fringe_type
+logical make_mat, ok
 
 logical, optional :: make_matrix
 character(*), parameter :: r_name = 'hwang_bend_edge_kick'
 
-! Track through the entrence face. 
-! See MAD physics guide for writeup. Note that MAD does not have a dg.
+!
 
 c_dir = rel_tracking_charge_to_mass(orb, param%particle) * ele%orientation * orb%direction
 element_end = physical_ele_end(particle_at, orb, ele%orientation)
 fringe_type = nint(ele%value(fringe_type$))
-e_factor = 1 / (1 + orb%vec(6))
 td = rp8(orb%time_dir)
+make_mat = logic_option(.false., make_matrix)
 
 if (ele%is_on) then
   g_tot = (ele%value(g$) + ele%value(dg$)) * c_dir
-  k1 = ele%value(k1$)
+  k1 = ele%value(k1$) * c_dir
 else
   g_tot = 0
   k1 = 0
@@ -279,141 +285,201 @@ endif
 
 if (fringe_type == hard_edge_only$ .or. fringe_type == sad_full$) fint_gap = 0
 
+if (entering_element(orb, particle_at)) then
+  b_sign = 1
+else
+  b_sign = -1
+endif
+
+! K = f * (x^2 - y^2) / 2 + (c_y2 * y^2 + c_x3 * x^3 + c_xy2 * x * y^2) / (1 + pz)
+! B = c_b * (tan_e^2 * (x^2 * px - 2 * x * y * py) - sec_e^2 * y^2 * px) / (1 + pz)
+
 cos_e = cos(e); sin_e = sin(e); tan_e = sin_e / cos_e; sec_e = 1 / cos_e
-gt = g_tot * tan_e
-gt2 = g_tot * tan_e**2
-gs2 = g_tot * sec_e**2
-k1_tane = k1 * tan_e * c_dir
-fg_factor = 2 * fint_gap * gs2 * g_tot * sec_e * (1 + sin_e**2)
+f = g_tot * tan_e
+c_y2 = fint_gap * g_tot**2 * sec_e**3 * (1 + sin_e**2)
+c_x3 = (4 * k1 * tan_e - g_tot**2 * tan_e**3) / 12
+c_xy2 = (-4 * k1 * tan_e + g_tot**2 * tan_e * sec_e**2) / 4
+c_b = b_sign * g_tot / 2
 
 v = orb%vec
+rel_p = 1 + v(6)
 
-if (entering_element(orb, particle_at)) then
-  dx  = (-gt2 * v(1)**2 + gs2 * v(3)**2) * e_factor / 2
-  dpx = (gt * g_tot * (1 + 2 * tan_e**2) * v(3)**2 / 2 + gt2 * (v(1) * v(2) - v(3) * v(4)) + k1_tane * (v(1)**2 - v(3)**2)) * e_factor
-  dy  = gt2 * v(1) * v(3) * e_factor
-  dpy = (fg_factor * v(3) - gt2 * v(1) * v(4) - (g_tot + gt2) * v(2) * v(3) - 2 * k1_tane * v(1) * v(3)) * e_factor
-  dz = e_factor**2 * 0.5_rp * (v(3)**2 * fg_factor &
-            + v(1)**3 * (4.0_rp * k1_tane - gt * gt2) / 6.0_rp + 0.5_rp * v(1)*v(3)**2 * (-4.0_rp * k1_tane + gt * gs2) &
-            + (v(1)**2*v(2) - 2.0_rp * v(1)*v(3)*v(4)) * gt2 - v(2)*v(3)**2 * gs2)
+! Each factor's Jacobian is the unit matrix plus a few sparse rows so, for speed, each factor
+! is applied directly to the rows of mat6 instead of multiplying full 6x6 matrices.
+! mat6 is saved so it can be restored if the particle is lost.
 
-  ! With backwards time tracking, to be correct, the equations for dx, etc. would need to be inverted. 
-  ! This would be extremely messy (would need to solve simultaneous quadratic equations).
-  ! So instead, the assumption is made that the changes are small enough so that a first order perturbation 
-  ! correction is accurate enough.
-  ! Note: matrices are always constructed using forward time tracking.
-  w = v
-  if (td == -1) then
-    w(1) = v(1) + td * dx
-    w(2) = v(2) + td * (dpx + gt * v(1))
-    w(3) = v(3) + td * dy
-    w(4) = v(4) + td * (dpy - gt * v(3))
-    w(5) = v(5) + td * dz
+if (make_mat) mat6_save = mat6
 
-    dx  = (-gt2 * w(1)**2 + gs2 * w(3)**2) * e_factor / 2
-    dpx = (gt * g_tot * (1 + 2 * tan_e**2) * w(3)**2 / 2 + gt2 * (w(1) * w(2) - w(3) * w(4)) + k1_tane * (w(1)**2 - w(3)**2)) * e_factor
-    dy  = gt2 * w(1) * w(3) * e_factor
-    dpy = (fg_factor * w(3) - gt2 * w(1) * w(4) - (g_tot + gt2) * w(2) * w(3) - 2 * k1_tane * w(1) * w(3)) * e_factor
-    dz = e_factor**2 * 0.5_rp * (w(3)**2 * fg_factor &
-              + w(1)**3 * (4.0_rp * k1_tane - gt * gt2) / 6.0_rp + 0.5_rp * w(1)*w(3)**2 * (-4.0_rp * k1_tane + gt * gs2) &
-              + (w(1)**2*w(2) - 2.0_rp * w(1)*w(3)*w(4)) * gt2 - w(2)*w(3)**2 * gs2)
-  endif
+! The inverse map is the product of the inverse factors in reverse order.
 
-  orb%vec(1) = v(1) + td * dx
-  orb%vec(2) = v(2) + td * (dpx + gt * w(1))
-  orb%vec(3) = v(3) + td * dy
-  orb%vec(4) = v(4) + td * (dpy - gt * w(3))
-  orb%vec(5) = v(5) + td * dz
-
-  if (logic_option(.false., make_matrix)) then
-    call mat_make_unit (kmat)
-    kmat(1,1) = 1 - gt2 * v(1) * e_factor
-    kmat(1,3) = gs2 * v(3) * e_factor
-    kmat(2,1) = gt + (gt2 * v(2) + 2 * k1_tane * v(1)) * e_factor
-    kmat(2,2) = 1 + (gt2 * v(1)) * e_factor
-    kmat(2,3) = (-gt2 * v(4) - 2 * k1_tane * v(3) + gt * g_tot * (1 + 2 * tan_e**2) * v(3)) * e_factor
-    kmat(2,4) = (-gt2 * v(3)) * e_factor
-    kmat(3,1) = gt2 * v(3) * e_factor
-    kmat(3,3) = 1 +  gt2 * v(1) * e_factor
-    kmat(4,1) = (-gt2 * v(4) - 2 * k1_tane * v(3)) * e_factor
-    kmat(4,2) = -(g_tot + gt2) * v(3) * e_factor
-    kmat(4,3) = -gt + (fg_factor - (g_tot + gt2) * v(2) - 2 * k1_tane * v(1)) * e_factor
-    kmat(4,4) = 1 - gt2 * v(1) * e_factor
-    kmat(5,6) = (fg_factor * v(3)**2 / 2 + (4*k1_tane - gt*gt2) * v(1)**3 / 12 + (-4*k1_tane + gt*gs2) * v(1) * v(3)**2 /4 + &
-                  gt2 * (v(1)**2 * v(2) - 2 * v(1) * v(3) * v(4)) / 2 - (g_tot + gt2) * v(2) * v(3)**2 / 2) * e_factor**2
-  end if
-
+if (td == 1) then
+  call k_kick(0.5_rp)
+  call b1_flow(c_b * tan_e**2, ok);   if (.not. ok) return
+  call b2_flow(-c_b * sec_e**2)
+  call b3_flow(-2 * c_b * tan_e**2)
+  call k_kick(0.5_rp)
 else
-  dx  = (gt2 * v(1)**2 - gs2 * v(3)**2) * e_factor / 2
-  dpx = (gt2 * (v(3) * v(4) - v(1) * v(2)) + k1_tane * (v(1)**2 - v(3)**2) - gt * gt2 * (v(1)**2 + v(3)**2) / 2) * e_factor
-  dy  = -gt2 * v(1) * v(3) * e_factor
-  dpy = (fg_factor * v(3) + gt2 * v(1) * v(4) + (g_tot + gt2) * v(2) * v(3) + (gt * gs2 - 2 * k1_tane) * v(1) * v(3)) * e_factor
-  dz = e_factor**2 * 0.5_rp * (v(3)**2 * fg_factor &
-            + v(1)**3 * (4.0_rp * k1_tane - gt * gt2) / 6.0_rp + 0.5_rp * v(1)*v(3)**2 * (-4.0_rp * k1_tane + gt * gs2) &
-            - (v(1)**2*v(2) - 2.0_rp * v(1)*v(3)*v(4)) * gt2 + v(2)*v(3)**2 * gs2)
-
-  ! With backwards time tracking, to be correct, the equations for dx, etc. would need to be inverted. 
-  ! This would be extremely messy (would need to solve simultaneous quadratic equations).
-  ! So instead, the assumption is made that the changes are small enough so that a first order perturbation 
-  ! correction is accurate enough.
-  ! Note: matrices are always constructed using forward time tracking.
-  w = v
-  if (td == -1) then
-    w(1) = v(1) + td * dx
-    w(2) = v(2) + td * (dpx + gt * w(1))
-    w(3) = v(3) + td * dy
-    w(4) = v(4) + td * (dpy - gt * w(3))
-    w(5) = v(5) + td * dz
-
-    dx  = (gt2 * w(1)**2 - gs2 * w(3)**2) * e_factor / 2
-    dpx = (gt2 * (w(3) * w(4) - w(1) * w(2)) + k1_tane * (w(1)**2 - w(3)**2) - gt * gt2 * (w(1)**2 + w(3)**2) / 2) * e_factor
-    dy  = -gt2 * w(1) * w(3) * e_factor
-    dpy = (fg_factor * w(3) + gt2 * w(1) * w(4) + (g_tot + gt2) * w(2) * w(3) + (gt * gs2 - 2 * k1_tane) * w(1) * w(3)) * e_factor
-    dz = e_factor**2 * 0.5_rp * (w(3)**2 * fg_factor &
-              + w(1)**3 * (4.0_rp * k1_tane - gt * gt2) / 6.0_rp + 0.5_rp * w(1)*w(3)**2 * (-4.0_rp * k1_tane + gt * gs2) &
-              - (w(1)**2*w(2) - 2.0_rp * w(1)*w(3)*w(4)) * gt2 + w(2)*w(3)**2 * gs2)
-  endif
-
-  orb%vec(1) = v(1) + td * dx
-  orb%vec(2) = v(2) + td * (dpx + gt * w(1))
-  orb%vec(3) = v(3) + td * dy
-  orb%vec(4) = v(4) + td * (dpy - gt * w(3))
-  orb%vec(5) = v(5) + td * dz
-
-  if (logic_option(.false., make_matrix)) then
-    call mat_make_unit (kmat)
-    kmat(1,1) = 1 + gt2 * v(1) * e_factor
-    kmat(1,3) = -gs2 * v(3) * e_factor
-    kmat(2,1) = gt + (-gt2 * v(2) + 2 * k1_tane * v(1) - gt * gt2 * v(1)) * e_factor
-    kmat(2,2) = 1 - gt2 * v(1) * e_factor
-    kmat(2,3) = (gt2 * v(4) - 2 * k1_tane * v(3) - gt * gt2 * v(3)) * e_factor
-    kmat(2,4) = gt2 * v(3) * e_factor
-    kmat(3,1) = -gt2 * v(3) * e_factor
-    kmat(3,3) = 1 -  gt2 * v(1) * e_factor
-    kmat(4,1) = (gt2 * v(4) + (gt * gs2 - 2 * k1_tane) * v(3)) * e_factor
-    kmat(4,2) = (g_tot + gt2) * v(3) * e_factor
-    kmat(4,3) = -gt + (fg_factor + (g_tot + gt2) * v(2) + (gt * gs2 - 2 * k1_tane) * v(1)) * e_factor
-    kmat(4,4) = 1 + gt2 * v(1) * e_factor
-    kmat(5,6) = (fg_factor * v(3)**2 / 2 + (4*k1_tane - gt*gt2) * v(1)**3 / 12 + (-4*k1_tane + gt*gs2) * v(1) * v(3)**2 /4 + &
-                  gt2 * (-v(1)**2 * v(2) + 2 * v(1) * v(3) * v(4)) / 2 + (g_tot + gt2) * v(2) * v(3)**2 / 2) * e_factor**2
-  end if
+  call k_kick(-0.5_rp)
+  call b3_flow(2 * c_b * tan_e**2)
+  call b2_flow(c_b * sec_e**2)
+  call b1_flow(-c_b * tan_e**2, ok);  if (.not. ok) return
+  call k_kick(-0.5_rp)
 endif
 
-!
+orb%vec = v
 
-if (logic_option(.false., make_matrix)) then
-  kmat(1,6) = -dx  * e_factor
-  kmat(2,6) = -dpx * e_factor
-  kmat(3,6) = -dy  * e_factor
-  kmat(4,6) = -dpy * e_factor
-  ! The m(5,x) terms follow from the symplectic condition.
-  kmat(5,1) = -kmat(2,6)*kmat(1,1) + kmat(1,6)*kmat(2,1) - kmat(4,6)*kmat(3,1) + kmat(3,6)*kmat(4,1)
-  kmat(5,2) = -kmat(2,6)*kmat(1,2) + kmat(1,6)*kmat(2,2) - kmat(4,6)*kmat(3,2) + kmat(3,6)*kmat(4,2)
-  kmat(5,3) = -kmat(2,6)*kmat(1,3) + kmat(1,6)*kmat(2,3) - kmat(4,6)*kmat(3,3) + kmat(3,6)*kmat(4,3)
-  kmat(5,4) = -kmat(2,6)*kmat(1,4) + kmat(1,6)*kmat(2,4) - kmat(4,6)*kmat(3,4) + kmat(3,6)*kmat(4,4)
-  if (td == -1) call mat_inverse(kmat, kmat)
-  mat6 = matmul (kmat, mat6)
+!-------------------------------------------------------------------------
+contains
+
+! Apply the factor exp(:a*K:) to v and its Jacobian to mat6.
+! Jacobian: Unit matrix except for rows 2, 4, and 5.
+
+subroutine k_kick(a)
+
+real(rp) a, x, y, q, qx, qy, m21, m23, m26, m41, m43, m46, m51, m53, m56
+
+x = v(1); y = v(3)
+q  = c_y2 * y**2 + c_x3 * x**3 + c_xy2 * x * y**2
+qx = 3 * c_x3 * x**2 + c_xy2 * y**2
+qy = 2 * c_y2 * y + 2 * c_xy2 * x * y
+
+v(2) = v(2) + a * (f * x + qx / rel_p)
+v(4) = v(4) + a * (-f * y + qy / rel_p)
+v(5) = v(5) + a * q / rel_p**2
+
+if (.not. make_mat) return
+m21 = a * (f + 6 * c_x3 * x / rel_p)
+m23 = a * 2 * c_xy2 * y / rel_p
+m26 = -a * qx / rel_p**2
+m41 = a * 2 * c_xy2 * y / rel_p
+m43 = a * (-f + (2 * c_y2 + 2 * c_xy2 * x) / rel_p)
+m46 = -a * qy / rel_p**2
+m51 = a * qx / rel_p**2
+m53 = a * qy / rel_p**2
+m56 = -2 * a * q / rel_p**3
+
+! Rows 1, 3, and 6 are not modified so the update order does not matter.
+mat6(2,:) = mat6(2,:) + m21 * mat6(1,:) + m23 * mat6(3,:) + m26 * mat6(6,:)
+mat6(4,:) = mat6(4,:) + m41 * mat6(1,:) + m43 * mat6(3,:) + m46 * mat6(6,:)
+mat6(5,:) = mat6(5,:) + m51 * mat6(1,:) + m53 * mat6(3,:) + m56 * mat6(6,:)
+
+end subroutine k_kick
+
+!-------------------------------------------------------------------------
+! Apply the factor exp(:c * x^2 * px / (1 + pz):) to v and its Jacobian to mat6.
+! Jacobian: Unit matrix except for rows 1, 2, and 5.
+! ok is False and the particle is marked lost if the flow does not exist.
+
+subroutine b1_flow(c, ok)
+
+real(rp) c, b, u, x, px, m11, m16, m21, m22, m26, m51, m52, m56, r1(6), r2(6)
+logical ok
+
+b = c / rel_p
+x = v(1); px = v(2)
+u = 1 + b * x
+ok = (u > 0)
+if (.not. ok) then
+  orb%state = lost$
+  if (make_mat) mat6 = mat6_save
+  return
 endif
+
+v(1) = x / u
+v(2) = px * u**2
+v(5) = v(5) + b * x**2 * px / rel_p
+
+if (.not. make_mat) return
+m11 = 1 / u**2
+m16 = b * x**2 / (rel_p * u**2)
+m21 = 2 * b * px * u
+m22 = u**2
+m26 = -2 * b * x * px * u / rel_p
+m51 = 2 * b * x * px / rel_p
+m52 = b * x**2 / rel_p
+m56 = -2 * b * x**2 * px / rel_p**2
+
+r1 = mat6(1,:)
+r2 = mat6(2,:)
+mat6(1,:) = m11 * r1 + m16 * mat6(6,:)
+mat6(2,:) = m21 * r1 + m22 * r2 + m26 * mat6(6,:)
+mat6(5,:) = mat6(5,:) + m51 * r1 + m52 * r2 + m56 * mat6(6,:)
+
+end subroutine b1_flow
+
+!-------------------------------------------------------------------------
+! Apply the factor exp(:c * y^2 * px / (1 + pz):) to v and its Jacobian to mat6.
+! Jacobian: Unit matrix except for rows 1, 4, and 5.
+
+subroutine b2_flow(c)
+
+real(rp) c, b, y, px, m13, m16, m42, m43, m46, m52, m53, m56
+
+b = c / rel_p
+y = v(3); px = v(2)
+
+v(1) = v(1) - b * y**2
+v(4) = v(4) + 2 * b * y * px
+v(5) = v(5) + b * y**2 * px / rel_p
+
+if (.not. make_mat) return
+m13 = -2 * b * y
+m16 = b * y**2 / rel_p
+m42 = 2 * b * y
+m43 = 2 * b * px
+m46 = -2 * b * y * px / rel_p
+m52 = b * y**2 / rel_p
+m53 = 2 * b * y * px / rel_p
+m56 = -2 * b * y**2 * px / rel_p**2
+
+! Rows 2, 3, and 6 are not modified so the update order does not matter.
+mat6(1,:) = mat6(1,:) + m13 * mat6(3,:) + m16 * mat6(6,:)
+mat6(4,:) = mat6(4,:) + m42 * mat6(2,:) + m43 * mat6(3,:) + m46 * mat6(6,:)
+mat6(5,:) = mat6(5,:) + m52 * mat6(2,:) + m53 * mat6(3,:) + m56 * mat6(6,:)
+
+end subroutine b2_flow
+
+!-------------------------------------------------------------------------
+! Apply the factor exp(:c * x * y * py / (1 + pz):) to v and its Jacobian to mat6.
+! Jacobian: Unit matrix except for rows 2, 3, 4, and 5.
+
+subroutine b3_flow(c)
+
+real(rp) c, b, ex, x, y, py, r3(6), r4(6)
+real(rp) m23, m24, m26, m31, m33, m36, m41, m44, m46, m51, m53, m54, m56
+
+b = c / rel_p
+x = v(1); y = v(3); py = v(4)
+ex = exp(-b * x)
+
+v(2) = v(2) + b * y * py
+v(3) = y * ex
+v(4) = py / ex
+v(5) = v(5) + b * x * y * py / rel_p
+
+if (.not. make_mat) return
+m23 = b * py
+m24 = b * y
+m26 = -b * y * py / rel_p
+m31 = -b * y * ex
+m33 = ex
+m36 = b * x * y * ex / rel_p
+m41 = b * py / ex
+m44 = 1 / ex
+m46 = -b * x * py / (rel_p * ex)
+m51 = b * y * py / rel_p
+m53 = b * x * py / rel_p
+m54 = b * x * y / rel_p
+m56 = -2 * b * x * y * py / rel_p**2
+
+r3 = mat6(3,:)
+r4 = mat6(4,:)
+mat6(2,:) = mat6(2,:) + m23 * r3 + m24 * r4 + m26 * mat6(6,:)
+mat6(3,:) = m31 * mat6(1,:) + m33 * r3 + m36 * mat6(6,:)
+mat6(4,:) = m41 * mat6(1,:) + m44 * r4 + m46 * mat6(6,:)
+mat6(5,:) = mat6(5,:) + m51 * mat6(1,:) + m53 * r3 + m54 * r4 + m56 * mat6(6,:)
+
+end subroutine b3_flow
 
 end subroutine hwang_bend_edge_kick
 
@@ -783,7 +849,7 @@ do n = 1, n_max
     bp = ele%value(k1$)
   case (sextupole$)
     ap = 0
-    bp = ele%value(k2$)
+    bp = 0.5_rp * ele%value(k2$)   ! Field coef of (x+iy)^2 is K2/2
     if (n /= 2) cycle
   end select
 
@@ -1266,7 +1332,9 @@ if (logic_option(.false., make_matrix)) then
 
   d33_dx2 = -time_fac*dpz_dx2/pz**2
   d33_dx4 = -time_fac*dpz_dx4/pz**2
-  d33_dx5 = -time_fac*dpz_dx5/pz**2-dtime_fac_dx5/pz
+  ! d(3,3) = time_fac/pz, so d/dx5 = -time_fac*dpz_dx5/pz**2 + dtime_fac_dx5/pz.
+  ! The sign of the last term was previously wrong (bug fix).
+  d33_dx5 = -time_fac*dpz_dx5/pz**2+dtime_fac_dx5/pz
 
   factor1 = b*fint*hgap
   factor2 = 1+yp**2
@@ -1446,8 +1514,499 @@ end subroutine ptc_rot_xz
 !+
 ! Subroutine exact_bend_edge_kick (ele, param, particle_at, orb, mat6, make_matrix)
 !
-! Subroutine to track through the edge field of an sbend.
-! Uses routines adapted from PTC
+! Subroutine to track through the hard edge field of an sbend.
+!
+! This is the Bmad-coordinate implementation: it tracks directly in Bmad phase
+! space (no PTC coordinate conversion) using the bmad_wedger and
+! bmad_fringe_dipoler helper routines. It reproduces the results of the
+! reference routine exact_bend_edge_kick_ptc. See the Bmad manual section
+! "Exact Dipole Hard Edge Fringe Map" for the formulas, and the note
+! bmad/doc/notes/exact-bend-edge-bmad-coords.tex for the full derivation.
+!
+! Input:
+!   ele         -- ele_struct: SBend element.
+!   param       -- lat_param_struct:
+!   particle_at -- Integer: first_track_edge$, or second_track_edge$.
+!   orb         -- Coord_struct: Starting coords.
+!   mat6(6,6)   -- Real(rp), optional: Transfer matrix up to the edge.
+!   make_matrix -- logical, optional: Propagate the transfer matrix? Default is False.
+!
+! Output:
+!   orb        -- Coord_struct: Coords after tracking.
+!   mat6(6,6)  -- Real(rp), optional: Transfer matrix through the edge.
+!-
+
+subroutine exact_bend_edge_kick (ele, param, particle_at, orb, mat6, make_matrix)
+
+implicit none
+
+type (coord_struct) :: orb
+type (ele_struct) :: ele
+type (lat_param_struct) param
+
+real(rp), optional :: mat6(6,6)
+real(rp) :: mat6_int(6,6), vec(6)
+real(rp) :: beta0, g_tot, edge_angle, hgap, fint, z0, ee, beta
+
+integer :: particle_at
+
+logical err_flag, matrix
+logical, optional :: make_matrix
+character(*), parameter :: r_name = 'exact_bend_edge_kick'
+
+!
+
+matrix = logic_option(.false., make_matrix)
+
+beta0 = ele%value(p0c$) / ele%value(e_tot$)
+if (ele%is_on) then
+  g_tot = ele%value(g$) + ele%value(dg$)
+else
+  g_tot = 0
+endif
+
+if (physical_ele_end(particle_at, orb, ele%orientation) == entrance_end$) then
+  edge_angle = orb%time_dir * ele%value(e1$)
+  fint = ele%value(fint$)
+  hgap = ele%value(hgap$)
+else
+  edge_angle = orb%time_dir * ele%value(e2$)
+  fint = ele%value(fintx$)
+  hgap = ele%value(hgapx$)
+endif
+
+vec = orb%vec
+z0 = vec(5)
+
+if (particle_at == first_track_edge$) then
+  ! Drift forward
+  call bmad_wedger (edge_angle, 0.0_rp, beta0, vec, err_flag, mat6_int, make_matrix)
+  if (err_flag) then; orb%state = lost_pz$; return; endif
+  if (matrix) mat6 = matmul(mat6_int, mat6)
+
+  ! Edge kick
+  call bmad_fringe_dipoler (vec, g_tot, beta0, orb%time_dir*fint, hgap, particle_at, err_flag, mat6_int, make_matrix)
+  if (err_flag) then; orb%state = lost_pz$; return; endif
+  if (matrix) mat6 = matmul(mat6_int, mat6)
+
+  ! Backtrack
+  call bmad_wedger (-edge_angle, g_tot, beta0, vec, err_flag, mat6_int, make_matrix)
+  if (err_flag) then; orb%state = lost_pz$; return; endif
+  if (matrix) mat6 = matmul(mat6_int, mat6)
+
+else if (particle_at == second_track_edge$) then
+  ! Backtrack
+  call bmad_wedger (-edge_angle, g_tot, beta0, vec, err_flag, mat6_int, make_matrix)
+  if (err_flag) then; orb%state = lost_pz$; return; endif
+  if (matrix) mat6 = matmul(mat6_int, mat6)
+
+  ! Edge kick
+  call bmad_fringe_dipoler (vec, g_tot, beta0, orb%time_dir*fint, hgap, particle_at, err_flag, mat6_int, make_matrix)
+  if (err_flag) then; orb%state = lost_pz$; return; endif
+  if (matrix) mat6 = matmul(mat6_int, mat6)
+
+  ! Drift forward
+  call bmad_wedger (edge_angle, 0.0_rp, beta0, vec, err_flag, mat6_int, make_matrix)
+  if (err_flag) then; orb%state = lost_pz$; return; endif
+  if (matrix) mat6 = matmul(mat6_int, mat6)
+
+else
+  if (global_com%exit_on_error) call err_exit
+  return
+endif
+
+! Update orbit. The particle velocity beta is constant through the edge (static
+! magnetic field => energy conserved), and z = -beta*c*(t - t0), so the
+! change in arrival time follows from the net change in z.
+
+ee = sqrt((1 + vec(6))**2 + 1/beta0**2 - 1)
+beta = (1 + vec(6)) / ee
+orb%t = orb%t - (vec(5) - z0) / (beta * c_light)
+orb%vec = vec
+
+end subroutine exact_bend_edge_kick
+
+!-------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------
+!+
+! private subroutine bmad_wedger (a, g_tot, beta0, vec, err_flag, mat6, make_matrix)
+!
+! Bmad-coordinate version of ptc_wedger: transport through a wedge of bend field.
+! Tracks the arc through a wedge of curvature b1 = g_tot from the plane
+! perpendicular to the trajectory to the pole face tilted by angle a. If
+! g_tot = 0 this reduces to the field-free frame rotation bmad_rot_xz.
+!
+! Input:
+!   a           -- real(rp): wedge angle (rad).
+!   g_tot       -- real(rp): reference bending curvature.
+!   beta0       -- real(rp): reference relativistic beta.
+!   vec(6)      -- real(rp): Bmad phase space coordinates.
+!   make_matrix -- logical, optional: Propagate transfer matrix? Default is False.
+!
+! Output:
+!   vec(6)      -- real(rp): Bmad phase space coordinates.
+!   err_flag    -- logical: Set true if there is a problem.
+!   mat6(6,6)   -- real(rp), optional: Transfer matrix of the wedge map.
+!-
+
+subroutine bmad_wedger (a, g_tot, beta0, vec, err_flag, mat6, make_matrix)
+
+implicit none
+
+real(rp) :: a, g_tot, beta0, vec(6)
+real(rp), optional :: mat6(6,6)
+real(rp) :: b1, x, px, py, delta, pp, ps, pt, ca, sa, s2a, s2, pxn, psn, den, num, L
+real(rp) :: dps_px, dps_py, dps_de, dpt_py, dpt_de
+real(rp) :: dpxn_x, dpxn_px, dpxn_py, dpxn_de
+real(rp) :: dpsn_x, dpsn_px, dpsn_py, dpsn_de
+real(rp) :: dden_x, dden_px, dden_py, dden_de
+real(rp) :: dnum_x, dnum_px, dnum_py, dnum_de
+real(rp) :: sain, sbin, dApx, dApy, dAde, dBx, dBpx, dBpy, dBde
+real(rp) :: dL_x, dL_px, dL_py, dL_de
+
+logical err_flag
+logical, optional :: make_matrix
+character(*), parameter :: r_name = 'bmad_wedger'
+
+!
+
+err_flag = .true.
+b1 = g_tot
+
+if (b1 == 0) then
+  call bmad_rot_xz (a, beta0, vec, err_flag, mat6, make_matrix)
+  return
+endif
+
+x = vec(1); px = vec(2); py = vec(4); delta = vec(6)
+pp = 1 + delta
+ps = pp**2 - px**2 - py**2
+if (ps <= 0) return
+ps = sqrt(ps)
+pt = pp**2 - py**2
+if (pt < 1e-10) return
+pt = sqrt(pt)
+ca = cos(a); sa = sin(a); s2a = sin(2.0_rp*a); s2 = sa**2
+
+pxn = px*ca + (ps - b1*x)*sa
+psn = pt**2 - pxn**2
+if (psn < 1e-10) return
+psn = sqrt(psn)
+den = psn + ps*ca - px*sa
+num = x*px*s2a + s2*(2*x*ps - b1*x**2)
+L = (a + asin(px/pt) - asin(pxn/pt)) / b1
+
+if (logic_option(.false., make_matrix)) then
+  dps_px = -px/ps;  dps_py = -py/ps;  dps_de = pp/ps
+  dpt_py = -py/pt;  dpt_de = pp/pt
+  dpxn_x = -b1*sa;  dpxn_px = ca + dps_px*sa;  dpxn_py = dps_py*sa;  dpxn_de = dps_de*sa
+  dpsn_x  = (-pxn*dpxn_x)  / psn
+  dpsn_px = (-pxn*dpxn_px) / psn
+  dpsn_py = (pt*dpt_py - pxn*dpxn_py) / psn
+  dpsn_de = (pt*dpt_de - pxn*dpxn_de) / psn
+  dden_x  = dpsn_x
+  dden_px = dpsn_px + dps_px*ca - sa
+  dden_py = dpsn_py + dps_py*ca
+  dden_de = dpsn_de + dps_de*ca
+  dnum_x  = px*s2a + s2*(2*ps - 2*b1*x)
+  dnum_px = x*s2a + s2*2*x*dps_px
+  dnum_py = s2*2*x*dps_py
+  dnum_de = s2*2*x*dps_de
+  sain = sqrt(1 - (px/pt)**2)
+  sbin = sqrt(1 - (pxn/pt)**2)
+  dApx = 1/pt
+  dApy = -px*dpt_py/pt**2
+  dAde = -px*dpt_de/pt**2
+  dBx  = dpxn_x/pt
+  dBpx = dpxn_px/pt
+  dBpy = (dpxn_py*pt - pxn*dpt_py)/pt**2
+  dBde = (dpxn_de*pt - pxn*dpt_de)/pt**2
+  dL_x  = (-dBx/sbin) / b1
+  dL_px = (dApx/sain - dBpx/sbin) / b1
+  dL_py = (dApy/sain - dBpy/sbin) / b1
+  dL_de = (dAde/sain - dBde/sbin) / b1
+
+  call mat_make_unit(mat6)
+  mat6(1,1) = ca + (dnum_x*den - num*dden_x)/den**2
+  mat6(1,2) = (dnum_px*den - num*dden_px)/den**2
+  mat6(1,4) = (dnum_py*den - num*dden_py)/den**2
+  mat6(1,6) = (dnum_de*den - num*dden_de)/den**2
+  mat6(2,1) = dpxn_x
+  mat6(2,2) = dpxn_px
+  mat6(2,4) = dpxn_py
+  mat6(2,6) = dpxn_de
+  mat6(3,1) = py*dL_x
+  mat6(3,2) = py*dL_px
+  mat6(3,4) = L + py*dL_py
+  mat6(3,6) = py*dL_de
+  mat6(5,1) = -pp*dL_x
+  mat6(5,2) = -pp*dL_px
+  mat6(5,4) = -pp*dL_py
+  mat6(5,6) = -L - pp*dL_de
+endif
+
+vec(1) = x*ca + num/den
+vec(2) = pxn
+vec(3) = vec(3) + py*L
+vec(5) = vec(5) - pp*L
+err_flag = .false.
+
+end subroutine bmad_wedger
+
+!-------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------
+!+
+! private subroutine bmad_rot_xz (a, beta0, vec, err_flag, mat6, make_matrix)
+!
+! Bmad-coordinate version of ptc_rot_xz: rotation of the local reference frame
+! about the y axis by angle a (field-free wedge).
+!
+! Input:
+!   a           -- real(rp): rotation angle (rad).
+!   beta0       -- real(rp): reference relativistic beta.
+!   vec(6)      -- real(rp): Bmad phase space coordinates.
+!   make_matrix -- logical, optional: Make the matrix? Default is False.
+!
+! Output:
+!   vec(6)      -- real(rp): Bmad phase space coordinates.
+!   err_flag    -- logical: Set true if there is a problem.
+!   mat6(6,6)   -- real(rp), optional: Transfer matrix of the rotation map.
+!-
+
+subroutine bmad_rot_xz (a, beta0, vec, err_flag, mat6, make_matrix)
+
+implicit none
+
+real(rp) :: a, beta0, vec(6)
+real(rp), optional :: mat6(6,6)
+real(rp) :: x, px, py, delta, pp, ps, ca, sa, den, L
+real(rp) :: dps_px, dps_py, dps_de, dd_px, dd_py, dd_de
+real(rp) :: dL_x, dL_px, dL_py, dL_de
+
+logical err_flag
+logical, optional :: make_matrix
+character(*), parameter :: r_name = 'bmad_rot_xz'
+
+!
+
+err_flag = .true.
+x = vec(1); px = vec(2); py = vec(4); delta = vec(6)
+pp = 1 + delta
+ps = pp**2 - px**2 - py**2
+if (ps <= 0) return
+ps = sqrt(ps)
+ca = cos(a); sa = sin(a)
+den = ps*ca - px*sa
+L = x*sa/den
+
+if (logic_option(.false., make_matrix)) then
+  dps_px = -px/ps;  dps_py = -py/ps;  dps_de = pp/ps
+  dd_px = dps_px*ca - sa;  dd_py = dps_py*ca;  dd_de = dps_de*ca
+  dL_x = sa/den
+  dL_px = -x*sa*dd_px/den**2
+  dL_py = -x*sa*dd_py/den**2
+  dL_de = -x*sa*dd_de/den**2
+
+  call mat_make_unit(mat6)
+  mat6(1,1) = ps/den
+  mat6(1,2) = x*(dps_px*den - ps*dd_px)/den**2
+  mat6(1,4) = x*(dps_py*den - ps*dd_py)/den**2
+  mat6(1,6) = x*(dps_de*den - ps*dd_de)/den**2
+  mat6(2,2) = ca + dps_px*sa
+  mat6(2,4) = dps_py*sa
+  mat6(2,6) = dps_de*sa
+  mat6(3,1) = py*dL_x
+  mat6(3,2) = py*dL_px
+  mat6(3,4) = L + py*dL_py
+  mat6(3,6) = py*dL_de
+  mat6(5,1) = -pp*dL_x
+  mat6(5,2) = -pp*dL_px
+  mat6(5,4) = -pp*dL_py
+  mat6(5,6) = -L - pp*dL_de
+endif
+
+vec(1) = x*ps/den
+vec(2) = px*ca + ps*sa
+vec(3) = vec(3) + py*L
+vec(5) = vec(5) - pp*L
+err_flag = .false.
+
+end subroutine bmad_rot_xz
+
+!-------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------
+!+
+! private subroutine bmad_fringe_dipoler (vec, g_tot, beta0, fint, hgap, particle_at, err_flag, mat6, make_matrix)
+!
+! Bmad-coordinate version of ptc_fringe_dipoler: the exact hard edge dipole
+! fringe impulse.
+!
+! Input:
+!   vec(6)      -- real(rp): Bmad phase space coordinates.
+!   g_tot       -- real(rp): reference bending curvature.
+!   beta0       -- real(rp): reference relativistic beta.
+!   fint        -- real(rp): field integral for pole face.
+!   hgap        -- real(rp): gap height at pole face (m). Only fint*hgap is used.
+!   particle_at -- integer: first_track_edge$, or second_track_edge$.
+!   make_matrix -- logical, optional: Make the matrix? Default is False.
+!
+! Output:
+!   vec(6)      -- real(rp): Bmad phase space coordinates.
+!   err_flag    -- logical: Set true if there is a problem.
+!   mat6(6,6)   -- real(rp), optional: Transfer matrix of the fringe map.
+!-
+
+subroutine bmad_fringe_dipoler (vec, g_tot, beta0, fint, hgap, particle_at, err_flag, mat6, make_matrix)
+
+implicit none
+
+real(rp) :: vec(6), g_tot, beta0, fint, hgap
+real(rp), optional :: mat6(6,6)
+real(rp) :: b, x, px, y, py, z, delta, pp, ee, beta, dbeta_de, ps, xp, yp, kap, fac2
+real(rp) :: d(3,3), fi(3), fi0, fi0t, co1, co2
+real(rp) :: bb1, bb2, bb3, ynew, sq, f2, m33, dtau
+real(rp) :: dps(3), dtf(3), dxp(3), dyp(3)
+real(rp) :: d11(3), d21(3), d31(3), d22(3), d32(3), d13(3), d23(3), d33(3)
+real(rp) :: dco2(3), dco1(3), dfi0(3), dfi1(3), dfi2(3), dfi3(3), dfi0t(3)
+real(rp) :: yc(3), tauc(3)
+
+integer :: particle_at, k
+logical err_flag
+logical, optional :: make_matrix
+character(*), parameter :: r_name = 'bmad_fringe_dipoler'
+
+!
+
+err_flag = .true.
+
+if (particle_at == second_track_edge$) then
+  b = -g_tot
+else if (particle_at == first_track_edge$) then
+  b = g_tot
+else
+  call out_io (s_fatal$, r_name, 'INVALID PARTICLE_AT')
+  if (global_com%exit_on_error) call err_exit
+  return
+endif
+
+x = vec(1); px = vec(2); y = vec(3); py = vec(4); z = vec(5); delta = vec(6)
+pp = 1 + delta
+ps = pp**2 - px**2 - py**2
+if (ps <= 0) return
+ps = sqrt(ps)
+ee = sqrt(pp**2 + 1/beta0**2 - 1)           ! Normalized total energy (PTC time_fac)
+beta = pp / ee
+xp = px/ps; yp = py/ps
+kap = b*fint*hgap
+fac2 = 1 + yp**2
+
+d(1,1) = (1+xp**2)/ps;  d(2,1) = xp*yp/ps;      d(3,1) = -xp
+d(1,2) = xp*yp/ps;      d(2,2) = fac2/ps;       d(3,2) = -yp
+d(1,3) = -ee*xp/ps**2;  d(2,3) = -ee*yp/ps**2;  d(3,3) = ee/ps
+
+fi0 = atan(xp/fac2) - 2*kap*(1 + xp**2*(2+yp**2))*ps
+co2 = b/cos(fi0)**2
+co1 = co2/(1 + (xp/fac2)**2)
+fi(1) = co1/fac2 - 4*kap*co2*xp*(2+yp**2)*ps
+fi(2) = -2*co1*xp*yp/fac2**2 - 4*kap*co2*xp**2*yp*ps
+fi(3) = -2*kap*co2*(1 + xp**2*(2+yp**2))
+fi0t = b*tan(fi0)
+
+bb2 = fi(1)*d(1,2) + fi(2)*d(2,2) + fi(3)*d(3,2)
+sq = 1 - 2*bb2*y
+if (sq < 0) return
+sq = sqrt(sq)
+ynew = 2*y/(1 + sq)
+bb1 = fi(1)*d(1,1) + fi(2)*d(2,1) + fi(3)*d(3,1)
+bb3 = fi(1)*d(1,3) + fi(2)*d(2,3) + fi(3)*d(3,3)
+
+if (logic_option(.false., make_matrix)) then
+  dbeta_de = (1/beta0**2 - 1)/ee**3
+  f2 = (1 + sq)**2
+  m33 = 2/(1 + sq) + 2*y*bb2/(sq*f2)          ! d(ynew)/dy
+  ! Seeds for the three active columns: px (k=1), py (k=2), delta (k=3).
+  dps = [-px/ps, -py/ps, pp/ps]
+  dtf = [0.0_rp, 0.0_rp, pp/ee]
+  dxp = [1/ps - px*dps(1)/ps**2, -px*dps(2)/ps**2, -px*dps(3)/ps**2]
+  dyp = [-py*dps(1)/ps**2, 1/ps - py*dps(2)/ps**2, -py*dps(3)/ps**2]
+  do k = 1, 3
+    d11(k) = 2*xp*dxp(k)/ps - (1+xp**2)*dps(k)/ps**2
+    d21(k) = xp*dyp(k)/ps + yp*dxp(k)/ps - xp*yp*dps(k)/ps**2
+    d31(k) = -dxp(k)
+    d22(k) = 2*yp*dyp(k)/ps - fac2*dps(k)/ps**2
+    d32(k) = -dyp(k)
+    d13(k) = 2*ee*xp*dps(k)/ps**3 - ee*dxp(k)/ps**2 - xp*dtf(k)/ps**2
+    d23(k) = 2*ee*yp*dps(k)/ps**3 - ee*dyp(k)/ps**2 - yp*dtf(k)/ps**2
+    d33(k) = -ee*dps(k)/ps**2 + dtf(k)/ps
+    dfi0(k) = -2*kap*(1+xp**2*(2+yp**2))*dps(k) &
+              - 2*kap*ps*(2*xp*(2+yp**2)*dxp(k) + 2*xp**2*yp*dyp(k)) &
+              + (dxp(k)/fac2 - 2*xp*yp*dyp(k)/fac2**2)/(1 + (xp/fac2)**2)
+    dco2(k) = 2*b*tan(fi0)*dfi0(k)/cos(fi0)**2
+    dco1(k) = dco2(k)/(1 + (xp/fac2)**2) &
+              - co2*(2*xp*dxp(k)/fac2**2 - 4*xp**2*yp*dyp(k)/fac2**3)/(1 + (xp/fac2)**2)**2
+    dfi1(k) = -4*kap*ps*xp*(2+yp**2)*dco2(k) - 4*kap*co2*xp*(2+yp**2)*dps(k) &
+              - 4*kap*co2*ps*(2+yp**2)*dxp(k) - 8*kap*co2*ps*xp*yp*dyp(k) &
+              + dco1(k)/fac2 - 2*co1*yp*dyp(k)/fac2**2
+    dfi2(k) = -4*kap*ps*xp**2*yp*dco2(k) - 4*kap*co2*xp**2*yp*dps(k) &
+              - 8*kap*co2*ps*xp*yp*dxp(k) - 4*kap*co2*ps*xp**2*dyp(k) &
+              - 2*xp*yp*dco1(k)/fac2**2 - 2*co1*yp*dxp(k)/fac2**2 &
+              + 8*co1*xp*yp**2*dyp(k)/fac2**3 - 2*co1*xp*dyp(k)/fac2**2
+    dfi3(k) = -2*kap*(1+xp**2*(2+yp**2))*dco2(k) &
+              - 2*co2*kap*(2*xp*(2+yp**2)*dxp(k) + 2*xp**2*yp*dyp(k))
+    dfi0t(k) = b*dfi0(k)/cos(fi0)**2
+    yc(k) = 2*y**2*(fi(1)*d21(k) + fi(2)*d22(k) + fi(3)*d32(k) + &
+                    d(1,2)*dfi1(k) + d(2,2)*dfi2(k) + d(3,2)*dfi3(k)) / (sq*f2)
+    tauc(k) = -ynew*bb3*yc(k) - 0.5_rp*ynew**2 * &
+              (fi(1)*d13(k) + fi(2)*d23(k) + fi(3)*d33(k) + &
+               d(1,3)*dfi1(k) + d(2,3)*dfi2(k) + d(3,3)*dfi3(k))
+  enddo
+  dtau = -0.5_rp*bb3*ynew**2
+
+  call mat_make_unit(mat6)
+  ! Column map: px -> 2, py -> 4, delta -> 6.
+  ! Row 3 (y): ynew
+  mat6(3,2) = yc(1);  mat6(3,4) = yc(2);  mat6(3,6) = yc(3);  mat6(3,3) = m33
+  ! Row 4 (py): pynew = py - fi0t*ynew
+  mat6(4,2) = -fi0t*yc(1) - ynew*dfi0t(1)
+  mat6(4,4) = 1 - fi0t*yc(2) - ynew*dfi0t(2)
+  mat6(4,6) = -fi0t*yc(3) - ynew*dfi0t(3)
+  mat6(4,3) = -fi0t*m33
+  ! Row 1 (x): xnew = x + bb1*ynew^2/2
+  mat6(1,2) = ynew*bb1*yc(1) + 0.5_rp*ynew**2 * &
+              (fi(1)*d11(1)+fi(2)*d21(1)+fi(3)*d31(1)+d(1,1)*dfi1(1)+d(2,1)*dfi2(1)+d(3,1)*dfi3(1))
+  mat6(1,4) = ynew*bb1*yc(2) + 0.5_rp*ynew**2 * &
+              (fi(1)*d11(2)+fi(2)*d21(2)+fi(3)*d31(2)+d(1,1)*dfi1(2)+d(2,1)*dfi2(2)+d(3,1)*dfi3(2))
+  mat6(1,6) = ynew*bb1*yc(3) + 0.5_rp*ynew**2 * &
+              (fi(1)*d11(3)+fi(2)*d21(3)+fi(3)*d31(3)+d(1,1)*dfi1(3)+d(2,1)*dfi2(3)+d(3,1)*dfi3(3))
+  mat6(1,3) = ynew*bb1*m33
+  ! Row 5 (z): znew = z - beta*dtau  (with beta = beta(delta))
+  mat6(5,2) = -beta*tauc(1)
+  mat6(5,4) = -beta*tauc(2)
+  mat6(5,3) = beta*ynew*bb3*m33
+  mat6(5,6) = -dbeta_de*dtau - beta*tauc(3)
+endif
+
+vec(1) = x + 0.5_rp*bb1*ynew**2
+vec(3) = ynew
+vec(4) = py - fi0t*ynew
+vec(5) = z + 0.5_rp*beta*bb3*ynew**2
+err_flag = .false.
+
+end subroutine bmad_fringe_dipoler
+
+!-------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------
+!+
+! Subroutine exact_bend_edge_kick_ptc (ele, param, particle_at, orb, mat6, make_matrix)
+!
+! Reference implementation of exact_bend_edge_kick that works in PTC phase-space
+! coordinates (converts Bmad -> PTC, tracks, converts back). Kept for regression
+! testing and benchmarking against the Bmad-coordinate exact_bend_edge_kick.
+! Uses routines adapted from PTC.
 !
 ! Input:
 !   ele         -- ele_struct: SBend element.
@@ -1462,7 +2021,7 @@ end subroutine ptc_rot_xz
 !   mat6       -- Real(rp), optional: Transfer matrix through the edge.
 !-
 
-subroutine exact_bend_edge_kick (ele, param, particle_at, orb, mat6, make_matrix)
+subroutine exact_bend_edge_kick_ptc (ele, param, particle_at, orb, mat6, make_matrix)
 
 use ptc_interface_mod
 
@@ -1683,6 +2242,6 @@ vec_bmad = vec_temp
 
 end subroutine vec_ptc_to_bmad 
 
-end subroutine exact_bend_edge_kick
+end subroutine exact_bend_edge_kick_ptc
 
 end module

@@ -1466,7 +1466,7 @@ end type
 type (z_taylor_raw_struct) :: zt_raw(n_sr_z_taylor_term$)
 
 real(rp) f, esum, val, dzt
-real(rp), allocatable :: table(:,:), gauss(:), fk(:)
+real(rp), allocatable :: table(:,:), gauss(:), w_half(:), fk(:)
 integer i, j, k, it, itrans, ilong, iz, ipt, ix_word, n0, n1, nn, nt, ns
 integer n0t, n1t, nnt, ntt
 logical zt_seen(n_sr_z_taylor_term$)
@@ -1726,40 +1726,40 @@ if (allocated(srz%w)) then
     srz%smoothing_sigma = c_light * srz%smoothing_sigma
   endif
 
+  ! Fundamental theorem of beam loading: for a causal wake (W(z) = 0 for z > 0,
+  ! W(z) finite for z <= 0), a source particle samples only half of its own
+  ! induced wake at z = 0. Treating the step at z = 0 symmetrically gives
+  ! W(0) = (W(0-) + W(0+))/2 = W(0-)/2,  since W(0+) = 0.
+  ! Halving the z=0 entry of the convolution kernel ensures that the self-bin
+  ! contribution from the FFT convolution matches the pseudomode sr
+  ! longitudinal wake. This must be done before any smoothing: away from the
+  ! table ends smoothing preserves the sum of the kernel, so smoothing the
+  ! unhalved table would keep the full W(0-)*dz self-bin weight.
+
+  w_half = srz%w
+  w_half(nn+1) = 0.5_rp * w_half(nn+1)
+
   f = srz%smoothing_sigma / srz%dz
   ns = nint(3.0_rp * f)
 
   if (ns /= 0) then
     allocate (gauss(-ns:ns))
     do i = -ns, ns
-      gauss(i) = exp(-0.5_rp * i / f**2)
+      gauss(i) = exp(-0.5_rp * (i / f)**2)
     enddo
 
     srz%fw = 0
     do i = 1, nt
       esum = 0
       do j = max(1, i - ns), min(nt, i + ns)
-        srz%fw(i) = srz%fw(i) + gauss(j-i) * srz%w(j)
+        srz%fw(i) = srz%fw(i) + gauss(j-i) * w_half(j)
         esum = esum + gauss(j-i)
       enddo
       srz%fw(i) = srz%fw(i) / esum
     enddo
     
   else
-    ! Fundamental theorem of beam loading: for a causal wake (W(z) = 0 for z > 0,
-    ! W(z) finite for z <= 0), a source particle samples only half of its own
-    ! induced wake at z = 0. Treating the step at z = 0 symmetrically gives
-    ! W(0) = (W(0-) + W(0+))/2 = W(0-)/2,  since W(0+) = 0.
-    ! Halving the z=0 entry of the convolution kernel ensures that the self-bin
-    ! contribution from the FFT convolution matches the pseudomode sr
-    ! longitudinal wake. With a Gaussian smoothing window of half-width ns >= 1
-    ! the average across the step already produces W(0-)/2, so the correction
-    ! is only applied when no actual smoothing occurs (ns == 0). This includes
-    ! both smoothing_sigma == 0 and small nonzero smoothing_sigma for which
-    ! nint(3*smoothing_sigma/dz) rounds to zero.
-
-    srz%fw = srz%w
-    srz%fw(nn+1) = 0.5_rp * srz%fw(nn+1)
+    srz%fw = w_half
   endif
 
   call fft_1d(srz%fw, -1)
@@ -2120,6 +2120,8 @@ end type
 
 type (ele_struct) ele
 type (lr_wake_input_struct) lr(500)
+type (wake_lr_mode_struct), pointer :: lrw
+
 integer n_row, iu, i, j, ios
 character(*) lr_file_name
 character(400) full_file_name
@@ -2149,7 +2151,8 @@ call parser_file_stack ('pop')
 
 if (ios > 0 .or. lr(1)%freq == -1) then
   call parser_error ('CANNOT READ LONG_RANGE_MODES NAMELIST FOR ELEMENT: ' // ele%name, & 
-                'FROM FILE: '// full_file_name)
+                'FROM FILE: '// full_file_name, &
+                'NEWER VERSIONS OF GCC REQUIRE QUOTES AROUND THE POLARIZATION_ANGLE COMPONENT.')
   return
 endif
 
@@ -2163,16 +2166,27 @@ do i = 1, size(lr)
   if (lr(i)%freq == 0) lr(i)%freq = -1
 
   j = j + 1
-  ele%wake%lr%mode(j)%freq_in   = lr(i)%freq
-  ele%wake%lr%mode(j)%freq      = lr(i)%freq
-  ele%wake%lr%mode(j)%r_over_q  = lr(i)%r_over_q
-  ele%wake%lr%mode(j)%phi       = 0
-  ele%wake%lr%mode(j)%Q         = lr(i)%Q
-  ele%wake%lr%mode(j)%m         = lr(i)%m
-  ele%wake%lr%mode(j)%b_sin     = lr(i)%b_sin
-  ele%wake%lr%mode(j)%b_cos     = lr(i)%b_cos
-  ele%wake%lr%mode(j)%a_sin     = lr(i)%a_sin
-  ele%wake%lr%mode(j)%a_cos     = lr(i)%a_cos
+  lrw => ele%wake%lr%mode(j)
+  lrw%freq_in   = lr(i)%freq
+  lrw%freq      = lr(i)%freq
+  lrw%r_over_q  = lr(i)%r_over_q
+  lrw%phi       = 0
+  lrw%Q         = lr(i)%Q
+  lrw%m         = lr(i)%m
+  lrw%b_sin     = lr(i)%b_sin
+  lrw%b_cos     = lr(i)%b_cos
+  lrw%a_sin     = lr(i)%a_sin
+  lrw%a_cos     = lr(i)%a_cos
+  lrw%damp      = real_garbage$
+
+  ! Old style lattice files set Q and not damp.
+  if (lrw%q == 0) then
+    call parser_error ('Q factor for LR wake mode is zero which does not make sense!', &
+                                   'For element: ' // ele%name)
+  elseif (lrw%freq > 0) then
+    lrw%damp = pi * lrw%freq / lrw%q
+  endif
+
 
   call downcase_string(lr(i)%angle)
   if (lr(i)%angle == '') then
@@ -5654,6 +5668,27 @@ case (e_gun$)
 
 end select
 
+!-------------------------------------------------------------------
+! Generalized Gradient Init
+
+if (associated(ele%gen_gradients)) then
+  do n = 1, size(ele%gen_gradients)
+    if (ele%gen_gradients(n)%g_ref == real_garbage$) then
+      if (ele%key == sbend$) then
+        ele%gen_gradients(n)%g_ref = ele%value(g$)
+      else
+        ele%gen_gradients(n)%g_ref = 0
+      endif
+    endif
+
+    if (ele%gen_gradients(n)%g_ref /= ele%gen_gradients(1)%g_ref) then
+      call parser_error('IF AN ELEMENT HAS MULTIPLE GENERALIZED GRADIENT MAPS, ALL MAPS MUST HAVE THE SAME G_REF.')
+    endif
+  enddo
+endif
+
+
+
 end subroutine settable_dep_var_bookkeeping 
 
 !-------------------------------------------------------------------------
@@ -7285,35 +7320,32 @@ end subroutine parse_grid_field
 !-------------------------------------------------------------------------
 !-------------------------------------------------------------------------
 !+
-! Subroutine parse_gen_grad_map (gg_map, ele, lat, delim, delim_found, err_flag)
+! Subroutine parse_gen_gradients (gg_map, ele, lat, delim, delim_found, err_flag)
 !
-! Subroutine to parse a "gen_grad_map = {}" construct
+! Subroutine to parse a "gen_gradients = {}" construct (curved-coordinate
+! generalized gradients). Each curve holds one GG derivative tower a_n, b_n, or
+! b_s selected by "kind = <a|b|bs>" and harmonic "n = <int>".
 !-
 
-subroutine parse_gen_grad_map (gg_map, ele, lat, delim, delim_found, err_flag)
+subroutine parse_gen_gradients (gg_map, ele, lat, delim, delim_found, err_flag)
 
 implicit none
 
-type (gen_grad_map_struct), pointer :: gg_map
-type (gen_grad1_struct), allocatable :: gg(:)
-type (gen_grad1_struct), pointer :: gg1
+type (gen_gradients_struct), pointer :: gg_map
+type (gen_grad_curve_struct), allocatable :: gg(:)
+type (gen_grad_curve_struct), pointer :: crv
 type (ele_struct), target :: ele
-type (ele_struct), pointer :: match_ele
 type (lat_struct), target :: lat
-type (branch_struct), pointer :: branch
-type (gg_taylor_term_struct), allocatable :: term(:)
-type (gg_taylor_term_struct), pointer :: tm
 
-real(rp) coef, deriv(0:50), z(1)
+real(rp) deriv(0:50), z(1)
 
-integer i, j, nn, n, i_ib, ie, im, ix, ios, nder, n_gg
-integer lb, i_out, ix_word, iz, iz_here
+integer i, n, ix, ios, nder, n_gg
+integer ix_word, iz, iz_here
 
-character(80) err_str
 character(40) word, word2, name, attrib_name
-character(1) delim, delim2
+character(1) delim
 
-logical err_flag, delim_found, valid
+logical err_flag, delim_found
 
 ! Init
 
@@ -7334,9 +7366,12 @@ do
   case ('FIELD_SCALE')
     call parse_evaluate_value (ele%name, gg_map%field_scale, lat, delim, delim_found, err_flag, ',}', ele)
 
+  case ('G_REF')
+    call parse_evaluate_value (ele%name, gg_map%g_ref, lat, delim, delim_found, err_flag, ',}', ele)
+
   case ('R0')
     if (.not. equal_sign_here(ele, delim)) return
-    if (.not. parse_real_list (lat, trim(ele%name) // ' GEN_GRAD_MAP R0', gg_map%r0, .true., delim, delim_found)) return
+    if (.not. parse_real_list (lat, trim(ele%name) // ' GEN_GRADIENTS R0', gg_map%r0, .true., delim, delim_found)) return
     if (.not. expect_one_of (',}', .false., ele%name, delim, delim_found)) return
 
   case ('DZ')
@@ -7354,7 +7389,7 @@ do
     !
 
     select case (attrib_name)
- 
+
     case ('MASTER_PARAMETER')
       if (word2 == 'NONE') then
         ix = 0
@@ -7370,10 +7405,10 @@ do
 
     case ('ELE_ANCHOR_PT')
       call match_word(word2, anchor_pt_name(1:), gg_map%ele_anchor_pt, can_abbreviate = .false., matched_name = name)
-  
+
     case ('FIELD_TYPE')
       call match_word(word2, em_field_type_name(1:2), gg_map%field_type, can_abbreviate = .false., matched_name = name)
-  
+
     end select
 
     !
@@ -7381,52 +7416,41 @@ do
     if (name == '') then
       call parser_error ('UNKNKOWN ' // trim(attrib_name) // ' VALUE:' // word2, &
                          'IN ELEMENT: ' // ele%name)
-      return        
-    endif      
-      
-  case ('CURVED_REF_FRAME')    ! 'curved_coords' is old style.
-    if (.not. equal_sign_here(ele, delim)) return
-    call get_next_word (word2, ix_word, ':,=()', delim, delim_found, .true.)
-    gg_map%curved_ref_frame = evaluate_logical (word2, ios)
-    if (ios /= 0 .or. ix_word == 0) then
-      call parser_error ('BAD GEN_GRAD_MAP CURVED_REF_FRAME SETTING ' // word2, 'FOR: ' // ele%name)
+      return
     endif
 
   case ('CURVE')
-    if (.not. expect_this('={', .true., .false., 'NO "={" AFTER "CURVE" IN GEN_GRAD_MAP', ele, delim, delim_found)) return   
-    n_gg = size(gg_map%gg) + 1
-    call move_alloc(gg_map%gg, gg)
-    allocate (gg_map%gg(n_gg))
-    gg_map%gg(1:n_gg-1) = gg
+    if (.not. expect_this('={', .true., .false., 'NO "={" AFTER "CURVE" IN GEN_GRADIENTS', ele, delim, delim_found)) return
+    n_gg = size(gg_map%curve) + 1
+    call move_alloc(gg_map%curve, gg)
+    allocate (gg_map%curve(n_gg))
+    gg_map%curve(1:n_gg-1) = gg
     deallocate(gg)
-    gg1 => gg_map%gg(n_gg)
+    crv => gg_map%curve(n_gg)
 
     do
       call get_next_word (attrib_name, ix_word, '{}=,()', delim, delim_found, call_check = .true.)
       select case (attrib_name)
 
-      case ('M')
-        call parser_get_integer (gg1%m, word, ix_word, delim, delim_found, err_flag, 'BAD GEN_GRAD%GG%M CONSTRUCT', 'IN ELEMENT: ' // ele%name)
+      case ('N')
+        call parser_get_integer (crv%n, word, ix_word, delim, delim_found, err_flag, 'BAD GEN_GRADIENTS CURVE N CONSTRUCT', 'IN ELEMENT: ' // ele%name)
 
       case ('KIND')
         call get_next_word (word, ix_word, ',}', delim, delim_found)
-        call match_word(word, ['COS', 'SIN'], gg1%sincos, can_abbreviate = .false., matched_name = word)
-        select case (word)
-        case ('SIN');   gg1%sincos = sin$
-        case ('COS');   gg1%sincos = cos$
-        case default
-          call parser_error ('BAD GEN_GRAD_MAP TYPE = <SIN-OR-COS>" CONSTRUCT', 'FOUND IN ELEMENT: ' // ele%name)
+        call match_word(word, gg_kind_name, crv%kind, can_abbreviate = .false., matched_name = name)
+        if (name == '') then
+          call parser_error ('BAD GEN_GRADIENTS "KIND = <A, B, OR BS>" CONSTRUCT', 'FOUND IN ELEMENT: ' // ele%name)
           return
-        end select
+        endif
 
       case ('DERIVS')
         iz = int_garbage$
         nder = -1
 
-        if (.not. expect_this ('={', .true., .false., 'NO "={" AFTER "DERIVES" IN GEN_GRAD_MAP', ele, delim, delim_found)) return
+        if (.not. expect_this ('={', .true., .false., 'NO "={" AFTER "DERIVS" IN GEN_GRADIENTS', ele, delim, delim_found)) return
 
         do
-          if (.not. parser_fast_real_read(z, ele, ':', delim, 'GEN_GRAD_MAP DERIVS Z-POSITION')) return
+          if (.not. parser_fast_real_read(z, ele, ':', delim, 'GEN_GRADIENTS DERIVS Z-POSITION')) return
           iz_here = nint(z(1)/gg_map%dz)
 
           if (iz == int_garbage$) then
@@ -7437,7 +7461,7 @@ do
 
             else
               if (gg_map%iz0 /= iz_here) then
-                call parser_error ('LOWER BOUND INDEX IN GEN_GRAD_MAP DERIVS TABLE IS DIFFERENT FROM LOWER BOUND INDEX IN PRIOR DERIVS TABLE', &
+                call parser_error ('LOWER BOUND INDEX IN GEN_GRADIENTS DERIVS TABLE IS DIFFERENT FROM LOWER BOUND INDEX IN PRIOR DERIVS TABLE', &
                                    'FOR ELEMENT: ' // ele%name)
                 return
               endif
@@ -7446,40 +7470,40 @@ do
           else
             iz = iz + 1
             if (iz /= iz_here) then
-              call parser_error ('GEN_GRAD_MAP DERIVS TABLE INDEXES NOT IN CORRECT ORDER. EXPECTED: ' // int_str(iz) // ' BUT GOT: ' // int_str(iz_here), &
+              call parser_error ('GEN_GRADIENTS DERIVS TABLE INDEXES NOT IN CORRECT ORDER. EXPECTED: ' // int_str(iz) // ' BUT GOT: ' // int_str(iz_here), &
                                  'FOR ELEMENT: ' // ele%name)
               return
             endif
 
             if (gg_map%iz1 /= int_garbage$ .and. iz > gg_map%iz1) then
-              call parser_error ('UPPER BOUND INDEX IN GEN_GRAD_MAP DERIVS TABLE IS GREATER THAN UPPER BOUND INDEX IN PRIOR DERIVS TABLE', &
+              call parser_error ('UPPER BOUND INDEX IN GEN_GRADIENTS DERIVS TABLE IS GREATER THAN UPPER BOUND INDEX IN PRIOR DERIVS TABLE', &
                                  'FOR ELEMENT: ' // ele%name)
               return
             endif
-          endif          
-
-          if (nder == -1) then
-            if (.not. parser_fast_real_read (deriv, ele, ',}', delim, 'GEN_GRAD_MAP DERIVS TABLE', .false., nder)) return
-            nder = nder - 1   ! Since derivs are indexed from 0.
-          else
-            if (.not. parser_fast_real_read (deriv(0:nder), ele, ',}', delim, 'GEN_GRAD_MAP DERIVS TABLE')) return
           endif
 
-          if (.not. allocated(gg1%deriv)) allocate (gg1%deriv(gg_map%iz0:gg_map%iz0+1000, 0:2*nder+1))
-          if (iz > ubound(gg1%deriv,1)) call re_allocate2d(gg1%deriv, ubound(gg1%deriv,1)+1000, 2*nder+1, lb1 = gg_map%iz0, lb2 = 0)
+          if (nder == -1) then
+            if (.not. parser_fast_real_read (deriv, ele, ',}', delim, 'GEN_GRADIENTS DERIVS TABLE', .false., nder)) return
+            nder = nder - 1   ! Since derivs are indexed from 0.
+          else
+            if (.not. parser_fast_real_read (deriv(0:nder), ele, ',}', delim, 'GEN_GRADIENTS DERIVS TABLE')) return
+          endif
 
-          gg1%deriv(iz,0:nder) = deriv(0:nder)
-          gg1%n_deriv_max = nder
+          if (.not. allocated(crv%deriv)) allocate (crv%deriv(gg_map%iz0:gg_map%iz0+1000, 0:2*nder+1))
+          if (iz > ubound(crv%deriv,1)) call re_allocate2d(crv%deriv, ubound(crv%deriv,1)+1000, 2*nder+1, lb1 = gg_map%iz0, lb2 = 0)
+
+          crv%deriv(iz,0:nder) = deriv(0:nder)
+          crv%m_max = nder
 
           if (delim == '}') exit
         enddo
 
         if (gg_map%iz1 == int_garbage$) gg_map%iz1 = iz
-        call re_allocate2d(gg1%deriv, gg_map%iz1, 2*nder+1, lb1 = gg_map%iz0, lb2 = 0)
-        gg1%n_deriv_max = nder
+        call re_allocate2d(crv%deriv, gg_map%iz1, 2*nder+1, lb1 = gg_map%iz0, lb2 = 0)
+        crv%m_max = nder
 
         if (iz /= gg_map%iz1) then
-          call parser_error ('ENDING IZ-INDEX IN GEN_GRAD_MAP DERIVS TABLE NOT IS DIFFERENT FROM PRIOR DERIVS TABLE', 'FOR ELEMENT: ' // ele%name)
+          call parser_error ('ENDING IZ-INDEX IN GEN_GRADIENTS DERIVS TABLE NOT IS DIFFERENT FROM PRIOR DERIVS TABLE', 'FOR ELEMENT: ' // ele%name)
           return
         endif
 
@@ -7494,9 +7518,9 @@ do
 
   case default
     if (attrib_name == '') then
-      call parser_error ('MANGLED GRID_FIELD DEFINITION FOR ELEMENT: ' // ele%name)
+      call parser_error ('MANGLED GEN_GRADIENTS DEFINITION FOR ELEMENT: ' // ele%name)
     else
-      call parser_error ('UNKNOWN GRID_FIELD COMPONENT: ' // attrib_name, &
+      call parser_error ('UNKNOWN GEN_GRADIENTS COMPONENT: ' // attrib_name, &
                          'FOR ELEMENT: ' // ele%name)
     endif
     return
@@ -7510,21 +7534,21 @@ enddo
 
 ! Extend derivatives to form interpolating spline polynomial
 
-do i = 1, size(gg_map%gg)
-  gg1 => gg_map%gg(i)
-  n = gg1%n_deriv_max
+do i = 1, size(gg_map%curve)
+  crv => gg_map%curve(i)
+  n = crv%m_max
 
   do iz = gg_map%iz0, gg_map%iz1-1
-    call n_spline_create(gg1%deriv(iz,0:n), gg1%deriv(iz+1,0:n), gg_map%dz, gg1%deriv(iz,:))
+    call n_spline_create(crv%deriv(iz,0:n), crv%deriv(iz+1,0:n), gg_map%dz, crv%deriv(iz,:))
   enddo
 enddo
 
-! Get final separator after gen_grad_map construct.
- 
+! Get final separator after gen_gradients construct.
+
 if (.not. expect_one_of (', ', .false., ele%name, delim, delim_found)) return
 err_flag = .false.
 
-end subroutine parse_gen_grad_map
+end subroutine parse_gen_gradients
 
 !-------------------------------------------------------------------------
 !-------------------------------------------------------------------------
@@ -8216,7 +8240,7 @@ end subroutine get_switch
 function expect_one_of (delim_list, check_input_delim, ele_name, delim, delim_found) result (is_ok)
 
 type (ele_struct) ele
-integer ix_word
+integer ix, ix_word
 character(*) delim_list, ele_name
 character(1) delim
 character(40) word
@@ -8248,6 +8272,18 @@ else
       call parser_error ('BAD DELIMITOR', 'FOR ELEMENT: ' // ele_name)
     endif
     return
+  endif
+
+  ! Ignore extra "," in an array.
+  ! That is, ", }", ", )", and ", ]" are equivalent to "}",  ")", and "]"
+
+  if (delim == ',') then
+    call string_trim(bp_com%parse_line, bp_com%parse_line, ix)
+    select case (bp_com%parse_line)
+    case ('}', ')', ']')
+      delim = bp_com%parse_line(1:1)
+      bp_com%parse_line = bp_com%parse_line(2:)
+    end select
   endif
 endif
 
@@ -8618,7 +8654,7 @@ if (allocated(con0%stack)) then
       n = size(con_out%stack)
       call reallocate_expression_stack(con_out%stack, n+2)
       con_out%stack(n+1) = expression_atom_struct(lord%control%var(ix_var)%name, ix_var+var_offset$, 0.0_rp)
-      con_out%stack(n+2) = expression_atom_struct('', times$, 0.0_rp)
+      con_out%stack(n+2) = expression_atom_struct('*', times$, 0.0_rp)
     endif
   endif
 

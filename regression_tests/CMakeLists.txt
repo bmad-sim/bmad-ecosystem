@@ -24,12 +24,15 @@ set (EXE_SPECS
   cmake_files/cmake.bookkeeper_test
   cmake_files/cmake.cathode_sc_test
   cmake_files/cmake.em_field_test
+  cmake_files/cmake.exact_bend_edge_test
   cmake_files/cmake.field_test
   cmake_files/cmake.fixer_test
   cmake_files/cmake.fringe_test
+  cmake_files/cmake.generalized_gradient_test
   cmake_files/cmake.geometry_test
   cmake_files/cmake.girder_test
   cmake_files/cmake.hdf5_test
+  cmake_files/cmake.lcavity_test
   cmake_files/cmake.mad_to_bmad_test
   cmake_files/cmake.mat6_calc_method_test
   cmake_files/cmake.match_test

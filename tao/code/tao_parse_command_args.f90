@@ -14,15 +14,16 @@ subroutine tao_parse_command_args (error, cmd_line)
 
 use tao_interface, dummy => tao_parse_command_args
 use tao_command_mod, only: tao_cmd_split
+use tao_command_names_mod, only: tao_init_switch_names
 use tao_set_mod, only: tao_set_openmp_n_threads
-use tao_version_mod
+use bmad_version_mod
 
 implicit none
 
 type (tao_common_struct) com_saved
 
 character(*), optional :: cmd_line
-character(200) :: cmd_words(12)
+character(n_file_max_len) :: cmd_words(42)
 character(80) arg0, arg1, base, switch
 character(*), parameter :: r_name = 'tao_parse_command_args'
 
@@ -58,7 +59,7 @@ if (associated(tao_hook_parse_command_args_ptr)) call tao_hook_parse_command_arg
 if (.not. s%init%parse_cmd_args) return
 
 if (present(cmd_line)) then
-  call tao_cmd_split(cmd_line, 12, cmd_words, .false., error)
+  call tao_cmd_split(cmd_line, size(cmd_words)-1, cmd_words, .false., error)
   if (error) return
   n_arg = size(cmd_words)
   if (cmd_words(1) == '') return
@@ -83,14 +84,7 @@ do
     negate = .false.
   endif
 
-  call match_word (arg1, [character(46):: '-?', 'help', &
-                    '-beam0', '-beam_file', '-beam_init_file_name', '-beam_init_position_file', '-beam_position0', &
-                    '-building_wall_file', '-clear', '-color_prompt', '-command', '-data_file', '-debug', &
-                    '-disable_smooth_line_calc', '-external_plotting', '-geometry', '-help', '-hook_init_file', &
-                    '-init_file', '-lattice_file', '-log_startup', '-no_rad_int', '-no_stopping', '-noinit', &
-                    '-noplot', '-nostartup', '-plot_file', '-prompt_color', '-quiet', '-reverse', '-rf_on', &
-                    '-silent_run', '-slice_lattice', '-start_branch_at', '-startup_file', '-symbol_import', &
-                    '-tree', '-var_file', '-verbose', '-version'], ix, .true., matched_name=switch)
+  call match_word (arg1, tao_init_switch_names, ix, .true., matched_name=switch)
 
   if (negate) switch = '-' // switch
 
@@ -154,6 +148,16 @@ do
 
   case ('-log_startup')
     s%init%log_startup_arg = present_str
+
+  case ('-n_threads')
+    call get_next_arg (arg0, base, i_arg, n_arg)
+    if (error) return
+    if (.not. is_integer(base, s%init%n_threads_arg) .or. s%init%n_threads_arg < 1) then
+      call out_io (s_error$, r_name, 'BAD -n_threads VALUE (MUST BE A POSITIVE INTEGER): ' // base)
+      s%init%n_threads_arg = -1
+      error = .true.
+      return
+    endif
 
   case ('-no_stopping')
     s%init%no_stopping_arg = present_str
@@ -223,7 +227,7 @@ do
     s%global%verbose_on = .true.
 
   case ('-version', '--version')
-    call out_io(s_blank$, r_name, 'Date: ' // tao_version_date)
+    call out_io(s_blank$, r_name, 'Version: ' // bmad_version_date)
     stop
 
   case default
@@ -253,6 +257,7 @@ do
   case ('--init_file');                           s%init%init_file_arg = ''; s%init%init_file_arg_path = ''
   case ('--lattice_file');                        s%init%lattice_file_arg = ''
   case ('--log_startup');                         s%init%log_startup_arg = negated_str
+  case ('--n_threads');                           s%init%n_threads_arg = -1
   case ('--no_stopping');                         s%init%no_stopping_arg = negated_str
   case ('--noinit');                              s%init%noinit_arg = ''
   case ('--noplot');                              s%init%noplot_arg = negated_str

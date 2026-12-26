@@ -92,7 +92,7 @@ character(2) continue_char, eol_char, comment_char, separator_char
 character(1), parameter :: num(9) = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
 
 logical, optional :: use_matrix_model, include_apertures, err
-logical init_needed, err_flag, monopole
+logical init_needed, z_ok, err_flag, monopole
 logical parsing, warn_printed, converted, ptc_exact_model
 logical print_err
 
@@ -182,7 +182,11 @@ if (present(ref_orbit)) then
   call reallocate_coord(orbit_out, size(ref_orbit))
   orbit_out = ref_orbit
 else
+  ! Use the zero orbit. The orbit must be initialized since it is used for making fringe maps.
   call reallocate_coord(orbit_out, branch%n_ele_max)
+  do i = 0, branch%n_ele_track
+    call init_coord (orbit_out(i), branch%ele(i), downstream_end$)
+  enddo
 endif
 
 f_count = 0    ! fringe around bends and quads. Also drift nonlinearities.
@@ -299,28 +303,45 @@ do
         kicker_ele%ref_species = ele%ref_species  ! Needed if tracking is done through element.
         kicker_ele%value(hkick$) = val(hkick$) / 2
         kicker_ele%value(vkick$) = val(vkick$) / 2
+
+        ! Change in z with the kick distributed through the element.
+        call init_coord(orb_start, orbit_out(ix_ele-1)%vec, ele, upstream_end$)
+        call track1 (orb_start, ele, branch_out%param, orb_end)
+        z_ok = (orb_end%state == alive$)
+        f = orb_end%vec(5) - orb_start%vec(5)
+
         val(hkick$) = 0; val(vkick$) = 0
         if (ele%key == sbend$) then
-          f = val(dg$) * val(l$) / 2
-          kicker_ele%value(hkick$) = kicker_ele%value(hkick$) - cos(ele%value(ref_tilt_tot$)) * f
-          kicker_ele%value(vkick$) = kicker_ele%value(vkick$) - sin(ele%value(ref_tilt_tot$)) * f
+          a = val(dg$) * val(l$) / 2
+          kicker_ele%value(hkick$) = kicker_ele%value(hkick$) - cos(ele%value(ref_tilt_tot$)) * a
+          kicker_ele%value(vkick$) = kicker_ele%value(vkick$) - sin(ele%value(ref_tilt_tot$)) * a
           val(dg$) = 0
         endif
-        !!! write (taylor_ele%name, '(a, i0)') 'Z_SHIFTER', j_count 
-        taylor_ele%name = ele%name
+
+        ! And subtract the change in z with half the kick applied before the element.
+        orb_start%vec(2) = orb_start%vec(2) + kicker_ele%value(hkick$)
+        orb_start%vec(4) = orb_start%vec(4) + kicker_ele%value(vkick$)
+        call track1 (orb_start, ele, branch_out%param, orb_end)
+        f = f - (orb_end%vec(5) - orb_start%vec(5))
+        if (.not. z_ok .or. orb_end%state /= alive$) f = 0
+
+        write (taylor_ele%name, '(a, i0)') 'Z_SHIFTER', j_count
         taylor_ele%ref_species = ele%ref_species  ! Needed if tracking is done through element.
         call taylor_make_unit(taylor_ele%taylor)
-        orb_start = orbit_out(ix_ele-1)
-        orb_start%vec(2) = orb_start%vec(2) - kicker_ele%value(hkick$)
-        orb_start%vec(4) = orb_start%vec(4) - kicker_ele%value(vkick$)
-        call init_coord(orb_start, orb_start, ele, upstream_end$)
-        call track1 (orb_start, ele, branch_out%param, orb_end) 
-        ele%key = -1  ! Mark to ignore
-        f = (ele%map_ref_orb_out%vec(5) - ele%map_ref_orb_in%vec(5)) - (orb_end%vec(5) - orb_start%vec(5))
         call add_taylor_term (taylor_ele%taylor(5), f, [0, 0, 0, 0, 0, 0])
-        call insert_element (lat_out, kicker_ele, ix_ele+1, branch_out%ix_branch, orbit_out)
-        call insert_element (lat_out, taylor_ele, ix_ele+2, branch_out%ix_branch, orbit_out)
-        call insert_element (lat_out, kicker_ele, ix_ele+3, branch_out%ix_branch, orbit_out)
+
+        ! Note: The ele pointer is invalid after an insert.
+        call insert_element (lat_out, kicker_ele, ix_ele, branch_out%ix_branch, orbit_out)
+        call insert_element (lat_out, kicker_ele, ix_ele+2, branch_out%ix_branch, orbit_out)
+        call insert_element (lat_out, taylor_ele, ix_ele+3, branch_out%ix_branch, orbit_out)
+
+        ! The reference orbit at the ends of the element now has the kicker kicks.
+        if (present(ref_orbit)) then
+          orbit_out(ix_ele)%vec(2)   = orbit_out(ix_ele)%vec(2)   + kicker_ele%value(hkick$)
+          orbit_out(ix_ele)%vec(4)   = orbit_out(ix_ele)%vec(4)   + kicker_ele%value(vkick$)
+          orbit_out(ix_ele+1)%vec(2) = orbit_out(ix_ele+1)%vec(2) - kicker_ele%value(hkick$)
+          orbit_out(ix_ele+1)%vec(4) = orbit_out(ix_ele+1)%vec(4) - kicker_ele%value(vkick$)
+        endif
         cycle
       endif
     endif
@@ -851,6 +872,7 @@ do
     do i = 1, 6
       do k = 1, size(taylor_ptr(i)%term)
         term = taylor_ptr(i)%term(k)
+        if (write_lat_debug_flag .and. abs(term%coef) < 1e-9_rp) cycle  ! Ignore terms that may be just roundoff.
 
         select case (sum(term%expn))
         case (0)
@@ -957,7 +979,7 @@ do
         if (abs(a_pole(i)) < 1d-12 * abs(b_pole(i))) a_pole(i) = 0  ! Round to zero insignificant value
         if (abs(b_pole(i)) < 1d-12 * abs(a_pole(i))) b_pole(i) = 0  ! Round to zero insignificant value
         call value_to_line (knl_str,  rel_p0c*b_pole(i) * factorial(i), '', 'R', .false.)
-        call value_to_line (ksl_str, -rel_p0c*a_pole(i) * factorial(i), '', 'R', .false.)
+        call value_to_line (ksl_str,  rel_p0c*a_pole(i) * factorial(i), '', 'R', .false.)
       enddo
       if (any(b_pole /= 0)) line_out = trim(line_out) // ', knl = {' // trim(knl_str(3:)) // '}'
       if (any(a_pole /= 0)) line_out = trim(line_out) // ', ksl = {' // trim(ksl_str(3:)) // '}'

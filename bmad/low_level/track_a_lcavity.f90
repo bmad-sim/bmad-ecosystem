@@ -12,6 +12,9 @@
 !   the energy of the reference particle is changing.
 ! This means that the resulting matrix will NOT be symplectic.
 !
+! If the element is turned off, the particle drifts but its coordinates are still
+!   renormalized to the reference momentum at each RF step.
+!
 ! Input:
 !   orbit       -- Coord_struct: Starting position.
 !   ele         -- ele_struct: Thick multipole element.
@@ -74,9 +77,9 @@ body_dir = orbit%direction * ele%orientation    ! Forward time direction of trav
 call multipole_ele_to_ab (ele, .false., ix_mag_max,  an,      bn,      magnetic$, include_kicks$)
 call multipole_ele_to_ab (ele, .false., ix_elec_max, an_elec, bn_elec, electric$)
 
-!
+! h/vkicks are included in the multipoles so offset_particle must not apply them.
 
-call offset_particle (ele, set$, orbit, mat6 = mat6, make_matrix = make_mat)
+call offset_particle (ele, set$, orbit, set_hvkicks = .false., mat6 = mat6, make_matrix = make_mat)
 
 ! Zero length.
 ! Note: Electric fields do not make sense in this case
@@ -89,8 +92,9 @@ if (ele%value(l$) == 0) then
   phase = this_rf_phase(orbit, ele, lord, step1)
   call rf_coupler_kick (ele, param, first_track_edge$, phase, orbit, mat6, make_mat)
   call this_energy_kick(orbit, lord, step1, body_dir, mat6, make_mat)
+  if (orbit%state /= alive$) return
   call rf_coupler_kick (ele, param, second_track_edge$, phase, orbit, mat6, make_mat)
-  call offset_particle (ele, unset$, orbit, mat6 = mat6, make_matrix = make_mat)
+  call offset_particle (ele, unset$, orbit, set_hvkicks = .false., mat6 = mat6, make_matrix = make_mat)
   return
 endif
 
@@ -123,18 +127,21 @@ if (s_dir == 1) then
       s_now = step%s
     endif
     call step_drift(orbit, ds, step, lord, param, mat6, make_mat)
+    if (orbit%state /= alive$) return
 
     ! Entrence fringe?
     if (ix_step == 0 .and. s_now == step%s .and. fringe_here(lord, orbit, first_track_edge$)) then
       phase = this_rf_phase(orbit, ele, lord, lord%rf%steps(0))
       call rf_coupler_kick (ele, param, first_track_edge$, phase, orbit, mat6, make_mat)
       call fringe_kick(orbit, lord, +1, phase, body_dir, mc2, mat6, make_mat)
+      if (orbit%state /= alive$) return
     endif
 
     ! Stair step kick
     if (ix_step /= ix_step_end) then
       call this_pondermotive_transverse_kick(orbit, lord, step, upstream_end$, body_dir, mat6, make_mat)
       call this_energy_kick(orbit, lord, step, body_dir, mat6, make_mat)
+      if (orbit%state /= alive$) return
       call this_pondermotive_transverse_kick(orbit, lord, step, downstream_end$, body_dir, mat6, make_mat)
     endif
 
@@ -142,6 +149,7 @@ if (s_dir == 1) then
     if (ix_step == n_steps .and. s_now == step%s .and. fringe_here(lord, orbit, second_track_edge$)) then
       phase = this_rf_phase(orbit, ele, lord, lord%rf%steps(n_steps))
       call fringe_kick(orbit, lord, -1, phase, body_dir, mc2, mat6, make_mat)
+      if (orbit%state /= alive$) return
       call rf_coupler_kick (ele, param, second_track_edge$, phase, orbit, mat6, make_mat)
     endif
   enddo
@@ -162,12 +170,14 @@ if (s_dir == -1) then
       s_now = step%s0
     endif
     call step_drift(orbit, ds, step, lord, param, mat6, make_mat)
+    if (orbit%state /= alive$) return
 
     ! Entrence fringe?
     if (ix_step == n_steps+1 .and. s_now == step%s0 .and. fringe_here(ele, orbit, first_track_edge$)) then
       phase = this_rf_phase(orbit, ele, lord, lord%rf%steps(n_steps))
       call rf_coupler_kick (ele, param, first_track_edge$, phase, orbit, mat6, make_mat)
       call fringe_kick(orbit, lord, +1, phase, body_dir, mc2, mat6, make_mat)
+      if (orbit%state /= alive$) return
     endif
 
     ! Stair step kick
@@ -175,6 +185,7 @@ if (s_dir == -1) then
       step0 => lord%rf%steps(ix_step-1)
       call this_pondermotive_transverse_kick(orbit, lord, step0, downstream_end$, body_dir, mat6, make_mat)
       call this_energy_kick(orbit, lord, step0, body_dir, mat6, make_mat)
+      if (orbit%state /= alive$) return
       call this_pondermotive_transverse_kick(orbit, lord, step0, upstream_end$, body_dir, mat6, make_mat)
     endif
 
@@ -182,6 +193,7 @@ if (s_dir == -1) then
     if (ix_step == 1 .and. s_now == step%s0 .and. fringe_here(ele, orbit, second_track_edge$)) then
       phase = this_rf_phase(orbit, ele, lord, lord%rf%steps(0))
       call fringe_kick(orbit, lord, -1, phase, body_dir, mc2, mat6, make_mat)
+      if (orbit%state /= alive$) return
       call rf_coupler_kick (ele, param, second_track_edge$, phase, orbit, mat6, make_mat)
     endif
   enddo
@@ -189,7 +201,7 @@ endif
 
 !
 
-call offset_particle (ele, unset$, orbit, mat6 = mat6, make_matrix = make_mat)
+call offset_particle (ele, unset$, orbit, set_hvkicks = .false., mat6 = mat6, make_matrix = make_mat)
 
 !---------------------------------------------------------------------------------------
 contains
@@ -202,25 +214,28 @@ type (lat_param_struct) param
 type (rf_stair_step_struct) :: step
 type (em_field_struct) field
 
-real(rp) ds, ks_rel, s_omega(3)
+real(rp) ds, ks_rel, s_omega(3), length
 real(rp), optional :: mat6(6,6)
 logical make_mat
 
-!
+! ds is the change in s and so has the sign of s_dir. The drift and solenoid routines want
+! a length that is positive for forward time tracking independent of orbit%direction.
 
-if (lord%value(ks$) == 0) then
-  call track_a_drift(orbit, ds, mat6, make_mat, lord%orientation)
+length = ds * orbit%direction
+
+if (lord%value(ks$) == 0 .or. .not. ele%is_on) then
+  call track_a_drift(orbit, length, mat6, make_mat)
 else
   if (track_spin) then
     field = em_field_struct()
     field%b(3) = 0.5_rp * ds * lord%value(bs_field$)
     s_omega = spin_omega(field, orbit, orbit%direction*lord%orientation)
     call rotate_spin(s_omega, orbit%spin)
-    call solenoid_track_and_mat (lord, ds, param, orbit, orbit, mat6, make_mat)
+    call solenoid_track_and_mat (lord, length, param, orbit, orbit, mat6, make_mat)
     s_omega = spin_omega(field, orbit, orbit%direction*lord%orientation)
     call rotate_spin(s_omega, orbit%spin)
   else
-    call solenoid_track_and_mat (lord, ds, param, orbit, orbit, mat6, make_mat)
+    call solenoid_track_and_mat (lord, length, param, orbit, orbit, mat6, make_mat)
   endif
 endif
 
@@ -247,6 +262,7 @@ logical make_mat
 
 if (nint(lord%value(cavity_type$)) == traveling_wave$ .and. body_dir == -1) return
 if (lord%value(l_active$) == 0) return
+if (.not. ele%is_on) return
 
 ! Init
 
@@ -258,6 +274,13 @@ ez_field = gradient_tot * cos(phase)
 rf_omega = twopi * ele%value(rf_frequency$) / c_light
 dez_dz_field = gradient_tot * sin(phase) * rf_omega
 dE = -ff * 0.5_rp * dez_dz_field * (orbit%vec(1)**2 + orbit%vec(3)**2)
+
+! Particle is lost if the kick would take the energy at or below the rest mass.
+if (sqrt(pc**2 + mc2**2) + dE <= mc2) then
+  orbit%state = lost_pz$
+  return
+endif
+
 pz_end = orbit%vec(6) + dpc_given_dE(pc, mc2, dE) / orbit%p0c
 
 ! Spin
@@ -281,7 +304,7 @@ if (make_mat) then
   kmat(4,5) = -f * dez_dz_field * orbit%vec(3)
   kmat(6,1) = -ff * dez_dz_field * orbit%vec(1) / orbit%p0c
   kmat(6,3) = -ff * dez_dz_field * orbit%vec(3) / orbit%p0c
-  kmat(6,5) = -ff * 0.5_rp * ez_field * (orbit%vec(1)**2 + orbit%vec(3)**2) * rf_omega**2 / orbit%p0c
+  kmat(6,5) =  ff * 0.5_rp * ez_field * (orbit%vec(1)**2 + orbit%vec(3)**2) * rf_omega**2 / orbit%p0c
   mat6 = matmul(kmat, mat6)
 endif
 
@@ -337,11 +360,19 @@ endif
 phase = this_rf_phase(orbit, ele, lord, step)
 
 dE_amp = s_dir * (lord%value(voltage$) + lord%value(voltage_err$)) * step%scale * lord%value(field_autoscale$) ! Amplitude of RF field
+if (.not. ele%is_on) dE_amp = 0  ! No field but the reference energy still steps.
 dE = dE_amp * cos(phase)
 
 rel_p = 1 + orbit%vec(6)
 pc_start = rel_p * orbit%p0c
 mc2 = mass_of(orbit%species)
+
+! Particle is lost if the kick would take the energy at or below the rest mass.
+if (sqrt(pc_start**2 + mc2**2) + dE <= mc2) then
+  orbit%state = lost_pz$
+  return
+endif
+
 pz_end = orbit%vec(6) + dpc_given_dE(orbit%p0c*rel_p, mc2, dE) / orbit%p0c
 pc_end = (1 + pz_end) * orbit%p0c
 
@@ -350,7 +381,7 @@ pc_end = (1 + pz_end) * orbit%p0c
 
 if (track_spin) then
   field = em_field_struct()
-  field%e(3) = dE / charge_of(orbit%species)
+  field%e(3) = 0.5_rp * dE / charge_of(orbit%species)
   s_omega = spin_omega(field, orbit, orbit%direction*lord%orientation)
   call rotate_spin(s_omega, orbit%spin)
 endif
@@ -411,6 +442,7 @@ logical make_mat
 
 if (nint(lord%value(cavity_type$)) == traveling_wave$ .and. body_dir == 1) return
 if (lord%value(l_active$) == 0) return
+if (.not. ele%is_on) return
 !
 
 n_step = nint(lord%value(n_rf_steps$))

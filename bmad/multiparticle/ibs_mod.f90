@@ -18,6 +18,7 @@ type ibs_sim_param_struct
   real(rp) :: inductance = 0.0d0      ! Inductive part of impedance for pwd calc.  
   character(4) :: formula = 'bjmt'     ! Which IBS formulation to use.  See subroutine ibs1 for a list.
   !real(rp) :: fake_3HC = -1   ! If greater than zero, divide growth rates by this factor.
+  logical :: bunched = .true.  ! if true, lambda = N/sig_z.  If false, lambda = 2sqrt(pi)*N/lat%param%total_length
 end type
 
 type ibs_lifetime_struct  ! Beam lifetime based on IBS.  Useful for linacs.  These quantities are populated with time
@@ -35,6 +36,13 @@ end type
 
 real(fgsl_double), parameter :: eps_7 = 1.0d-7
 integer(fgsl_size_t), parameter :: space_limit = 1000_fgsl_size_t
+
+! Used to pass state to the residual_pwd_sig_z nested function without a stack
+! trampoline (which would force an executable stack). See bl_via_mat.
+type(lat_struct), pointer, private :: bl_lat_ptr
+type(ibs_sim_param_struct), pointer, private :: bl_ibs_params_ptr
+type(normal_modes_struct), pointer, private :: bl_mode_ptr
+!$OMP THREADPRIVATE(bl_lat_ptr, bl_ibs_params_ptr, bl_mode_ptr)
 
 contains
 
@@ -123,8 +131,10 @@ L_ratio = inmode%sig_z / inmode%sigE_E
 ibsmode%a%emittance = inmode%a%emittance * initial_blow_up(1)
 ibsmode%b%emittance = inmode%b%emittance * initial_blow_up(2)
 ibsmode%sigE_E = inmode%sigE_E * sqrt(initial_blow_up(3))
-ibsmode%sig_z = inmode%sig_z * sqrt(initial_blow_up(3))
-ibsmode%z%emittance = ibsmode%sig_z * ibsmode%sigE_E
+if (ibs_sim_params%bunched) then
+  ibsmode%sig_z = inmode%sig_z * sqrt(initial_blow_up(3))
+  ibsmode%z%emittance = ibsmode%sig_z * ibsmode%sigE_E
+endif
 
 do i=1, SIZE(running_emit_x)
   running_emit_x(i) = 0.0
@@ -140,16 +150,18 @@ do WHILE(.not.converged)
   do i=1, lat%n_ele_track
     lat%ele(i)%a%emit = ibsmode%a%emittance
     lat%ele(i)%b%emit = ibsmode%b%emittance
-    lat%ele(i)%z%sigma = ibsmode%sig_z
     lat%ele(i)%z%sigma_p = ibsmode%sigE_E
-    lat%ele(i)%z%emit = ibsmode%sig_z * ibsmode%sigE_E
+    if (ibs_sim_params%bunched) then
+      lat%ele(i)%z%emit = ibsmode%sig_z * ibsmode%sigE_E
+      lat%ele(i)%z%sigma = ibsmode%sig_z
+    endif
   enddo
 
   call ibs_rates1turn(lat,ibs_sim_params,rates,granularity)
 
   ratio_a = tau_a*rates%inv_Ta
   ratio_b = tau_b*rates%inv_Tb
-  ratio_z = tau_z*rates%inv_Tz
+  ratio_z = tau_z*rates%inv_Tp
 
   !Initial blow up must be such that the first time through this loop, the following conditional
   !will be false (i.e. the else will be taken).
@@ -207,8 +219,10 @@ do WHILE(.not.converged)
       ibsmode%a%emittance = emit_a
       ibsmode%b%emittance = emit_b
       ibsmode%sigE_E = sigE_E 
-      ibsmode%sig_z = L_ratio * ibsmode%sigE_E
-      ibsmode%z%emittance = ibsmode%sig_z * ibsmode%sigE_E 
+      if (ibs_sim_params%bunched) then
+        ibsmode%sig_z = L_ratio * ibsmode%sigE_E
+        ibsmode%z%emittance = ibsmode%sig_z * ibsmode%sigE_E 
+      endif
     endif
   endif
 enddo
@@ -296,7 +310,7 @@ do WHILE(.not.converged)
 
   Ta = 1.0/rates%inv_Ta
   Tb = 1.0/rates%inv_Tb
-  Tz = 1.0/rates%inv_Tz
+  Tz = 1.0/rates%inv_Tp
   emit_a = ibsmode%a%emittance
   emit_b = ibsmode%b%emittance
   sigE_E = ibsmode%sigE_E
@@ -376,7 +390,7 @@ call ibs_rates1turn(lat, ibs_sim_params, rates, granularity)
 
 lifetime%Tlx = exp(Rx)/2/Rx/rates%inv_Ta
 lifetime%Tly = exp(Ry)/2/Ry/rates%inv_Tb
-lifetime%Tlp = exp(R_p)/2/R_p/rates%inv_Tz
+lifetime%Tlp = exp(R_p)/2/R_p/rates%inv_Tp
 end subroutine ibs_lifetime
 
 !-------------------------------------------------------------------------------------------------------------------
@@ -418,7 +432,7 @@ logical err_flag
 ele => lat%ele(ix)
 
 call ibs1(lat, ibs_sim_params, rates1ele, i=ix)
-if (present(delta_sigma_energy)) delta_sigma_energy = ele%value(l$)/c_light*rates1ele%inv_Tz*ele%z%sigma_p*ele%value(E_TOT$)
+if (present(delta_sigma_energy)) delta_sigma_energy = ele%value(l$)/c_light*rates1ele%inv_Tp*ele%z%sigma_p*ele%value(E_TOT$)
 if (present(delta_emit_a))       delta_emit_a     = 2*ele%value(l$)/c_light*rates1ele%inv_Ta*ele%a%emit
 if (present(delta_emit_b))       delta_emit_b     = 2*ele%value(l$)/c_light*rates1ele%inv_Tb*ele%b%emit
 end subroutine ibs_delta_calc
@@ -447,7 +461,7 @@ subroutine ibs_rates1turn(lat, ibs_sim_params, rates1turn, granularity)
 
 implicit none
 
-real(rp) sum_inv_Tz, sum_inv_Ta, sum_inv_Tb
+real(rp) sum_inv_Tp, sum_inv_Ta, sum_inv_Tb
 type(lat_struct) :: lat
 type(ibs_sim_param_struct) :: ibs_sim_params
 type(ibs_struct) :: rates1ele
@@ -459,7 +473,7 @@ real(rp), ALLOCATABLE :: steps(:)
 real(rp) step_size
 real(rp) length_multiplier
 
-sum_inv_Tz = 0.0
+sum_inv_Tp = 0.0
 sum_inv_Ta = 0.0
 sum_inv_Tb = 0.0
 
@@ -473,7 +487,7 @@ if( granularity .lt. 0.0 ) then
 
     !length_multiplier = lat%ele(i)%value(l$)/2.0 + lat%ele(i+1)%value(l$)/2.0
     length_multiplier = lat%ele(i)%value(l$)
-    sum_inv_Tz = sum_inv_Tz + rates1ele%inv_Tz * length_multiplier
+    sum_inv_Tp = sum_inv_Tp + rates1ele%inv_Tp * length_multiplier
     sum_inv_Ta = sum_inv_Ta + rates1ele%inv_Ta * length_multiplier
     sum_inv_Tb = sum_inv_Tb + rates1ele%inv_Tb * length_multiplier
   enddo
@@ -491,14 +505,14 @@ else
   do i=1,n_steps
     call ibs1(lat, ibs_sim_params, rates1ele, s=steps(i))
 
-    sum_inv_Tz = sum_inv_Tz + rates1ele%inv_Tz * step_size
+    sum_inv_Tp = sum_inv_Tp + rates1ele%inv_Tp * step_size
     sum_inv_Ta = sum_inv_Ta + rates1ele%inv_Ta * step_size
     sum_inv_Tb = sum_inv_Tb + rates1ele%inv_Tb * step_size
   enddo
   DEALLOCATE(steps)
 endif
 
-rates1turn%inv_Tz = sum_inv_Tz / lat%param%total_length
+rates1turn%inv_Tp = sum_inv_Tp / lat%param%total_length
 rates1turn%inv_Ta = sum_inv_Ta / lat%param%total_length
 rates1turn%inv_Tb = sum_inv_Tb / lat%param%total_length
 end subroutine ibs_rates1turn
@@ -541,7 +555,7 @@ do i=1,lat%n_ele_track
   if(delta_t .gt. 0.) then
     rates1ele%inv_Ta = 0.0_rp
     rates1ele%inv_Tb = 0.0_rp
-    rates1ele%inv_Tz = 0.0_rp
+    rates1ele%inv_Tp = 0.0_rp
 
     call ibs1(lat, ibs_sim_params, rates1ele, i=i)
 
@@ -551,7 +565,7 @@ do i=1,lat%n_ele_track
     pp = lat%ele(i)%value(p0c$)/lat%ele(i+1)%value(p0c$)
     lat%ele(i+1)%a%emit = lat%ele(i)%a%emit * (1 + 2.0*delta_t*rates1ele%inv_Ta) * gg
     lat%ele(i+1)%b%emit = lat%ele(i)%b%emit * (1 + 2.0*delta_t*rates1ele%inv_Tb) * gg
-    lat%ele(i+1)%z%sigma_p = lat%ele(i)%z%sigma_p * (1 + delta_t*rates1ele%inv_Tz) * pp
+    lat%ele(i+1)%z%sigma_p = lat%ele(i)%z%sigma_p * (1 + delta_t*rates1ele%inv_Tp) * pp
   else
     lat%ele(i+1)%a%emit = lat%ele(i)%a%emit 
     lat%ele(i+1)%b%emit = lat%ele(i)%b%emit 
@@ -594,8 +608,8 @@ end subroutine ibs_blowup1turn
 !
 ! Output:
 !   rates$inv_Ta              - real(rp): 1/Ta, where Ta is rise time of a betatron mode
-!   rates$inv_Tb              - real(rp): 1/Ta, where Ta is rise time of b betatron mode
-!   rates$inv_Tz              - real(rp): 1/Ta, where Ta is rise time of energy spread
+!   rates$inv_Tb              - real(rp): 1/Tb, where Tb is rise time of b betatron mode
+!   rates$inv_Tp              - real(rp): 1/Tp, where Tp is rise time of energy spread
 !-
 subroutine ibs1(lat, ibs_sim_params, rates, i, s)
 
@@ -610,13 +624,11 @@ real(rp), intent(in), OPTIONAL :: s
 type(ele_struct), pointer :: ele
 type(ele_struct), target :: stubele
 real(rp) coulomb_log
-real(rp) n_part
-
-n_part = lat%param%n_part
+real(rp) lambda
 
 if(PRESENT(i) .and. .not.PRESENT(s)) then
   if(lat%ele(i)%value(l$) .eq. 0.0) then
-    rates%inv_Tz = 0.0
+    rates%inv_Tp = 0.0
     rates%inv_Ta = 0.0
     rates%inv_Tb = 0.0
     return
@@ -631,23 +643,29 @@ else
   STOP
 endif
 
+if (ibs_sim_params%bunched) then
+  lambda = lat%param%n_part / ele%z%sigma
+else
+  lambda = 2.0*sqrt(pi) * lat%param%n_part / lat%param%total_length
+endif
+
 if( ibs_sim_params%set_dispersion ) then
   ele%b%eta = ibs_sim_params%eta_set
   ele%b%etap = ibs_sim_params%etap_set
 endif
 
-call multi_coulomb_log(ibs_sim_params, ele, coulomb_log, n_part)
+call multi_coulomb_log(ibs_sim_params, ele, coulomb_log, lambda)
 
 if(ibs_sim_params%formula == 'cimp') then
-  call cimp1(ele, coulomb_log, rates, n_part)
+  call cimp1(ele, coulomb_log, rates, lambda)
 elseif(ibs_sim_params%formula == 'bjmt') then
-  call bjmt1(ele, coulomb_log, rates, n_part)
+  call bjmt1(ele, coulomb_log, rates, lambda)
 elseif(ibs_sim_params%formula == 'bane') then
-  call bane1(ele, coulomb_log, rates, n_part)
+  call bane1(ele, coulomb_log, rates, lambda)
 elseif(ibs_sim_params%formula == 'mpzt') then
-  call mpzt1(ele, coulomb_log, rates, n_part)
+  call mpzt1(ele, coulomb_log, rates, lambda)
 elseif(ibs_sim_params%formula == 'mpxx') then
-  call mpxx1(ele, coulomb_log, rates, n_part)
+  call mpxx1(ele, coulomb_log, rates, lambda)
 else
   write(*,*) "Invalid IBS formula selected ... terminating"
   write(*,*) "Valid IBS formulas are: cimp, bjmt, bane, mpzt, and mpxx"
@@ -657,7 +675,7 @@ endif
 !replaced by fake_3HC in driver ! IBS theory gives growth rates that go exactly as 1/sigma_z.  Simulate effect of 3rd harmonic
 !replaced by fake_3HC in driver ! cavity by dividing rates by some factor.
 !replaced by fake_3HC in driver if( ibs_sim_params%fake_3HC .gt. 0 ) then
-!replaced by fake_3HC in driver   rates%inv_Tz = rates%inv_Tz / ibs_sim_params%fake_3HC
+!replaced by fake_3HC in driver   rates%inv_Tp = rates%inv_Tp / ibs_sim_params%fake_3HC
 !replaced by fake_3HC in driver   rates%inv_Ta = rates%inv_Ta / ibs_sim_params%fake_3HC
 !replaced by fake_3HC in driver   rates%inv_Tb = rates%inv_Tb / ibs_sim_params%fake_3HC
 !replaced by fake_3HC in driver endif
@@ -667,7 +685,7 @@ end subroutine ibs1
 !-------------------------------------------------------------------------------------------------------------------
 !-------------------------------------------------------------------------------------------------------------------
 !+
-! Subroutine multi_coulomb_log(ibs_sim_params, ele, coulomb_log, n_part)
+! Subroutine multi_coulomb_log(ibs_sim_params, ele, coulomb_log, lambda)
 !
 ! Calculates the value of the Coulomb log using various methods.
 !
@@ -679,24 +697,24 @@ end subroutine ibs1
 ! Input:
 !   ibs_sim_params        - ibs_sim_params_struct: parameters for IBS calculation
 !   ele                   - ele_struct: populated with Twiss parameters
-!   n_part                - real(rp): number of particles in the bunch
+!   lambda                - real(rp): number of particles in the bunch
 ! Output:
 !   coulomb_log           - real(rp): Value of the Coulomb Logarithm
 !-
 
-subroutine multi_coulomb_log(ibs_sim_params, ele, coulomb_log, n_part)
+subroutine multi_coulomb_log(ibs_sim_params, ele, coulomb_log, lambda)
 type(ibs_sim_param_struct) :: ibs_sim_params
 real(rp) coulomb_log
 
 type(ele_struct) ele
 real(rp) gamma, energy, g2
-real(rp) sigma_a, sigma_b, sigma_z, sigma_p, sp2
+real(rp) sigma_a, sigma_b, sigma_p, sp2
 real(rp) sigma_a_beta, sigma_b_beta
 real(rp) emit_a, emit_b
 real(rp) beta_a, beta_b
 real(rp) alpha_a, alpha_b
 real(rp) Da, Db, Dap, Dbp
-real(rp) n_part
+real(rp) lambda
 real(rp) bminstar
 real(rp) bmax
 real(rp) gamma_a, gamma_b
@@ -705,7 +723,7 @@ real(rp) Bbar
 real(rp) u, v, w  !used for Raubenheimer's calculation
 real(rp) qmin, qmax
 real(rp) vol, debye
-real(rp) classical_radius
+real(rp) c_radius
 
 !fgsl variables
 type(c_ptr) :: ptr
@@ -720,7 +738,6 @@ energy = ele%value(E_TOT$)
 call convert_total_energy_to(energy, ele%branch%lat%param%particle, gamma=gamma)
 
 sigma_p = ele%z%sigma_p
-sigma_z = ele%z%sigma
 emit_a = ele%a%emit
 emit_b = ele%b%emit
 
@@ -739,11 +756,11 @@ Dbp = ele%b%etap
 sigma_a = sqrt(sigma_a_beta**2 + (Da**2)*(sigma_p**2))
 sigma_b = sqrt(sigma_b_beta**2 + (Db**2)*(sigma_p**2))
 
-classical_radius = c_light*c_light*e_charge*1.0d-7*abs(charge_of(ele%branch%lat%param%particle))/mass_of(ele%branch%lat%param%particle)
+c_radius = classical_radius(ele%branch%lat%param%particle)
 
 if( ibs_sim_params%clog_to_use == 1 ) then
   !Classic Coulomb Log.
-  coulomb_log = log( (gamma**2)*sigma_b*emit_a/classical_radius/beta_a )
+  coulomb_log = log( (gamma**2)*sigma_b*emit_a/c_radius/beta_a )
 elseif( ibs_sim_params%clog_to_use == 2 ) then
   !Tail cut Raubenheimer gstar (ignores vertical dispersion !)
   Ha = ( Da**2 + (beta_a*Dap + alpha_a*Da)**2 ) / beta_a
@@ -754,7 +771,7 @@ elseif( ibs_sim_params%clog_to_use == 2 ) then
   w = g2*( Da*Da*beta_b/emit_a/emit_a/emit_b + beta_a*beta_b/sp2/emit_a/emit_b )
 
   Bbar = gamma*sqrt( gamma_a*emit_a + gamma_b*emit_b + sp2/g2)
-  qmin = 2.0 * classical_radius / sigma_b / Bbar
+  qmin = 2.0 * c_radius / sigma_b / Bbar
 
   !FGSL integration
   ptr = c_loc(args)
@@ -767,22 +784,22 @@ elseif( ibs_sim_params%clog_to_use == 2 ) then
   call fgsl_function_free(integrand_ready)
   call fgsl_integration_workspace_free(integ_wk)
 
-  qmax = sqrt( ibs_sim_params%tau_a*n_part*c_light*classical_radius**2/4.0d0/pi/g2/emit_a/emit_b/sigma_z/sigma_p * integration_result )
+  qmax = sqrt( ibs_sim_params%tau_a*lambda*c_light*c_radius**2/4.0d0/pi/g2/emit_a/emit_b/sigma_p * integration_result )
 
   coulomb_log = log(qmax/qmin)
 elseif( ibs_sim_params%clog_to_use == 3 ) then
   !Tail cut Bane form: SLAC-PUB-9227
-  vol = (4.0d0*pi)**(3.0d0/2.0d0)*sigma_a*sigma_b*sigma_z*gamma
-  bminstar = sqrt(vol/n_part/pi/(ibs_sim_params%tau_a/gamma)) / sqrt(c_light*gamma*sqrt(emit_a/beta_a))
-  debye = (vol/n_part)**(1.0d0/3.0d0)
+  vol = (4.0d0*pi)**(3.0d0/2.0d0)*sigma_a*sigma_b*gamma
+  bminstar = sqrt(vol/lambda/pi/(ibs_sim_params%tau_a/gamma)) / sqrt(c_light*gamma*sqrt(emit_a/beta_a))
+  debye = (vol/lambda)**(1.0d0/3.0d0)
   bmax = min(min(sigma_a,sigma_b),debye)
   coulomb_log = log(bmax/bminstar)
 elseif( ibs_sim_params%clog_to_use == 4) then
   !Tail cut Kubo, but using relative velocity in all 3 dims, rather than just horizontal
-  vol = (4.0d0*pi)**(3.0d0/2.0d0)*sigma_a*sigma_b*sigma_z*gamma
+  vol = (4.0d0*pi)**(3.0d0/2.0d0)*sigma_a*sigma_b*gamma
   Bbar = sqrt( gamma_a*emit_a + gamma_b*emit_b + sigma_p*sigma_p/gamma/gamma)  !beta in the rest frame
-  bminstar = sqrt(vol/n_part/pi/(ibs_sim_params%tau_a/gamma)) / sqrt(c_light*gamma*Bbar)
-  debye = (vol/n_part)**(1.0d0/3.0d0)
+  bminstar = sqrt(vol/lambda/pi/(ibs_sim_params%tau_a/gamma)) / sqrt(c_light*gamma*Bbar)
+  debye = (vol/lambda)**(1.0d0/3.0d0)
   bmax = min(min(sigma_a,sigma_b),debye)
   coulomb_log = log(bmax/bminstar)
 endif
@@ -878,9 +895,9 @@ use super_recipes_mod, only: super_brent
 
 implicit none
 
-type(lat_struct) lat
-type(ibs_sim_param_struct) ibs_sim_params
-type(normal_modes_struct) mode
+type(lat_struct), target :: lat
+type(ibs_sim_param_struct), target :: ibs_sim_params
+type(normal_modes_struct), target :: mode
 real(rp) sig_z
 real(rp) lb, mb, ub, min_val
 integer status
@@ -891,10 +908,18 @@ lb = 0.90 * mode%sig_z
 mb = mode%sig_z
 ub = 1.50 * mode%sig_z
 
+bl_lat_ptr => lat
+bl_ibs_params_ptr => ibs_sim_params
+bl_mode_ptr => mode
+
 min_val = super_brent(lb,mb,ub, residual_pwd_sig_z, 1.0e-5_rp, 1e-18_rp*abs(lb), sig_z, status)
 
-!------------------------------------------------------------------
-contains
+end subroutine bl_via_mat
+
+!-------------------------------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------------------------------------------
+! Used with bl_via_mat. Made a module procedure (not nested) to avoid a stack trampoline.
 
 function residual_pwd_sig_z(zz, status)
 real(rp) residual_pwd_sig_z
@@ -906,17 +931,14 @@ logical error
 
 !
 
-mode%z%emittance = zz * mode%sigE_E
+bl_mode_ptr%z%emittance = zz * bl_mode_ptr%sigE_E
 
-call transfer_matrix_calc (lat, t6, ix1=0, one_turn=.true.)
-t6 = pwd_mat(lat, t6, ibs_sim_params%inductance, zz)
-! call transfer_matrix_calc_special (lat, t6, ix1=0, one_turn=.true., inductance=ibs_sim_params%inductance, sig_z=zz)
-call make_smat_from_abc(t6, mode, sigma_mat, error)
+call transfer_matrix_calc (bl_lat_ptr, t6, ix1=0, one_turn=.true.)
+t6 = pwd_mat(bl_lat_ptr, t6, bl_ibs_params_ptr%inductance, zz)
+call make_smat_from_abc(t6, bl_mode_ptr, sigma_mat, error)
 
 residual_pwd_sig_z = (abs(sqrt(sigma_mat(5,5)) - zz))/zz
 end function residual_pwd_sig_z
-
-end subroutine bl_via_mat
 
 end module ibs_mod
 

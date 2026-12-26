@@ -61,5 +61,38 @@ l1[e_tot] = 1e9
 
 
 
-use, l0, l1, l2
+!--------
+! Accelerating lcavity with wakes: the wake kick must not depend upon the reference momentum.
+
+cav: lcavity, l = 1, rf_frequency = 1.3e9, voltage = 20e6,
+  lr_wake = {self_wake_on = F, mode = {1.5e9, 1e5, 0, 0, 1, unpol}},
+  sr_wake = {transverse = {1e14, 0, 1e3, 0.25, none, leading}}
+
+l3: line = (cav)
+l3[geometry] = open
+l3[beta_a] = 10
+l3[beta_b] = 10
+l3[e_tot] = 7e6
+
+!--------
+! Short-range wake in a low energy lcavity. The wake changes the energy, and so the velocity and
+! arrival time, of the trailing particle. bmad_standard and runge_kutta tracking must agree.
+
+cav_bs: lcavity, l = 1, rf_frequency = 1.3e9, voltage = 20e6, tracking_method = bmad_standard,
+  sr_wake = {longitudinal = {1e15, 2000, 0, 0.25, none}}
+cav_rk: cav_bs, tracking_method = runge_kutta
+
+l4: line = (cav_bs)
+l4[geometry] = open
+l4[beta_a] = 10
+l4[beta_b] = 10
+l4[e_tot] = 7e6
+
+l5: line = (cav_rk)
+l5[geometry] = open
+l5[beta_a] = 10
+l5[beta_b] = 10
+l5[e_tot] = 7e6
+
+use, l0, l1, l2, l3, l4, l5
 

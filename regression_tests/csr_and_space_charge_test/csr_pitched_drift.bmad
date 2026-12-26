@@ -1,0 +1,5 @@
+! Same as csr_flat_drift.bmad except that the beam line is pitched upward by 0.3 radian.
+
+call, file = csr_flat_drift.bmad
+
+beginning[phi_position] = 0.3

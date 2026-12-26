@@ -304,7 +304,8 @@ if (found_it) then
   read (d_unit, iostat = ios3) space_charge_com_read
   read (d_unit, iostat = ios4) ptc_com_read%max_fringe_order, ptc_com_read%exact_model, ptc_com_read%exact_misalign, &
           ptc_com_read%vertical_kick, ptc_com_read%cut_factor, ptc_com_read%old_integrator, &
-          ptc_com_read%use_orientation_patches, ptc_com_read%print_info_messages, ptc_com_read%translate_patch_drift_time
+          ptc_com_read%use_orientation_patches, ptc_com_read%print_info_messages, ptc_com_read%translate_patch_drift_time, &
+          ptc_com_read%pancake_symplectic, ptc_com_read%pancake_canonical
 
 
   if (ios /= 0 .or. ios2 /= 0 .or. ios3 /= 0 .or. ios4 /= 0) then
@@ -382,10 +383,13 @@ if (found_it) then
   if (extra%exact_model_set)                      ptc_com%exact_model                               = ptc_com_read%exact_model
   if (extra%exact_misalign_set)                   ptc_com%exact_misalign                            = ptc_com_read%exact_misalign
   if (extra%translate_patch_drift_time_set)       ptc_com%translate_patch_drift_time                = ptc_com_read%translate_patch_drift_time
+  if (extra%pancake_symplectic_set)               ptc_com%pancake_symplectic                        = ptc_com_read%pancake_symplectic
+  if (extra%pancake_canonical_set)                ptc_com%pancake_canonical                         = ptc_com_read%pancake_canonical
 
   if (extra%undeterministic_ran_function_called) err_found = .true.  ! So lattice will be reparsed
 
   if (extra%ran_seed /= 0) then
+    call ran_seed_put (extra%ran_seed)                   ! Init all threads (ran_default_state only sets the current thread).
     call ran_default_state (set_state = extra%ran_state) ! Get random state.
   endif
 endif
@@ -500,8 +504,8 @@ type (photon_element_struct), pointer :: ph
 type (photon_reflect_table_struct), pointer :: prt
 type (cylindrical_map_struct), pointer :: cl_map
 type (cartesian_map_struct), pointer :: ct_map
-type (gen_grad_map_struct), pointer :: gg_map
-type (gen_grad1_struct), pointer :: ggcoef
+type (gen_gradients_struct), pointer :: gg_map
+type (gen_grad_curve_struct), pointer :: ggcoef
 type (grid_field_struct), pointer :: g_field
 type (ac_kicker_struct), pointer :: ac
 type (wake_struct), pointer :: wake
@@ -739,22 +743,22 @@ if (n_cyl > 0) then
   enddo
 endif
 
-! Gen_grad_field
+! Gen_gradients field
 
 if (n_gen > 0) then
-  allocate (ele%gen_grad_map(n_gen))
+  allocate (ele%gen_gradients(n_gen))
 
   do i = 1, n_gen
-    gg_map => ele%gen_grad_map(i)
+    gg_map => ele%gen_gradients(i)
 
-    read (d_unit, err = 9120, end = 9120) gg_map%field_scale, gg_map%master_parameter, gg_map%curved_ref_frame, &
+    read (d_unit, err = 9120, end = 9120) gg_map%field_scale, gg_map%master_parameter, gg_map%g_ref, &
                             gg_map%ele_anchor_pt, gg_map%field_type, gg_map%dz, gg_map%r0, ns, gg_map%iz0, gg_map%iz1
-    allocate (gg_map%gg(ns))
+    allocate (gg_map%curve(ns))
     n0 = gg_map%iz0;  n1 = gg_map%iz1
 
-    do j = 1, size(gg_map%gg)
-      ggcoef => gg_map%gg(j)
-      read (d_unit, err = 9120, end = 9120) ggcoef%m, ggcoef%sincos, ggcoef%n_deriv_max, lb2
+    do j = 1, size(gg_map%curve)
+      ggcoef => gg_map%curve(j)
+      read (d_unit, err = 9120, end = 9120) ggcoef%kind, ggcoef%n, ggcoef%m_max, lb2
       allocate (ggcoef%deriv(n0:n1, 0:lb2))
       do k = n0, n1
         read (d_unit, err = 9120, end = 9120) ggcoef%deriv(k,:)

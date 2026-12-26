@@ -1,5 +1,6 @@
 "RK"   ABS 0  0.001500  0.001500  0.000000  0.000000 -0.000001  0.000000   2
 "TRK"  ABS 0  0.001500  0.001500  0.000000  0.000000 -0.000001  0.000000   2
+"RK-Wall-Hit"  ABS 1E-8   0.010000000   0.000497494   4
 "EC_S_Pxy-"    ABS  1E-8  2  1  2  1  1  1  2  1  2
 "EC_U_Pxy-"    ABS  1E-8  4.13E-01  0.00E+00  4.13E-01  0.00E+00  0.00E+00  0.00E+00  4.13E-01  0.00E+00  4.13E-01
 "EC_S_Pxy+"    ABS  1E-8  2  2  2  2  1  2  2  2  2
@@ -45,3 +46,10 @@
 "7 END 1" STR "No Aperture"
 "7 END 2" STR "No Aperture"
 "7 END 3" STR "No Aperture"
+"Superimpose-Continuous-RK"  ABS 1E-8   0.005000000   0.099874922   4
+"Superimpose-Continuous-TRK"  ABS 1E-8   0.005000000   0.099874922   2
+"Superimpose-Wall-Transition-RK"  ABS 1E-8   0.005000000   0.099874922   2
+"Superimpose-Wall-Transition-TRK"  ABS 1E-8   0.005000000   0.099874922   2
+"Slice-Slave-Dist"  ABS 1E-8  -0.500000000   1.000000000
+"Slice-Slave-No-Aperture-Here"  STR " F F"
+"Slice-Slave-RK"  ABS 1E-8   0.001000000   0.309999500   4

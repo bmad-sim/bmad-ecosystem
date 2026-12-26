@@ -44,6 +44,11 @@ To set the number of threads when running a program compiled with \vn{OpenMP}, s
 \begin{example}
   export OMP_NUM_THREADS=8
 \end{example}
+Alternatively, use the \vn{-n_threads} command line switch (\sref{s:command.line}) when starting \tao.
+This takes precedence over \vn{OMP_NUM_THREADS}. Example:
+\begin{example}
+  tao -lat my_lat.bmad -n_threads 8
+\end{example}
 
 This may also be set during Tao runtime as the global parameter \vn{n_threads}. For example:
 \begin{example}

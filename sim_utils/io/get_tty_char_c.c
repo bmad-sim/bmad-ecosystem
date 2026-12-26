@@ -1,3 +1,9 @@
+/* If set, called by get_tty_char_c to wait until a key is available on the given file
+   descriptor. Set by the GTK plot window (qp_gtk_window.c) so the window keeps working while
+   Tao waits in single mode. */
+
+void (*acc_tty_wait_hook) (int fd) = 0;
+
 #ifndef CESR_WINCVF
 
 #include <stdio.h> 
@@ -37,6 +43,10 @@ void get_tty_char_c_(int* ii, int* block, int* flush) {
       fcntl(0, F_SETFL, oldf | O_NONBLOCK); 
    } 
    tcsetattr(0, TCSANOW, &tnocanon); 
+
+/* While blocking, let the wait hook (if set) do the waiting. */
+
+   if (*block && acc_tty_wait_hook) acc_tty_wait_hook(0);
 
 /* EWOULDBLOCK means no characters waiting to be read */ 
 

@@ -20,7 +20,7 @@ type (expression_tree_struct) tree
 type (ele_pointer_struct), allocatable :: ramper(:)
 type (material_struct), pointer :: mater(:), mater2(:)
 
-character(40) :: lat_file  = 'bookkeeper_test.bmad'
+character(400) :: lat_file  = 'bookkeeper_test.bmad'
 character(40) :: loc_str(19) = [character(40):: 'qu1-1', 'qu1-5', 'qu2+1', 'qu2+10', &
           '1>>drift::3:15', 'sb', '3:15', '1>>quad::*', 'octupole::1>>*', &
           'sb##2', 'type::*', 'alias::"q*t"', 'descrip::"So Long"', 'sb%', &
@@ -90,6 +90,20 @@ call transfer_matrix_calc(lat, m1, vec1)
 write (1, '(a, 2es16.8)') '"Overlap-before" ABS 1e-12', m1(2,1), m1(4,3)
 
 !-----------------------------------------
+! Lcavity whose field overlaps other elements. The reference energy of the slaves of the
+! lcavity lord must vary monotonically and be consistent with the lord's reference energy.
+
+call bmad_parser('overlap_lcavity.bmad', lat)
+
+call lat_ele_locator ('CAV1', lat, eles, n_loc, err)
+ele => eles(1)%ele
+slave => pointer_to_slave(ele, ele%n_slave)
+write (1, '(a, 2es16.8)') '"Overlap-lcav-lord" ABS 1', ele%value(e_tot$) - ele%value(e_tot_start$), &
+                                                      ele%value(e_tot$) - slave%value(e_tot$)
+write (1, '(a, 9es16.8)') '"Overlap-lcav-dE" ABS 1', &
+                          (lat%ele(i)%value(e_tot$) - lat%ele(0)%value(e_tot$), i = 1, lat%n_ele_track)
+
+!-----------------------------------------
 
 do i = 1, size(tree_str)
   call expression_string_to_tree(tree_str(i), tree, err, err_str)
@@ -120,6 +134,7 @@ call lat_ele_locator ('ramper::*', lat, ramper, n, err)
 do i = 1, n
   ele => ramper(i)%ele
   ele%control%var(1)%value = 1.0e-8_rp
+  write (1, '(2a, 2i5, a)') quote('Ramper-loc-' // int_str(i)), ' STR  "', ramper(i)%loc, '"'
 enddo
 
 do i = 1, lat%n_ele_max
@@ -162,6 +177,8 @@ do i = 1, size(loc_str)
     write (1, '(a, i0)') '"Loc', i, '" ABS 0  0' 
   else
     write (1, '(a, i0, a, 100(2x, i0))') '"Loc', i, '" ABS 0', (100*eles(j)%ele%ix_branch + eles(j)%ele%ix_ele, j = 1, n_loc)
+    write (1, '(a, i0, a, 100(2x, i0))') '"Net', i, '" ABS 0', (100*(eles(j)%ele%ix_branch - eles(j)%loc%ix_branch) + &
+                                                                    (eles(j)%ele%ix_ele    - eles(j)%loc%ix_ele), j = 1, n_loc)
   endif
 enddo
 
@@ -308,7 +325,11 @@ write (1, '(3a)') '"Aperture-7"   STR "', trim(coord_state_name(orb%state)), '"'
 !
 
 call lat_ele_locator ('quad::*', lat, eles, n_loc, err)
-write (1, '(a, i4)') '"N_Quad_Loc" ABS 0', n_loc
+do i = 1, n_loc
+  write (1, '(a, i0, a, 100(2x, i0))') '"QLoc', i, '" ABS 0', (100*eles(j)%ele%ix_branch + eles(j)%ele%ix_ele, j = 1, n_loc)
+  write (1, '(a, i0, a, 100(2x, i0))') '"QNet', i, '" ABS 0', (100*(eles(j)%ele%ix_branch - eles(j)%loc%ix_branch) + &
+                                                                    (eles(j)%ele%ix_ele - eles(j)%loc%ix_ele), j = 1, n_loc)
+enddo
 
 !----------------------------------------------------------------------
 

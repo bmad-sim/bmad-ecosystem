@@ -132,6 +132,14 @@ See section \sref{s:init.lat} for details.
 If there is a problem with starting \tao, \vn{-log_startup} can be used to create a log file of the
 initialization process.
 %
+\item[-n_threads <n>] \Newline
+Sets the number of OpenMP threads used for parallel calculations. This is an alternative to
+setting the \vn{OMP_NUM_THREADS} environment variable and takes precedence over it. This switch
+also overrides any setting of \vn{global%n_threads} (\sref{s:tao.global.struct}) in the \tao
+initialization file. The number of threads may be changed after startup with the command
+\vn{set global n_threads = <n>}. If \tao was not compiled with OpenMP, an error message is
+printed if \vn{<n>} is greater than 1.
+%
 \item[-no_stopping] \Newline
 For debugging purposes. Prevents \tao from stopping where there is a fatal error.
 %
@@ -336,9 +344,9 @@ with the \vn{multi} structure component for \vn{ele_shape(3)}.
 \index{Initialization!beginning}
 \label{s:init.begin} 
 
-\index{tao_start}\index{tao.init}\index{lattice_file}
+\index{tao_start}\index{tao.init}
 \index{data_file}\index{var_file}\index{plot_file}
-\index{single_mode_file}\index{startup_file}\index{startup_single_mode}
+\index{startup_file}
 \index{beam_file}\index{hook_init_file}
 The initialization starts with the \vn{root} \tao initialization file. The default name for this
 file is \vn{tao.init} but this default may be overridden when \tao is started using the \vn{-init_file}
@@ -353,7 +361,6 @@ namelist contains the variables:
     var_file           = "<file_name>"  ! Default = Tao root init file.
     plot_file          = "<file_name1> \{<file_name2>\} ..."  
                                         ! Default = Tao root init file.
-    single_mode_file   = "<file_name>"  ! Default = Tao root init file.
     startup_file       = "<file_name>"  ! Default = "tao.startup"
     hook_init_file     = "<file_name>"  ! Default = "tao_hook.init"
     init_name          = "<init_name>"  ! Default = "Tao"
@@ -428,10 +435,10 @@ first file on the list. All files, however, can contain \vn{tao_template_plot} a
 \section{Lattice Initialization}\index{initialization!lattice}
 \label{s:init.lat} 
 
-In the \vn{tao_start} namelist (\sref{s:init.begin}), the \vn{lattice_file} variable gives the name
-of the file that contains the \vn{tao_design_lattice} namelist. The default, if \vn{lattice_file} is
-not present is to look in the \tao root initialization file. The \vn{tao_design_lattice} namelist
-defines where the lattice input files are. The variables that are set in the \vn{tao_design_lattice}
+The \vn{tao_design_lattice} namelist is read from the \tao root initialization file
+(\sref{s:init.begin}). This namelist defines where the lattice input files are. If the lattice is
+specified on the command line using the \vn{-lattice_file} switch (\sref{s:command.line}), the
+\vn{tao_design_lattice} namelist is not needed. The variables that are set in the \vn{tao_design_lattice}
 namelist are:
 \index{tao_design_lattice}\index{design_lattice}\index{design_lattice!file}
 \index{design_lattice!parser}\index{n_universes}
@@ -793,7 +800,7 @@ values are:
 \begin{example}
   "lat_or_beam_init"  ! Default. Calculated from the lattice For closed geometry branches and
                       !   from the beam_init structure of open geometry branches. 
-  "beam"              ! Calculated from the beam.
+  "beam"              ! Calculated from the beam itself.
   "beam_init"         ! Calculated from the beam_init structure.
 \end{example}
 See \sref{s:lat.sig.init} for more details.
@@ -967,9 +974,11 @@ The \vn{bmad_com_struct} holds bmad global variables.
     integer runge_kutta_order = 4               ! Runge Kutta order.
     integer default_integ_order = 2             ! PTC integration order.
     integer ptc_max_fringe_order = 2            ! PTC max fringe order (2  = > Quadrupole !).
-    integer max_num_runge_kutta_step = 10000    ! Maximum number of RK steps before particle is considered lost.
+    integer max_num_runge_kutta_step = 10000    ! Maximum number of RK steps before particle 
+                                                !   is considered lost.
 
-    logical rf_phase_below_transition_ref = F   ! Autoscale uses below transition stable point for rfcavities?
+    logical rf_phase_below_transition_ref = F   ! Autoscale takes rfcavities phi0 as relative
+                                                !   to the below transition stable point for?
     logical sr_wakes_on = T                     ! Short range wakefields?
     logical lr_wakes_on = T                     ! Long range wakefields
     logical mat6_track_symmetric = T            ! symmetric offsets
@@ -977,12 +986,14 @@ The \vn{bmad_com_struct} holds bmad global variables.
     logical csr_and_space_charge_on = F         ! Space charge switch
     logical spin_tracking_on = F                ! spin tracking?
     logical backwards_time_tracking_on = F      ! Track backwards in time?
-    logical spin_sokolov_ternov_flipping_on = F ! Spin flipping during synchrotron radiation emission?
+    logical spin_sokolov_ternov_flipping_on = F ! Not currently implemented.
     logical radiation_damping_on = F            ! Damping toggle.
     logical radiation_fluctuations_on = F       ! Fluctuations toggle.
-    logical conserve_taylor_maps = T            ! Enable bookkeeper to set ele%taylor_map_includes_offsets = F?
+    logical conserve_taylor_maps = T            ! Enable bookkeeper to set 
+                                                !    ele%taylor_map_includes_offsets = F?
     logical absolute_time_tracking_default = F  ! Default for lat%absolute_time_tracking
-    logical convert_to_kinetic_momentum = F     ! Cancel finite vector potential edge kicks with symplectic tracking?
+    logical convert_to_kinetic_momentum = F     ! Cancel finite vector potential edge kicks 
+                                                !    with symplectic tracking?
     logical aperture_limit_on = T               ! use apertures in tracking?
     logical ptc_print_info_messages = F         ! Allow PTC to print informational messages?
     logical debug = F                           ! Used for code debugging.
@@ -1260,7 +1271,7 @@ After initialization, the \vn{set beam_init} (\sref{s:set.beam.init}) command ca
 \end{description}
 
 %-----------------------------------------------------------------
-\section{Lattice Sigma Matrix Initialization}
+\section{Lattice Sigma Matrix}
 \index{initialization!lattice sigma matrix}
 \label{s:lat.sig.init}
 
@@ -2376,7 +2387,7 @@ The \vn{plot_page%size} parameter sets the horizontal and vertical size of the p
 %
 \item[plot_page\%subtitle] \Newline
 Subtitle text of the plot. See the description for \vn{plot_page%title}. The defaults here are the
-same as \vn{plot_page%title} except that \vn{y} defaults to 0.97.
+same as \vn{plot_page%title} except that \vn{y} defaults to 0.96.
 %
 \item[plot_page\%text_height] \Newline
 The \vn{plot_page%text_height} parameter sets the overall height of the text that is
@@ -2402,9 +2413,10 @@ the page.  This parameter is a structure which has components:
   x = 0.50            ! Horizontal position
   y = 0.99            ! Vertical position
   units = "%PAGE"     ! Units of x and y (\sref{s:qp.units})
-  justify = "CC"      ! Justification (\sref{s:qp.str.just})
+  justify = "CT"      ! Justification (\sref{s:qp.str.just})
 \end{example}
-The values shown are the defaults.
+The values shown are the defaults. With the default top (\vn{"T"}) vertical justification, \vn{y}
+is the position of the top of the text.
 Also see \vn{page%subtitle}.
 %
 \item[region(N)] \Newline

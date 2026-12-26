@@ -62,7 +62,7 @@ type (wall3d_vertex_struct), pointer :: v_ptr
 type (cylindrical_map_struct), pointer :: cl_map
 type (cartesian_map_term1_struct), pointer :: ct_term
 type (cartesian_map_term1_struct), allocatable :: ct_terms(:)
-type (gen_grad_map_struct), pointer :: gg_map
+type (gen_gradients_struct), pointer :: gg_map
 type (grid_field_struct), pointer :: g_field
 type (cartesian_map_struct), pointer :: ct_map
 type (ac_kicker_struct), pointer :: ac
@@ -267,7 +267,7 @@ if ((ele%key == overlay$ .or. ele%key == group$ .or. ele%key == ramper$) .and. (
 
     a_ptr%r = value
 
-    if (attrib_free_problem(word)) return
+    if (attrib_free_problem(word, hetero_list)) return
     
     err_flag = .false.
     return
@@ -562,6 +562,8 @@ if (key == def_particle_start$ .or. key == def_bmad_com$ .or. key == def_space_c
     if (associated(a_ptrs(1)%l, ptc_com%exact_model))                      bp_com%extra%exact_model_set                 = .true.
     if (associated(a_ptrs(1)%l, ptc_com%exact_misalign))                   bp_com%extra%exact_misalign_set              = .true.
     if (associated(a_ptrs(1)%l, ptc_com%translate_patch_drift_time))       bp_com%extra%translate_patch_drift_time_set  = .true.
+    if (associated(a_ptrs(1)%l, ptc_com%pancake_symplectic))               bp_com%extra%pancake_symplectic_set          = .true.
+    if (associated(a_ptrs(1)%l, ptc_com%pancake_canonical))                bp_com%extra%pancake_canonical_set           = .true.
 
   else
     call parser_error ('BOOKKEEPING ERROR. PLEASE CONTACT A BMAD MAINTAINER!')
@@ -807,10 +809,18 @@ endif
 ! "SURFACE" is old style
 
 ix_attrib = attribute_index(ele, word, attrib_word)
-if (attrib_free_problem(word)) return
+if (attrib_free_problem(word, hetero_list)) return
 
 if (word == "SURFACE") then
-  ix_attrib = 999  
+  ix_attrib = 999
+  attrib_word = word
+endif
+
+! "GEN_GRAD_MAP" is the obsolete straight-frame generalized-gradient format. Keep it recognized
+! (it is no longer a registered attribute) so its dedicated handler can issue a helpful error.
+
+if (word == "GEN_GRAD_MAP") then
+  ix_attrib = 999
   attrib_word = word
 endif
 
@@ -1613,45 +1623,59 @@ if (attrib_word == 'GRID_FIELD') then
 endif
 
 !-------------------------------
-! Gen_Grad_field field
+! Gen_grad_map field: obsolete straight-frame format. Replaced by gen_gradients.
 
 if (attrib_word == 'GEN_GRAD_MAP') then
+  call parser_error ('THE "GEN_GRAD_MAP" FIELD FORMAT IS OBSOLETE AND HAS BEEN REMOVED.', &
+                     'IT IS REPLACED BY THE CURVED-COORDINATE "GEN_GRADIENTS" FORMAT.', &
+                     'CONVERT OLD LATTICE FILES USING util_programs/gen_gradients/gen_grad_map_to_gen_gradients.', &
+                     'PROBLEM OCCURRED FOR ELEMENT: ' // ele%name)
+  return
+endif
 
-  if (.not. expect_this ('=', .true., .true., 'AFTER "GEN_GRAD_MAP"', ele, delim, delim_found)) return
+!-------------------------------
+! Gen_gradients field (curved-coordinate generalized gradients).
+
+if (attrib_word == 'GEN_GRADIENTS') then
+
+  if (.not. expect_this ('=', .true., .true., 'AFTER "GEN_GRADIENTS"', ele, delim, delim_found)) return
   call get_next_word (word, ix_word, '[],(){}', delim, delim_found, call_check = .true.)
 
-  ! "ele1[gen_grad_map] = ele2[gen_grad_map]" construct
+  ! "ele1[gen_gradients] = ele2[gen_gradients]" construct
 
   if (delim == '[') then
-    ele2 => parser_find_ele_for_attrib_transfer ('GEN_GRAD_MAP', word)
+    ele2 => parser_find_ele_for_attrib_transfer ('GEN_GRADIENTS', word)
     if (err_flag) return
-    if (.not. associated(ele2%gen_grad_map)) then
-      call parser_error ('NO GEN_GRAD_MAP ASSOCIATED WITH LATTICE ELEMENT: ' // word)
+    if (.not. associated(ele2%gen_gradients)) then
+      call parser_error ('NO GEN_GRADIENTS ASSOCIATED WITH LATTICE ELEMENT: ' // word)
       return
     endif
-    call transfer_fieldmap(ele2, ele, gen_grad_map$)
+    call transfer_fieldmap(ele2, ele, gen_gradients$)
     return
   endif
 
-  if (associated(ele%gen_grad_map)) then
-    i_ptr = size(ele%gen_grad_map) + 1
-    ele0%gen_grad_map => ele%gen_grad_map
-    allocate(ele%gen_grad_map(i_ptr))
-    allocate(ele%gen_grad_map(i_ptr)%gg(0))
+  if (associated(ele%gen_gradients)) then
+    i_ptr = size(ele%gen_gradients) + 1
+    ele0%gen_gradients => ele%gen_gradients
+    allocate(ele%gen_gradients(i_ptr))
+    allocate(ele%gen_gradients(i_ptr)%curve(0))
     do i = 1, i_ptr-1
-      ele%gen_grad_map(i) = ele0%gen_grad_map(i)
+      ele%gen_gradients(i) = ele0%gen_gradients(i)   ! Note: This is a deep copy of %curve.
     enddo
-    deallocate(ele0%gen_grad_map)
+    ! Note: unlink_fieldmap is used here, and not a simple deallocate, since gfortran does not
+    ! deallocate the allocatable components of the elements of a pointer array when the array
+    ! itself is deallocated.
+    call unlink_fieldmap (gen_gradients = ele0%gen_gradients)
   else
-    allocate(ele%gen_grad_map(1))
-    allocate(ele%gen_grad_map(1)%gg(0))
+    allocate(ele%gen_gradients(1))
+    allocate(ele%gen_gradients(1)%curve(0))
     i_ptr = 1
   endif
 
-  if (.not. expect_this ('{', .true., .true., 'AFTER "GEN_GRAD_MAP"', ele, delim, delim_found)) return
-  gg_map => ele%gen_grad_map(i_ptr)
+  if (.not. expect_this ('{', .true., .true., 'AFTER "GEN_GRADIENTS"', ele, delim, delim_found)) return
+  gg_map => ele%gen_gradients(i_ptr)
 
-  call parse_gen_grad_map(gg_map, ele, lat, delim, delim_found, err_flag)
+  call parse_gen_gradients(gg_map, ele, lat, delim, delim_found, err_flag)
 
   if (ele%key == wiggler$ .or. ele%key == undulator$) ele%field_calc = fieldmap$
   return
@@ -2150,6 +2174,11 @@ case ('SCATTER_METHOD')
   call get_switch (attrib_word, scatter_method_name(1:), ix, err_flag, ele, delim, delim_found); if (err_flag) return
   ele%value(scatter_method$) = ix
 
+case ('FEL_METHOD')
+  call get_switch (attrib_word, fel_method_name(1:), switch, err_flag, ele, delim, delim_found)
+  if (err_flag) return
+  ele%value(fel_method$) = switch
+
 case ('SPACE_CHARGE_METHOD')
   call get_switch (attrib_word, space_charge_method_name(1:), switch, err_flag, ele, delim, delim_found)
   if (err_flag) return
@@ -2335,11 +2364,17 @@ case default   ! normal attribute
       case ('ETAP_Y'); ele%value(deta_ds_master$) = false$
       case ('ETAP_Z'); ele%value(deta_ds_master$) = false$
 
-      case ('DETA_A_DS'); ele%value(deta_ds_master$) = true$
-      case ('DETA_B_DS'); ele%value(deta_ds_master$) = true$
-      case ('DETA_X_DS'); ele%value(deta_ds_master$) = true$
-      case ('DETA_Y_DS'); ele%value(deta_ds_master$) = true$
-      case ('DETA_Z_DS'); ele%value(deta_ds_master$) = true$
+      case ('DETA_A_DS'); ele%value(deta_ds_master$) = true$  ! Old style
+      case ('DETA_B_DS'); ele%value(deta_ds_master$) = true$  ! Old style
+      case ('DETA_X_DS'); ele%value(deta_ds_master$) = true$  ! Old style
+      case ('DETA_Y_DS'); ele%value(deta_ds_master$) = true$  ! Old style
+      case ('DETA_Z_DS'); ele%value(deta_ds_master$) = true$  ! Old style
+
+      case ('DETA_DS_A'); ele%value(deta_ds_master$) = true$
+      case ('DETA_DS_B'); ele%value(deta_ds_master$) = true$
+      case ('DETA_DS_X'); ele%value(deta_ds_master$) = true$
+      case ('DETA_DS_Y'); ele%value(deta_ds_master$) = true$
+      case ('DETA_DS_Z'); ele%value(deta_ds_master$) = true$
 
       case ('E_TOT')
         if (ele%key == def_parameter$) then
@@ -2446,13 +2481,14 @@ end function parser_find_ele_for_attrib_transfer
 !--------------------------------------------------------
 ! contains
 
-function attrib_free_problem (attrib_name) result (is_problem)
+function attrib_free_problem (attrib_name, hetero_list) result (is_problem)
 
 type (ele_attribute_struct) attrib_info
 type (all_pointer_struct) a_ptr
 
 character(*) attrib_name
-logical is_problem, is_free
+integer why_not_free
+logical hetero_list, is_problem, is_free
 
 ! Attributes may be definitely free, definitely dependent, or may be free or
 ! dependent depending upon the state of other element parameters.
@@ -2471,8 +2507,17 @@ if (attrib_info%state == dependent$) then
 endif
 
 if (logic_option(.false., check_free)) then
-  is_free = attribute_free (ele, attrib_name, .false.)
+  is_free = attribute_free (ele, attrib_name, .false., why_not_free = why_not_free)
   if (.not. is_free) then
+    ! A slave parameter that is controlled by the lord would be overwritten by the lattice bookkeeping.
+    if (why_not_free == super_slave$ .or. why_not_free == multipass_slave$) then
+      call parser_error ('PARAMETER NOT FREE TO BE SET: ' // attrib_name, &
+                         'FOR ' // trim(control_name(why_not_free)) // ' ELEMENT: ' // ele%name, &
+                         'SET THE PARAMETER IN THE LORD ELEMENT INSTEAD.')
+      is_problem = .true.
+      return
+    endif
+
     call pointer_to_attribute(ele, attrib_name, .true., a_ptr, err_flag, .false., do_unlink = (how == redef$))
     call set_flags_for_changed_attribute (ele, a_ptr%r, .true.)
   endif

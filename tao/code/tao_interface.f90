@@ -231,7 +231,7 @@ subroutine tao_de_optimizer (abort)
   logical abort
 end subroutine
 
-subroutine tao_ele_shape_info (ix_uni, ele, ele_shapes, e_shape, label_name, y1, y2, ix_shape_min)
+subroutine tao_ele_shape_info (ix_uni, ele, ele_shapes, e_shape, label_name, y1, y2, ix_shape_min, include_undrawn)
   import
   implicit none
   type (ele_struct) ele
@@ -240,6 +240,7 @@ subroutine tao_ele_shape_info (ix_uni, ele, ele_shapes, e_shape, label_name, y1,
   real(rp) y1, y2
   integer ix_uni
   integer, optional :: ix_shape_min
+  logical, optional :: include_undrawn
   character(*) label_name
 end subroutine
 
@@ -333,7 +334,7 @@ function tao_evaluate_tune (q_str, q0, delta_input) result (q_val)
 end function
 
 subroutine tao_evaluate_element_parameters (err, param_name, values, print_err, dflt_ele, &
-                                              dflt_source, dflt_component, dflt_uni, eval_point, info)
+                                              dflt_source, dflt_component, dflt_uni, dflt_eval_point, info, drop_slaves)
   import
   implicit none
   type (ele_struct), pointer, optional :: dflt_ele
@@ -342,9 +343,10 @@ type (tao_expression_info_struct), allocatable, optional :: info(:)
   character(*) dflt_source
   character(*), optional :: dflt_component
   real(rp), allocatable :: values(:)
-  integer, optional :: dflt_uni, eval_point
+  integer, optional :: dflt_uni, dflt_eval_point
   logical err
   logical :: print_err
+  logical, optional :: drop_slaves
 end subroutine
 
 recursive &
@@ -721,7 +723,7 @@ function tao_pointer_to_building_wall_shape (wall_name) result (e_shape)
   character(*) wall_name
 end function
 
-function tao_pointer_to_ele_shape (ix_uni, ele, ele_shape, dat_var_name, dat_var_value, ix_shape_min) result (e_shape)
+function tao_pointer_to_ele_shape (ix_uni, ele, ele_shape, dat_var_name, dat_var_value, ix_shape_min, include_undrawn) result (e_shape)
   import
   implicit none
   integer ix_uni
@@ -730,6 +732,7 @@ function tao_pointer_to_ele_shape (ix_uni, ele, ele_shape, dat_var_name, dat_var
   character(*), optional :: dat_var_name
   real(rp), optional :: dat_var_value
   integer, optional :: ix_shape_min
+  logical, optional :: include_undrawn
   type (tao_ele_shape_struct), pointer :: e_shape
 end function
 
@@ -803,6 +806,18 @@ subroutine tao_run_cmd (which, abort)
   implicit none
   character(*) which
   logical abort
+end subroutine
+
+subroutine tao_run_program (command, lines, err)
+  implicit none
+  character(*) command, lines(:)
+  logical, optional :: err
+end subroutine
+
+subroutine tao_run_python_script (script, lines, err)
+  implicit none
+  character(*) script, lines(:)
+  logical, optional :: err
 end subroutine
 
 subroutine tao_scale_ping_data (u)
@@ -931,6 +946,13 @@ end subroutine
 subroutine tao_show_cmd (what)
   implicit none
   character(*) what
+end subroutine
+
+subroutine tao_show_this_capture (what, result_id, lines, nl)
+  implicit none
+  character(*) what, result_id
+  character(*), allocatable :: lines(:)
+  integer nl
 end subroutine
 
 subroutine tao_show_this (what, result_id, lines, nl)
