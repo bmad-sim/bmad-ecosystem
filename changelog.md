@@ -15,6 +15,10 @@ Types of entries:
   The element is now kept between the two kickers. Also the length of collimators is now written for Elegant.
   When translating to MAD without a reference orbit, the fringe maps of a `quadrupole` or `sbend` are now calculated
   using a properly initialized zero orbit. Before, the maps were garbage or the program stopped.
+- 2026-12-24 Fixed: Translation of `patch` elements to Elegant (issue #1198). A patch was translated to a
+  `malign`, which only adds constants to the particle coordinates and so is not a rotation, plus a `rotate`
+  that was used in the beam line but never defined. A patch is now translated to an `ematrix` that is the
+  linearization of the patch map about the reference orbit. Reference energy changes are included.
 - 2026-12-24 Fixed: Translation to Elegant `ematrix` elements (`taylor`, `match`, and elements replaced by a
   matrix model such as `sol_quad`). Second order `taylor` terms were written as `Rij` instead of `Tijk`, so they
   replaced the first order terms. Bmad phase space coordinates are now converted to Elegant coordinates:
