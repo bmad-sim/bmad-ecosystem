@@ -80,12 +80,12 @@ character(300) line, knl_str, ksl_str
 character(200) sdds_base
 character(40) orig_name, str, bmad_params(20), elegant_params(20)
 character(40), allocatable :: names(:)
-character(4000) line_out   ! Can be this large for taylor maps.
+character(8000) line_out   ! Can be this large for taylor maps.
 character(2) continue_char, eol_char, comment_char, separator_char
 character(1), parameter :: num(9) = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
 
 logical, optional :: use_matrix_model, include_apertures, err
-logical init_needed, err_flag, monopole
+logical init_needed, z_ok, err_flag, monopole
 logical parsing, warn_printed, converted, ptc_exact_model
 logical print_err, wig_note_printed, wig_ok
 
@@ -169,6 +169,7 @@ endif
 lat_out = lat
 call allocate_lat_ele_array(lat_out, 2*branch%n_ele_max, branch%ix_branch)
 branch_out => lat_out%branch(branch%ix_branch)
+branch_out%ele%logic = .false.  ! Set True for taylor elements that represent a linear matrix model.
 
 if (present(ref_orbit)) then
   call reallocate_coord(orbit_out, size(ref_orbit))
@@ -292,26 +293,45 @@ do
         write (kicker_ele%name, '(a1, a, i0)') key_name(ele%key), '_KICKER_', j_count
         kicker_ele%value(hkick$) = val(hkick$) / 2
         kicker_ele%value(vkick$) = val(vkick$) / 2
+
+        ! Change in z with the kick distributed through the element.
+        call init_coord(orb_start, orbit_out(ix_ele-1)%vec, ele, upstream_end$)
+        call track1 (orb_start, ele, branch_out%param, orb_end)
+        z_ok = (orb_end%state == alive$)
+        f = orb_end%vec(5) - orb_start%vec(5)
+
         val(hkick$) = 0; val(vkick$) = 0
         if (ele%key == sbend$) then
-          f = val(dg$) * val(l$) / 2
-          kicker_ele%value(hkick$) = kicker_ele%value(hkick$) - cos(ele%value(ref_tilt_tot$)) * f
-          kicker_ele%value(vkick$) = kicker_ele%value(vkick$) - sin(ele%value(ref_tilt_tot$)) * f
+          a = val(dg$) * val(l$) / 2
+          kicker_ele%value(hkick$) = kicker_ele%value(hkick$) - cos(ele%value(ref_tilt_tot$)) * a
+          kicker_ele%value(vkick$) = kicker_ele%value(vkick$) - sin(ele%value(ref_tilt_tot$)) * a
           val(dg$) = 0
         endif
-        !!! write (taylor_ele%name, '(a, i0)') 'Z_SHIFTER', j_count 
-        taylor_ele%name = ele%name
+
+        ! And subtract the change in z with half the kick applied before the element.
+        orb_start%vec(2) = orb_start%vec(2) + kicker_ele%value(hkick$)
+        orb_start%vec(4) = orb_start%vec(4) + kicker_ele%value(vkick$)
+        call track1 (orb_start, ele, branch_out%param, orb_end)
+        f = f - (orb_end%vec(5) - orb_start%vec(5))
+        if (.not. z_ok .or. orb_end%state /= alive$) f = 0
+
+        write (taylor_ele%name, '(a, i0)') 'Z_SHIFTER', j_count
+        taylor_ele%logic = .true.
         call taylor_make_unit(taylor_ele%taylor)
-        orb_start = orbit_out(ix_ele-1)
-        orb_start%vec(2) = orb_start%vec(2) - kicker_ele%value(hkick$)
-        orb_start%vec(4) = orb_start%vec(4) - kicker_ele%value(vkick$)
-        call track1 (orb_start, ele, branch_out%param, orb_end) 
-        ele%key = -1  ! Mark to ignore
-        f = (ele%map_ref_orb_out%vec(5) - ele%map_ref_orb_in%vec(5)) - (orb_end%vec(5) - orb_start%vec(5))
         call add_taylor_term (taylor_ele%taylor(5), f, [0, 0, 0, 0, 0, 0])
-        call insert_element (lat_out, kicker_ele, ix_ele+1, branch_out%ix_branch, orbit_out)
-        call insert_element (lat_out, taylor_ele, ix_ele+2, branch_out%ix_branch, orbit_out)
-        call insert_element (lat_out, kicker_ele, ix_ele+3, branch_out%ix_branch, orbit_out)
+
+        ! Note: The ele pointer is invalid after an insert.
+        call insert_element (lat_out, kicker_ele, ix_ele, branch_out%ix_branch, orbit_out)
+        call insert_element (lat_out, kicker_ele, ix_ele+2, branch_out%ix_branch, orbit_out)
+        call insert_element (lat_out, taylor_ele, ix_ele+3, branch_out%ix_branch, orbit_out)
+
+        ! The reference orbit at the ends of the element now has the kicker kicks.
+        if (present(ref_orbit)) then
+          orbit_out(ix_ele)%vec(2)   = orbit_out(ix_ele)%vec(2)   + kicker_ele%value(hkick$)
+          orbit_out(ix_ele)%vec(4)   = orbit_out(ix_ele)%vec(4)   + kicker_ele%value(vkick$)
+          orbit_out(ix_ele+1)%vec(2) = orbit_out(ix_ele+1)%vec(2) - kicker_ele%value(hkick$)
+          orbit_out(ix_ele+1)%vec(4) = orbit_out(ix_ele+1)%vec(4) - kicker_ele%value(vkick$)
+        endif
         cycle
       endif
     endif
@@ -389,6 +409,7 @@ do
     call make_mat6 (drift_ele, branch_out%param)
     taylor_ele%mat6 = matmul(matmul(drift_ele%mat6, ele%mat6), drift_ele%mat6)
     call mat6_to_taylor (taylor_ele%vec0, taylor_ele%mat6, taylor_ele%taylor)
+    taylor_ele%logic = .true.
 
     ! Add drifts before and after wigglers and sol_quads so total length is invariant
     j_count = j_count + 1
@@ -644,21 +665,7 @@ do
     elegant_params(:5) = [character(40):: 'l', 'ks', 'dx', 'dy', 'dz']
 
   case (taylor$)   ! Elegant
-    write (line_out, '(2a)') trim(ele%name) // ': ematrix'
-    do i = 1, 6
-      f = taylor_coef(ele%taylor(i), [0,0,0,0,0,0])
-      call value_to_line (line_out, f, 'c' // int_str(i), 'R')
-
-      do j = 1, 6
-        f = taylor_coef(ele%taylor(i), taylor_expn([j]))
-        call value_to_line (line_out, f, 'r' // int_str(i) // int_str(j), 'R')
-
-        do k = 1, j
-          f = taylor_coef(ele%taylor(i), taylor_expn([j,k]))
-          call value_to_line (line_out, f, 'r' // int_str(i) // int_str(j), 'R')
-        enddo
-      enddo
-    enddo
+    call ematrix_translate (ele, ele%taylor, ele%logic, line_out)
 
     tilt = ele%value(tilt$)
     bmad_params(:1) = [character(40):: 'l']
@@ -703,7 +710,7 @@ do
     else
       write (line_out, '(2a)') trim(ele%name) // ': rcol'
     endif
-    call value_to_line (line_out, ab_ele%value(l$), 'l', 'R')
+    call value_to_line (line_out, ele%value(l$), 'l', 'R')
 
     r_max = (ele%value(x2_limit$) + ele%value(x1_limit$)) / 2
     r0 = (ele%value(x2_limit$) - ele%value(x1_limit$)) / 2
@@ -769,16 +776,10 @@ do
     call value_to_line (line_out, ele%floor%psi,   'psi', 'R')
 
   case (match$)   ! Elegant
-    write (line_out, '(2a)') trim(ele%name) // ': ematrix'
-    call value_to_line (line_out, ele%vec0(1),  'C1', 'R')
-    call value_to_line (line_out, ele%vec0(2),  'C2', 'R')
-    call value_to_line (line_out, ele%vec0(3),  'C3', 'R')
-    call value_to_line (line_out, ele%vec0(4),  'C4', 'R')
-    call value_to_line (line_out, ele%vec0(5),  'C5', 'R')
-    call value_to_line (line_out, ele%vec0(6),  'C6', 'R')
-    do i = 1, 6; do j = 1, 6
-      call value_to_line (line_out, ele%mat6(i,j),  'R' // num(i) // num(j), 'R')
-    enddo; enddo
+    call mat6_to_taylor (ele%vec0, ele%mat6, taylor_a)
+    call ematrix_translate (ele, taylor_a, .false., line_out)
+    bmad_params(:1) = [character(40):: 'l']
+    elegant_params(:1) = [character(40):: 'l']
 
   case default
     call out_io (s_error$, r_name, 'I DO NOT KNOW HOW TO TRANSLATE ELEMENT: ' // ele%name, &
@@ -964,6 +965,158 @@ enddo
 write (iu, '(2a)') trim(line_out), trim(eol_char)
 
 end subroutine write_line
+
+!------------------------------------------------------------------------
+! contains
+!+
+! Subroutine ematrix_translate (ele, taylor, linear_only, line_out)
+!
+! Translate a Bmad Taylor map to an Elegant EMATRIX element.
+!
+! Elegant tracks with
+!   v_out(i) = C_i + Sum_j R_ij * v(j) + Sum_{k <= j} T_ijk * v(j) * v(k),    v = (x, x', y, y', s, delta)
+! where x' and y' are slopes, s is the distance traveled with respect to the beam average at the
+! entrance, and delta is the relative momentum deviation. Transforming between Bmad and Elegant coordinates:
+!   px = x' * (1 + delta) / sqrt(1 + x'^2 + y'^2)
+!   z  = -s                                         ! At the entrance
+!   s  = L * beta / beta_ref - z                    ! At the exit
+! L appears in the last equation since z is with respect to the reference particle. Elegant
+! itself only uses the EMATRIX length for calculating the position along the beam line.
+!
+! The transformation is done using truncated power series. A series p(0:6,0:6) has p(j,k), k <= j, as the
+! coefficient of v(j) * v(k) where v(0) is defined to be 1. So p(0,0) is the constant
+! term and p(j,0) are the linear terms.
+!
+! Input:
+!   ele         -- ele_struct: Element the map is for.
+!   taylor(6)   -- taylor_struct: Phase space map in Bmad coordinates.
+!   linear_only -- logical: Drop the 2nd order terms? Used when the map is just a linear model of the element
+!                    in which case the 2nd order terms from the coordinate transformation are not meaningful.
+!
+! Output:
+!   line_out    -- character(*): Elegant element definition.
+!-
+
+subroutine ematrix_translate (ele, taylor, linear_only, line_out)
+
+type (ele_struct) ele
+type (taylor_struct) taylor(6)
+
+real(rp), dimension(0:6,0:6) :: one, inv, rel_p, pc, beta, prod
+real(rp) v(0:6,0:6,6), v_out(0:6,0:6,6)
+integer i, j, k, n
+logical linear_only
+character(*) line_out
+
+! v(:,:,i) starts as Elegant coordinate #i and is then converted to Bmad coordinate #i.
+
+one = 0;  one(0,0) = 1
+v = 0
+do i = 1, 6
+  v(i,0,i) = 1
+enddo
+
+rel_p = one + v(:,:,6)
+inv = inv_sqrt_series(one + mult_series(v(:,:,2), v(:,:,2)) + mult_series(v(:,:,4), v(:,:,4)))
+inv = mult_series(rel_p, inv)
+v(:,:,2) = mult_series(v(:,:,2), inv)
+v(:,:,4) = mult_series(v(:,:,4), inv)
+v(:,:,5) = -v(:,:,5)
+
+! Apply map
+
+do i = 1, 6
+  v(0,0,i) = v(0,0,i) - taylor(i)%ref
+enddo
+
+v_out = 0
+do i = 1, 6
+  do n = 1, size(taylor(i)%term)
+    prod = taylor(i)%term(n)%coef * one
+    do j = 1, 6
+      do k = 1, taylor(i)%term(n)%expn(j)
+        prod = mult_series(prod, v(:,:,j))
+      enddo
+    enddo
+    v_out(:,:,i) = v_out(:,:,i) + prod
+  enddo
+enddo
+
+! Convert back to Elegant coordinates
+
+rel_p = one + v_out(:,:,6)
+inv = inv_sqrt_series(mult_series(rel_p, rel_p) - mult_series(v_out(:,:,2), v_out(:,:,2)) - &
+                                                  mult_series(v_out(:,:,4), v_out(:,:,4)))
+v_out(:,:,2) = mult_series(v_out(:,:,2), inv)
+v_out(:,:,4) = mult_series(v_out(:,:,4), inv)
+
+v_out(:,:,5) = -v_out(:,:,5)
+if (ele%value(l$) /= 0) then
+  pc = ele%value(p0c$) * rel_p
+  beta = mult_series(pc, inv_sqrt_series(mult_series(pc, pc) + mass_of(ele%ref_species)**2 * one))
+  v_out(:,:,5) = v_out(:,:,5) + (ele%value(l$) * ele%value(e_tot$) / ele%value(p0c$)) * beta
+endif
+
+! And write
+
+line_out = trim(ele%name) // ': ematrix'
+
+do i = 1, 6
+  call value_to_line (line_out, v_out(0,0,i), 'c' // int_str(i), 'R')
+  do j = 1, 6
+    call value_to_line (line_out, v_out(j,0,i), 'r' // int_str(i) // int_str(j), 'R')
+  enddo
+  if (linear_only) cycle
+  do j = 1, 6
+    do k = 1, j
+      call value_to_line (line_out, v_out(j,k,i), 't' // int_str(i) // int_str(j) // int_str(k), 'R')
+    enddo
+  enddo
+enddo
+
+end subroutine ematrix_translate
+
+!------------------------------------------------------------------------
+! contains
+! Function to multiply two power series and truncate to 2nd order. See ematrix_translate.
+
+function mult_series (a, b) result (c)
+
+real(rp), intent(in) :: a(0:6,0:6), b(0:6,0:6)
+real(rp) c(0:6,0:6)
+integer j, k
+
+!
+
+c = a(0,0) * b + b(0,0) * a
+c(0,0) = a(0,0) * b(0,0)
+
+do j = 1, 6
+  do k = 1, 6
+    c(max(j,k), min(j,k)) = c(max(j,k), min(j,k)) + a(j,0) * b(k,0)
+  enddo
+enddo
+
+end function mult_series
+
+!------------------------------------------------------------------------
+! contains
+! Function to calculate 1/sqrt(a) for a power series truncated to 2nd order. See ematrix_translate.
+
+function inv_sqrt_series (a) result (c)
+
+real(rp), intent(in) :: a(0:6,0:6)
+real(rp) c(0:6,0:6), e(0:6,0:6)
+
+!
+
+e = a / a(0,0)
+e(0,0) = 0
+c = -0.5_rp * e + 0.375_rp * mult_series(e, e)
+c(0,0) = 1
+c = c / sqrt(a(0,0))
+
+end function inv_sqrt_series
 
 !------------------------------------------------------------------------
 ! contains

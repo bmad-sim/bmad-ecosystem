@@ -334,7 +334,7 @@ function tao_evaluate_tune (q_str, q0, delta_input) result (q_val)
 end function
 
 subroutine tao_evaluate_element_parameters (err, param_name, values, print_err, dflt_ele, &
-                                              dflt_source, dflt_component, dflt_uni, eval_point, info)
+                                              dflt_source, dflt_component, dflt_uni, dflt_eval_point, info, drop_slaves)
   import
   implicit none
   type (ele_struct), pointer, optional :: dflt_ele
@@ -343,9 +343,10 @@ type (tao_expression_info_struct), allocatable, optional :: info(:)
   character(*) dflt_source
   character(*), optional :: dflt_component
   real(rp), allocatable :: values(:)
-  integer, optional :: dflt_uni, eval_point
+  integer, optional :: dflt_uni, dflt_eval_point
   logical err
   logical :: print_err
+  logical, optional :: drop_slaves
 end subroutine
 
 recursive &
