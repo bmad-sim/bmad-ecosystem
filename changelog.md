@@ -20,6 +20,14 @@ Types of entries:
   replaced the first order terms. Bmad phase space coordinates are now converted to Elegant coordinates:
   slopes instead of momenta, and path length, which has the opposite sign to z and includes the element length.
   The length of a `match` element is now also written.
+- 2026-12-24 Fixed: After `expand_lattice`, setting `csr_method` or `space_charge_method` in a lattice file
+  using a range, list, or wild cards (`m1:m2[csr_method] = 1_dim`) was silently ignored for any matched
+  `super_slave` since the bookkeeping overwrites the slave value with the `super_lord` value. The
+  super_lords that control the slave value are now also set. Note: This can turn on (or off) CSR and
+  space charge in elements where such a set previously had no effect. Setting a directly named slave
+  (`b#1[csr_method] = 1_dim`), which was also silently ignored, is now an error. The exception is an
+  `em_field` slave with multiple lords where the slave value is used. Issue #2328. Regression test
+  `parse_test` covers this.
 - 2026-12-21 Fixed: After `expand_lattice`, setting a parameter of a directly named `super_slave` or
   `multipass_slave` in a lattice file (`b#1[k1] = 0.1`) was silently ignored if `attribute_free` says
   the parameter is controlled by the lord. This is now an error. Issue #2328. Regression test

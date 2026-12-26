@@ -52,6 +52,7 @@ real(rp) v1, v2
 
 integer ix_word, i, j, n, ix, ix1, ix2, n_plat_ele, ixx, ix_word_1
 integer key, n_max_old, n_loc, n_def_ele, is, is2, ib, ie, why_not_free, status
+integer, parameter :: minor_key(5) = [pipe$, instrument$, monitor$, ecollimator$, rcollimator$]
 integer, pointer :: n_max
 
 character(*) lat_file
@@ -65,7 +66,7 @@ character(*), parameter :: r_name = 'bmad_parser2'
 logical, optional :: make_mats6, err_flag
 logical parsing, found, delim_found, err, key_here, move
 logical end_of_file, finished, good_attrib, wildcards_permitted, integer_permitted
-logical multiple_eles_here, heterogeneous_ele_list
+logical multiple_eles_here, heterogeneous_ele_list, set_super_lords, has_major_lord
 
 ! Init...
 
@@ -550,17 +551,38 @@ parsing_loop: do
       ! When setting a hetero set of eles, cycle if not a valid attrib for this ele
       if (heterogeneous_ele_list .and. attribute_index(ele, word_2) == 0) cycle  
 
-      if (multiple_eles_here .and. (ele%slave_status == super_slave$ .or. ele%slave_status == multipass_slave$)) then
-        if (.not. attribute_free(ele, word_2, .false., why_not_free = why_not_free)) then
-          if (why_not_free == super_slave$ .or. why_not_free == multipass_slave$) then
-            ele => pointer_to_lord(ele, 1)
-            if (ele%slave_status == multipass_slave$) ele => pointer_to_lord(ele, 1)
+      found = .true.
+
+      ! A super_slave parameter that is free (EG: csr_method) will, in general, still be overwritten by the lattice
+      ! bookkeeping using the super_lord values. So also set the super_lord(s) or, if the slave is directly named,
+      ! generate an error. The exception is the length since the slave length is not the lord length.
+      ! Note: Do not set the multipass_lord of a super_lord since a parameter that is free may vary from pass to pass.
+
+      set_super_lords = .false.
+
+      if (ele%slave_status == super_slave$ .or. ele%slave_status == multipass_slave$) then
+        if (attribute_free(ele, word_2, .false., why_not_free = why_not_free)) then
+          ix = attribute_index(ele, word_2)
+          set_super_lords = (ele%slave_status == super_slave$ .and. ix > 0 .and. ix /= l$)
+
+          if (set_super_lords .and. .not. multiple_eles_here) then
+            ! The bookkeeping does not overwrite the value in an em_field slave with multiple lords.
+            if (ele%key /= em_field$ .or. ele%n_lord == 1) then
+              call parser_error ('SETTING THIS PARAMETER IN A SUPER_SLAVE HAS NO EFFECT: ' // word_2, &
+                                 'FOR SUPER_SLAVE ELEMENT: ' // ele%name, &
+                                 'SET THE PARAMETER IN THE LORD ELEMENT INSTEAD.')
+              cycle
+            endif
+            set_super_lords = .false.
           endif
+
+        elseif (multiple_eles_here .and. (why_not_free == super_slave$ .or. why_not_free == multipass_slave$)) then
+          ele => pointer_to_lord(ele, 1)
+          if (ele%slave_status == multipass_slave$) ele => pointer_to_lord(ele, 1)
         endif
       endif
 
       bp_com%parse_line = parse_line_save
-      found = .true.
       call parser_set_attribute (redef$, ele, delim, delim_found, err, check_free = .true., heterogeneous_ele_list = heterogeneous_ele_list)
       if (.not. err .and. delim_found) then
         call parser_error ('BAD DELIMITER: ' // delim)
@@ -568,6 +590,27 @@ parsing_loop: do
       endif
 
       call set_flags_for_changed_attribute (ele)
+
+      if (err .or. .not. set_super_lords) cycle
+
+      ! Only set the lords that the bookkeeping (see makeup_super_slave) uses: The "major" lords or, if there are none,
+      ! the first lord. For example, "quadrupole::*[csr_method] = off" should not affect a pipe under a quadrupole.
+
+      has_major_lord = .false.
+      do j = 1, ele%n_lord
+        lord => pointer_to_lord(ele, j)
+        if (lord%lord_status == super_lord$ .and. all(lord%key /= minor_key)) has_major_lord = .true.
+      enddo
+
+      do j = 1, ele%n_lord
+        lord => pointer_to_lord(ele, j)
+        if (lord%lord_status /= super_lord$) cycle
+        if (has_major_lord .and. any(lord%key == minor_key)) cycle
+        bp_com%parse_line = parse_line_save
+        call parser_set_attribute (redef$, lord, delim, delim_found, err, check_free = .true., heterogeneous_ele_list = heterogeneous_ele_list)
+        call set_flags_for_changed_attribute (lord)
+        if (.not. has_major_lord) exit
+      enddo
     enddo
 
     bp_com%parse_line = '' ! Needed if last call to parser_set_attribute did not have a set.

@@ -17,8 +17,13 @@ s: sbend, l = 1, angle = 0.01
 mk2: marker, superimpose, ref = s     ! Splits s into s#1 and s#2
 dm: drift, l = 1
 qm: quadrupole, l = 0.4, superimpose, ref = dm
+m3: marker, superimpose, ref = dm      ! Splits qm\1 and qm\2
+p: pipe, l = 1
+q: quadrupole, l = 0.6, superimpose, ref = p, offset = 0.5  ! p\q has super_lords p and q.
+m4: marker
+d3: drift, l = 1
 mp: line[multipass] = (dm)
-ln: line = (d, m1, b, m2, s, mp, mp)
+ln: line = (d, m1, b, m2, s, mp, mp, m4, p, d3)
 use, ln
 
 expand_lattice
@@ -28,3 +33,13 @@ s#%[k1] = 0.01       ! Super_slaves s#1 and s#2: Sets s.
 qm\%[k1] = 0.5       ! Multipass_slaves: Sets the multipass_lord qm.
 b#1[l] = 0.7         ! The length is free in a super_slave.
 b#2[l] = 0.3
+
+! csr_method and space_charge_method are free in a super_slave but the bookkeeping uses the super_lord value.
+! So with a range or wild card the super_lord is also set.
+
+m1:m2[csr_method] = 1_dim            ! Sets b.
+s#%[space_charge_method] = slice     ! Sets s.
+qm\1#%[csr_method] = 1_dim           ! Sets super_lord qm\1 but not qm\2 nor the multipass_lord qm.
+m4:end[csr_method] = 1_dim           ! Sets p and q.
+m4:end[space_charge_method] = slice  ! Sets p and q.
+quadrupole::p*[csr_method] = off     ! Matches p\q. Sets q but not p.
