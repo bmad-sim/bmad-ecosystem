@@ -433,31 +433,10 @@ if (slave%key == sbend$ .and. lord%value(p0c$) /= 0) then
   slave%value(dg$) = (lord%value(g$) + lord%value(dg$)) - slave%value(g$)
 endif
 
-! Multipoles. Note: p0c = 0 Can happen if not finished parsing lattice file.
+! Multipoles are not stored in the slave. multipole_ele_to_ab and multipole_ele_to_kt get them from the lord.
 
-if (associated (slave%a_pole) .and. slave%value(p0c$) /= 0) then
-  if (lord%key == multipole$) then
-    slave%a_pole = lord%a_pole * lord%value(p0c$) / slave%value(p0c$)
-
-  elseif (lord%field_master) then  
-    slave%a_pole = lord%a_pole
-    slave%b_pole = lord%b_pole
-
-  else
-    slave%a_pole = lord%a_pole * lord%value(p0c$) / slave%value(p0c$)
-    slave%b_pole = lord%b_pole * lord%value(p0c$) / slave%value(p0c$)
-  endif
-  slave%multipoles_on    = lord%multipoles_on
-  slave%scale_multipoles = lord%scale_multipoles
-endif
-
-! Electric Multipoles
-
-if (associated (slave%a_pole_elec)) then
-  slave%a_pole_elec      = lord%a_pole_elec
-  slave%b_pole_elec      = lord%b_pole_elec
-  slave%multipoles_on    = lord%multipoles_on
-endif
+slave%multipoles_on    = lord%multipoles_on
+slave%scale_multipoles = lord%scale_multipoles
 
 ! Custom attributes
 

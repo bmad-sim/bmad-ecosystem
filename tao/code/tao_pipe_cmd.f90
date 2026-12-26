@@ -2777,6 +2777,8 @@ case ('ele:elec_multipoles')
   u => point_to_uni(line, .true., err); if (err) return
   tao_lat => point_to_tao_lat(line, u, err, which, tail_str); if (err) return
   ele => point_to_ele(line, tao_lat%lat, err); if (err) return
+  ele0 => ele      ! The multipoles of a multipass_slave are stored in the lord.
+  if (ele%slave_status == multipass_slave$) ele0 => pointer_to_multipass_lord(ele)
 
   nl=incr(nl); write (li(nl), lmt) 'multipoles_on;LOGIC;T;', ele%multipoles_on
   if (attribute_index(ele, 'SCALE_MULTIPOLES') == scale_multipoles$) then
@@ -2787,7 +2789,7 @@ case ('ele:elec_multipoles')
 
   nl=incr(nl); li(nl) = 'An_elec;Bn_elec;An_elec (Scaled);Bn_elec (Scaled)'
 
-  if (.not. associated(ele%a_pole_elec)) then
+  if (.not. associated(ele0%a_pole_elec)) then
     call end_stuff(li, nl)
     return
   endif
@@ -2795,8 +2797,8 @@ case ('ele:elec_multipoles')
   call multipole_ele_to_ab (ele, .false., ix_pole_max, a, b, electric$)
 
   do i = 0, n_pole_maxx
-    if (ele%a_pole_elec(i) == 0 .and. ele%b_pole_elec(i) == 0) cycle
-    nl=incr(nl); write (li(nl), '(i0, 4(a, es24.15e3))') i, ';', ele%a_pole_elec(i), ';', ele%b_pole_elec(i), ';', a(i), ';', b(i)
+    if (ele0%a_pole_elec(i) == 0 .and. ele0%b_pole_elec(i) == 0) cycle
+    nl=incr(nl); write (li(nl), '(i0, 4(a, es24.15e3))') i, ';', ele0%a_pole_elec(i), ';', ele0%b_pole_elec(i), ';', a(i), ';', b(i)
   enddo
 
 !------------------------------------------------------------------------------------------------
@@ -3505,6 +3507,8 @@ case ('ele:multipoles')
   u => point_to_uni(line, .true., err); if (err) return
   tao_lat => point_to_tao_lat(line, u, err, which, tail_str); if (err) return
   ele => point_to_ele(line, tao_lat%lat, err); if (err) return
+  ele0 => ele      ! The multipoles of a multipass_slave are stored in the lord.
+  if (ele%slave_status == multipass_slave$) ele0 => pointer_to_multipass_lord(ele)
 
   nl=incr(nl); write (li(nl), lmt) 'multipoles_on;LOGIC;T;', ele%multipoles_on
   if (attribute_index(ele, 'SCALE_MULTIPOLES') == scale_multipoles$) then
@@ -3540,11 +3544,11 @@ case ('ele:multipoles')
 
     if (ele%key == multipole$) then
       nl=incr(nl); write (li(nl), '(i0, 6(a, es24.15e3))') i, ';', &
-                      ele%a_pole(i), ';', ele%b_pole(i), ';', knl(i), ';', tn(i), ';', a(i), ';', b(i)
+                      ele0%a_pole(i), ';', ele0%b_pole(i), ';', knl(i), ';', tn(i), ';', a(i), ';', b(i)
 
     elseif (ele%key == ab_multipole$) then
       nl=incr(nl); write (li(nl), '(i0, 6(a, es24.15e3))') i, ';', &
-                      ele%a_pole(i), ';', ele%b_pole(i), ';', a2(i), ';', b2(i), ';', knl(i), ';', tn(i)
+                      ele0%a_pole(i), ';', ele0%b_pole(i), ';', a2(i), ';', b2(i), ';', knl(i), ';', tn(i)
 
     else
       nl=incr(nl); write (li(nl), '(i0, 8(a, es24.15e3))') i, ';', &

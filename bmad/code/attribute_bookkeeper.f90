@@ -342,7 +342,9 @@ if (attribute_name(ele, ds_step$) == 'DS_STEP' .and. val(p0c$) > 0) then  ! If t
            quad_factor = knl(2) * radius0 + val(l$) * bend_factor**2
          end select
 
-         if (associated(ele%a_pole_elec)) then
+         lord => ele
+         if (ele%slave_status == multipass_slave$) lord => pointer_to_multipass_lord(ele)
+         if (associated(lord%a_pole_elec)) then
            radius0 = val(r0_elec$)
            if (radius0 == 0) radius0 = 0.01   ! Use a 1 cm scale default
            call multipole_ele_to_ab (ele, .false., ix_pole_max, a_pole, b_pole, electric$)
@@ -1034,14 +1036,18 @@ end select
 
 ! Check_sum is a hash number that is used to see if a value has been changed.
 ! This is used implicitly in attribute_bookkeeper.
+! Note: The magnitude of fraction() is less than 1 so with a factor of 2.1 for the exponent, changing
+! a single multipole will always change check_sum. EG: Changing b2 from 1 to 2 only changes the exponent.
+! Note: The multipoles of a multipass_slave are stored in the lord.
 
 ele0 => pointer_to_super_lord(ele)
+if (ele0%slave_status == multipass_slave$) ele0 => pointer_to_multipass_lord(ele0)
 ele%value(check_sum$) = 0
 
 if (associated(ele0%a_pole)) then
   do i = 0, ubound(ele0%a_pole, 1)
     ele%value(check_sum$) = ele%value(check_sum$) + fraction(ele0%a_pole(i)) + fraction(ele0%b_pole(i))
-    ele%value(check_sum$) = ele%value(check_sum$) + (exponent(ele0%a_pole(i)) + exponent(fraction(ele0%b_pole(i)))) / 10
+    ele%value(check_sum$) = ele%value(check_sum$) + 2.1_rp * (exponent(ele0%a_pole(i)) + exponent(ele0%b_pole(i)))
   enddo
 endif
 
@@ -1049,7 +1055,7 @@ endif
 if (associated(ele0%a_pole_elec)) then
   do i = 0, ubound(ele0%a_pole_elec, 1)
     ele%value(check_sum$) = ele%value(check_sum$) + fraction(ele0%a_pole_elec(i)) + fraction(ele0%b_pole_elec(i))
-    ele%value(check_sum$) = ele%value(check_sum$) + (exponent(ele0%a_pole_elec(i)) + exponent(fraction(ele0%b_pole_elec(i)))) / 10
+    ele%value(check_sum$) = ele%value(check_sum$) + 2.1_rp * (exponent(ele0%a_pole_elec(i)) + exponent(ele0%b_pole_elec(i)))
   enddo
 endif
 

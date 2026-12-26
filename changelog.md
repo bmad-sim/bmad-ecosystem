@@ -30,6 +30,16 @@ Types of entries:
   dropped in the argument of `sum`, `average`, and `rms`, where double counting matters. Otherwise
   there is again one value per matched element. `min` and `max` also use all matched elements, so
   `max(ele::b*[beta_a])` includes values at the slaves.
+- 2026-12-21 Fixed: The magnetic and electric multipoles of a multipass element were ignored in tracking,
+  except with runge_kutta, and a multipass `multipole` element gave a segmentation fault when the lattice
+  was parsed. `makeup_multipass_slave` removed the multipoles of the slave and did not transfer the ones
+  of the lord. `multipole_ele_to_ab` and `multipole_ele_to_kt` now get the multipoles from the lord. The
+  field is the same for all passes, so normalized multipoles scale as 1/p0c. `show ele` and the Tao
+  `pipe ele:multipoles` and `pipe ele:elec_multipoles` commands now show the multipoles for the slaves.
+  Lattices with multipoles in multipass elements will give different results. (#2335)
+- 2026-12-21 Fixed: PTC tracking ignored the electric multipoles of superimposed elements.
+- 2026-12-21 Fixed: The Taylor map of an element that is superimposed upon was not remade when a multipole
+  was changed by a power of 2. EG: Changing `b2` from 1 to 2.
 - 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z

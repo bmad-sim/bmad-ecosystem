@@ -34,8 +34,17 @@ real(rp) s_orb
 
 integer, optional :: leng_sign
 integer i
+logical has_elec_pole
 
 character(*), parameter :: r_name = 'init_finge_info'
+
+! The multipoles of a multipass_slave are stored in the lord.
+
+has_elec_pole = associated(ele%a_pole_elec)
+if (ele%slave_status == multipass_slave$) then
+  lord => pointer_to_multipass_lord(ele)
+  has_elec_pole = associated(lord%a_pole_elec)
+endif
 
 ! Calc fringe_info%has_fringe
 
@@ -47,7 +56,7 @@ case default
   if (attribute_name(ele, fringe_at$) /= 'FRINGE_AT') then
     fringe_info%has_fringe = .false.
   elseif ((nint(ele%value(fringe_type$)) == none$ .or. nint(ele%value(fringe_at$)) == no_end$) .and. &
-                                                                        .not. associated(ele%a_pole_elec)) then
+                                                                                 .not. has_elec_pole) then
     fringe_info%has_fringe = .false.
   else
     fringe_info%has_fringe = .true.
@@ -115,7 +124,7 @@ ds_small = bmad_com%significant_length
 
 if (ele%key /= rfcavity$ .and. ele%key /= lcavity$ .and. ele%key /= crab_cavity$ .and. &
       (ele%field_calc == bmad_standard$ .or. ele%tracking_method == bmad_standard$) .and. &
-      .not. associated(ele%a_pole_elec)) then
+      .not. has_elec_pole) then
   sa = min(0.0_rp, ele%value(l$)) - bmad_com%significant_length
   sb = max(0.0_rp, ele%value(l$)) + bmad_com%significant_length
 

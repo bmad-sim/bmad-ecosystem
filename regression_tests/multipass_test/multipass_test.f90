@@ -9,8 +9,11 @@ type (lat_struct), target :: lat, lat2
 type (ele_struct), pointer :: ele, ele0, ele2, lord, ele3, ele4
 type (ele_pointer_struct), allocatable :: eles(:)
 type (rf_stair_step_struct), pointer :: step
+type (coord_struct) start_orb, end_orb
 
-integer ii, ie, is, n_loc
+real(rp) a_pole(0:n_pole_maxx), b_pole(0:n_pole_maxx)
+
+integer ii, ie, is, n_loc, ix_pole
 
 !
 
@@ -34,6 +37,37 @@ do ie = lat%n_ele_track+1, lat%n_ele_max
   ele4 => pointer_to_next_ele(ele, 1, ix_multipass = 2)
   write (1, '(3a)') quote(ele%name), ' STR ', quote(trim(ele0%name) // ' + ' // trim(ele2%name) // &
                                                                        ' + ' // trim(ele3%name) // ' + ' // trim(ele4%name))
+enddo
+
+! Multipoles. The lord ("_l") reference momentum is the same as the momentum of the first pass.
+! A multipass element must track the same as the equivalent element ("_s") that is not multipass.
+! In the second pass the field is the same so the normalized multipoles scale as 1/p0c.
+
+call bmad_parser ('multipole.bmad', lat)
+
+do ie = 1, lat%n_ele_max
+  lord => lat%ele(ie)
+  if (lord%lord_status /= multipass_lord$) cycle
+
+  call lat_ele_locator (lord%name(1:len_trim(lord%name)-1) // 'S', lat, eles, n_loc)
+  ele => eles(1)%ele
+  ele2 => pointer_to_slave(lord, 1)
+
+  call init_coord (start_orb, lat%particle_start, ele, upstream_end$)
+  call track1 (start_orb, ele, lat%param, end_orb)
+  write (1, '(3a, 4es16.8)') '"Pole-', trim(ele%name), '-orb" ABS 1E-12', end_orb%vec(1:4)
+
+  call init_coord (start_orb, lat%particle_start, ele2, upstream_end$)
+  call track1 (start_orb, ele2, lat%param, end_orb)
+  write (1, '(3a, 4es16.8)') '"Pole-', trim(ele2%name), '-orb" ABS 1E-12', end_orb%vec(1:4)
+
+  do is = 1, 2
+    ele3 => pointer_to_slave(lord, is)
+    call multipole_ele_to_ab (ele3, .false., ix_pole, a_pole, b_pole, magnetic$)
+    write (1, '(3a, es20.12)') '"Pole-', trim(ele3%name), '-mag" REL 1E-10', b_pole(2)
+    call multipole_ele_to_ab (ele3, .false., ix_pole, a_pole, b_pole, electric$)
+    write (1, '(3a, es20.12)') '"Pole-', trim(ele3%name), '-elec" REL 1E-10', b_pole(2)
+  enddo
 enddo
 
 ! Space_charge_method test
