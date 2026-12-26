@@ -10,6 +10,12 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-25 Changed: The 1D CSR calculation now automatically subdivides `wiggler` and `undulator` elements with
+  `field_calc` set to `planar_model` or `helical_model` into segments, each with its own spline fit to the centroid
+  orbit (issue #63). There are at least eight segments per wiggler period. Before, one spline was used for the whole
+  element, which does not follow the wiggling orbit, so users had to split the element by hand. If the element's
+  `tracking_method` does not follow the wiggling orbit (EG: `bmad_standard`), the centroid orbit is found using
+  `runge_kutta`. CSR kicks in and downstream of these elements will change. Without such elements, results are unchanged.
 - 2026-12-21 Fixed: After `expand_lattice`, setting a parameter of a directly named `super_slave` or
   `multipass_slave` in a lattice file (`b#1[k1] = 0.1`) was silently ignored if `attribute_free` says
   the parameter is controlled by the lord. This is now an error. Issue #2328. Regression test
