@@ -959,6 +959,13 @@ cgrn(1:isize-1, 1:jsize-1, 1:ksize-1) = &
     + cgrn(1:isize-1, 2:jsize,   1:ksize-1)  &
     + cgrn(2:isize,   1:jsize-1, 1:ksize-1)
 
+! The last plane in each direction is not part of the integrated Green function and does not contribute to 
+! the field on the mesh. Zero it so that the large values left there do not add round-off to the convolution.
+
+cgrn(isize, :, :) = 0
+cgrn(:, jsize, :) = 0
+cgrn(:, :, ksize) = 0
+
 end subroutine osc_get_cgrn_freespace
 
 
