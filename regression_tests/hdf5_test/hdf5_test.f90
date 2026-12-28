@@ -11,7 +11,7 @@ implicit none
 type (lat_struct) lat
 type (bunch_struct), target :: bunch1, bunch2, bunches(3)
 type (coord_struct), pointer :: p
-type (beam_struct) beam, beam2
+type (beam_struct), target :: beam, beam2
 type (beam_init_struct) beam_init
 type (ele_struct) ele
 type (grid_field_struct), pointer :: gf1(:) => null(), gf0(:) => null()
@@ -154,6 +154,24 @@ enddo
 
 write (1, '(a, 10l1, a)') '"Bunch1" STR "', good1, '"'
 write (1, '(a, 10l1, a)') '"Bunch2" STR "', good2, '"'
+
+!---------------------
+! Reference momentum of the element different from the one in the file.
+! Default is to keep the phase space coords. With conserve_momentum = T the momentum in eV is kept.
+
+ele = lat%ele(0)
+ele%value(p0c$) = lat%ele(0)%value(p0c$) / 4
+
+call hdf5_write_beam ('ref_mom.h5', [bunch1], .false., error)
+call hdf5_read_beam ('ref_mom.h5', beam, error, ele, print_mom_shift_warning = .false.)
+p => beam%bunch(1)%particle(7)
+write (1, '(a, 6es18.10)') '"Shift-vec"     REL 1e-10', (p%vec(i), i = 1, 6)
+write (1, '(a, 6es18.10)') '"Shift-other"   REL 1e-10', p%p0c, p%beta
+
+call hdf5_read_beam ('ref_mom.h5', beam, error, ele, print_mom_shift_warning = .false., conserve_momentum = .true.)
+p => beam%bunch(1)%particle(7)
+write (1, '(a, 6es18.10)') '"Conserve-vec"     REL 1e-10', (p%vec(i), i = 1, 6)
+write (1, '(a, 6es18.10)') '"Conserve-other"   REL 1e-10', p%p0c, p%beta
 
 !---------------------
 ! Bunch old format

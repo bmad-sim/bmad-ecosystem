@@ -246,7 +246,7 @@ type(H5O_info_t) :: infobuf
 type(bunch_struct), target :: bunch
 type (coord_struct), pointer :: p
 
-real(rp) charge_factor, f_ev, p0c_initial, p0c_final
+real(rp) charge_factor, f_ev, p0c_initial, p0c_final, p0c_phase
 real(rp), allocatable :: dt(:), t0(:), tot_mom(:), mom_x_off(:), mom_y_off(:), mom_z_off(:)
 real(rp), allocatable :: pos_x_off(:), pos_y_off(:), pos_z_off(:)
 
@@ -541,13 +541,13 @@ do ip = 1, size(bunch%particle)
         call out_io (s_warn$, r_name, 'REFERENCE MOMENTUM OF PARTICLE IN BEAM FILE:  \es20.12\ ', &
                                       'FROM FILE: ' // file_name, &
                                       'DIFFERENT FROM REFERNECE MOMENTUM IN LATTICE: \es20.12\ ', &
-                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S MOMENTUM (BUT NOT PZ)', &
+                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S PHASE SPACE PX, PY, PZ (BUT NOT THE MOMENTUM)', &
                                       r_array = [p0c_initial, p0c_final])
       else
         call out_io (s_warn$, r_name, 'REFERENCE MOMENTUM OF PARTICLE IN BEAM FILE:  \es20.12\ ', &
                                       'FROM FILE: ' // file_name, &
                                       'DIFFERENT FROM REFERNECE MOMENTUM IN LATTICE: \es20.12\ ', &
-                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S PHASE SPACE pz = (P - P0)/P (BUT NOT THE MOMENTUM)', &
+                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S MOMENTUM (BUT NOT PHASE SPACE PX, PY, PZ)', &
                                       r_array = [p0c_initial, p0c_final])
       endif
     endif
@@ -561,25 +561,23 @@ do ip = 1, size(bunch%particle)
 
   p%species = set_species_charge(species, charge_state(ip))
 
-  if (tot_mom(ip) == real_garbage$ .or. p0c_initial == 0) then 
-    p%vec(6) = (sqrt(p%vec(2)**2 + p%vec(4)**2 + p%vec(6)**2) - p0c_final) / p0c_final
-  elseif (logic_option(.false., conserve_momentum)) then
-    p%vec(6) = (tot_mom(ip) + (p0c_initial - p0c_final)) / p0c_final
+  ! The momenta from the file are in eV. px, py, and pz must all be normalized with the same reference momentum:
+  ! The one of the file to keep the phase space coords or the one of the element to keep the momentum.
+
+  p0c_phase = p0c_initial
+  if (logic_option(.false., conserve_momentum)) p0c_phase = p0c_final
+
+  if (tot_mom(ip) == real_garbage$) then
+    p%vec(6) = (sqrt(p%vec(2)**2 + p%vec(4)**2 + p%vec(6)**2) - p0c_phase) / p0c_phase
   else
-    p%vec(6) = tot_mom(ip) / p0c_initial
+    p%vec(6) = (tot_mom(ip) + (p0c_initial - p0c_phase)) / p0c_phase
   endif
 
-  if (logic_option(.true., conserve_momentum)) then
-    call convert_pc_to ((1 + p%vec(6)) * p0c_final, p%species, beta = p%beta)
-    p%vec(2) = p%vec(2) / p0c_final
-    p%vec(4) = p%vec(4) / p0c_final
-    p%vec(5) = -p%beta * c_light * dt(ip)
-  else
-    call convert_pc_to ((1 + p%vec(6)) * p0c_initial, p%species, beta = p%beta)
-    p%vec(2) = p%vec(2) / p0c_initial
-    p%vec(4) = p%vec(4) / p0c_initial
-    p%vec(5) = -p%beta * c_light * dt(ip)
-  endif
+  p%vec(2) = p%vec(2) / p0c_phase
+  p%vec(4) = p%vec(4) / p0c_phase
+
+  call convert_pc_to ((1 + p%vec(6)) * p0c_final, p%species, beta = p%beta)
+  p%vec(5) = -p%beta * c_light * dt(ip)
 
   p%p0c = p0c_final
 enddo
