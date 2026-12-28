@@ -17,7 +17,7 @@
 !   print_mom_shift_warning   -- logical, optional: Default is True. Oly relavent if ele arg is present.
 !                                 Print warning if element p0c reference momentum
 !                                 is different from what is stored for the particles?
-!   conserve_momentum         -- logical, optional: Default is False. Only relavent if ele arg is present and 
+!   conserve_momentum         -- logical, optional: Default is True. Only relavent if ele arg is present and 
 !                                 ele ref p0c is different from the ref p0c stored in the file.
 !                                 If True and the ref p0c's differ, the output particles will have the same actual momentum 
 !                                 as the particles used to create the beam file but phase space px, py, pz will differ. 
@@ -537,17 +537,17 @@ do ip = 1, size(bunch%particle)
   case (alive$)
     if (abs(p0c_initial - p0c_final) > 1e-12 * p0c_final .and. &
             logic_option(.true., print_mom_shift_warning) .and. .not. momentum_warning_printed) then
-      if (logic_option(.false., conserve_momentum)) then
+      if (logic_option(.true., conserve_momentum)) then
         call out_io (s_warn$, r_name, 'REFERENCE MOMENTUM OF PARTICLE IN BEAM FILE:  \es20.12\ ', &
                                       'FROM FILE: ' // file_name, &
                                       'DIFFERENT FROM REFERNECE MOMENTUM IN LATTICE: \es20.12\ ', &
-                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S PHASE SPACE PX, PY, PZ (BUT NOT THE MOMENTUM)', &
+                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S PHASE SPACE PX, PY, AND PZ (BUT NOT THE MOMENTUM)', &
                                       r_array = [p0c_initial, p0c_final])
       else
         call out_io (s_warn$, r_name, 'REFERENCE MOMENTUM OF PARTICLE IN BEAM FILE:  \es20.12\ ', &
                                       'FROM FILE: ' // file_name, &
                                       'DIFFERENT FROM REFERNECE MOMENTUM IN LATTICE: \es20.12\ ', &
-                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S MOMENTUM (BUT NOT PHASE SPACE PX, PY, PZ)', &
+                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S MOMENTUM (BUT NOT PHASE SPACE PX, PY, AND PZ)', &
                                       r_array = [p0c_initial, p0c_final])
       endif
     endif
@@ -562,10 +562,10 @@ do ip = 1, size(bunch%particle)
   p%species = set_species_charge(species, charge_state(ip))
 
   ! The momenta from the file are in eV. px, py, and pz must all be normalized with the same reference momentum:
-  ! The one of the file to keep the phase space coords or the one of the element to keep the momentum.
+  ! The one of the element to keep the momentum or the one of the file to keep the phase space coords.
 
-  p0c_phase = p0c_initial
-  if (logic_option(.false., conserve_momentum)) p0c_phase = p0c_final
+  p0c_phase = p0c_final
+  if (.not. logic_option(.true., conserve_momentum)) p0c_phase = p0c_initial
 
   if (tot_mom(ip) == real_garbage$) then
     p%vec(6) = (sqrt(p%vec(2)**2 + p%vec(4)**2 + p%vec(6)**2) - p0c_phase) / p0c_phase
