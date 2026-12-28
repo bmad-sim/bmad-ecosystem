@@ -652,6 +652,10 @@ csr%y0_bunch = sum(csr%slice%y0 * csr%slice%charge) / sum(csr%slice%charge)
 ! Compute the particle distribution sigmas in each bin.
 ! Abs(x-x0) is used instead of the usual formula involving (x-x0)^2 to lessen the effect
 ! of non-Gaussian tails.
+! The sigmas are only used with slice space charge.
+
+if (ele%space_charge_method /= slice$) return
+
 
 !$OMP parallel private(bin_sig_x, bin_sig_y, zp_center, zp0, zp1, ix0, j, ib, zb0, zb1, z1_over, z2_over, overlap, charge, p_charge, p_x, p_y)
 allocate(bin_sig_x(n_bin), bin_sig_y(n_bin))
@@ -1914,37 +1918,19 @@ type (coord_struct), pointer :: p
 
 real(rp) :: dct_ave, factor, pz0, ef, dpz, pz_old
 integer :: i, n, n_interp
-real(rp), allocatable :: x_interp(:), y_interp(:), z_interp(:), E_batch(:,:)
+real(rp), allocatable :: x_interp(:), y_interp(:), z_interp(:), q_interp(:), E_batch(:,:)
 integer, allocatable :: interp_idx(:)
 
 !
-
-if (.not. allocated(csr%position)) allocate(csr%position(size(particle)))
-if (size(csr%position) < size(particle)) then
-  deallocate(csr%position)
-  allocate(csr%position(size(particle)))
-endif
 
 ! Do the calculation with respect to the average of (time - time_ref) so that adding a constant time offset
 ! will not affect the calculation.
 
 dct_ave = sum(particle%vec(5)/particle%beta, particle%state == alive$) / count(particle%state == alive$)
 
-n = 0
-do i = 1, size(particle)
-  p => particle(i)
-  if (p%state /= alive$) cycle
-  n = n + 1
-  csr%position(n)%r = [p%vec(1), p%vec(3), p%vec(5) - dct_ave * p%beta]
-  csr%position(n)%charge = p%charge
-enddo
+! Gather coordinates for alive particles. These are used for both the deposition and the field interpolation.
 
-call deposit_particles (csr%position(1:n)%r(1), csr%position(1:n)%r(2), csr%position(1:n)%r(3), csr%mesh3d, qa=csr%position(1:n)%charge, &
-  mesh_growth_factor=space_charge_com%mesh_growth_factor, mesh_shrink_factor=space_charge_com%mesh_shrink_factor)
-call space_charge_3d(csr%mesh3d)
-
-! Gather coordinates for alive particles
-allocate(x_interp(size(particle)), y_interp(size(particle)), z_interp(size(particle)))
+allocate(x_interp(size(particle)), y_interp(size(particle)), z_interp(size(particle)), q_interp(size(particle)))
 allocate(interp_idx(size(particle)), E_batch(3, size(particle)))
 n_interp = 0
 do i = 1, size(particle)
@@ -1953,8 +1939,13 @@ do i = 1, size(particle)
   x_interp(n_interp) = particle(i)%vec(1)
   y_interp(n_interp) = particle(i)%vec(3)
   z_interp(n_interp) = particle(i)%vec(5) - dct_ave * particle(i)%beta
+  q_interp(n_interp) = particle(i)%charge
   interp_idx(n_interp) = i
 enddo
+
+call deposit_particles (x_interp(1:n_interp), y_interp(1:n_interp), z_interp(1:n_interp), csr%mesh3d, qa=q_interp(1:n_interp), &
+  mesh_growth_factor=space_charge_com%mesh_growth_factor, mesh_shrink_factor=space_charge_com%mesh_shrink_factor)
+call space_charge_3d(csr%mesh3d)
 
 ! Batch interpolation and kick application
 if (n_interp > 0) then
@@ -1978,7 +1969,7 @@ if (n_interp > 0) then
   !$OMP END PARALLEL DO
 endif
 
-deallocate(x_interp, y_interp, z_interp, interp_idx, E_batch)
+deallocate(x_interp, y_interp, z_interp, q_interp, interp_idx, E_batch)
 
 end subroutine apply_fft_3d_kicks
 
