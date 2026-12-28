@@ -30,6 +30,9 @@ Types of entries:
   dropped in the argument of `sum`, `average`, and `rms`, where double counting matters. Otherwise
   there is again one value per matched element. `min` and `max` also use all matched elements, so
   `max(ele::b*[beta_a])` includes values at the slaves.
+- 2026-12-28 Fixed: The `tilt` of a `multipole` element was ignored if any of its `KnSL` was nonzero (#2348). This
+  affected `bmad_standard` tracking, the floor geometry with `K0L`, and the MAD and Elegant lattice writers.
+  Regression test `pytao/kicks/test_multipole_tilt.py`.
 - 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z
