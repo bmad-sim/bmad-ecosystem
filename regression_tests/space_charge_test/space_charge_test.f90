@@ -4,7 +4,7 @@ use bmad
 use space_charge_mod
 use beam_utils, only: init_beam_distribution
 use beam_mod, only: track1_bunch
-use open_spacecharge_mod, only: osc_freespace_solver2, osc_get_cgrn_freespace
+use open_spacecharge_mod, only: osc_freespace_solver2, osc_get_cgrn_freespace, osc_fpei
 
 implicit none
 
@@ -140,7 +140,7 @@ write (1, '(a, es20.10)') '"grid:s"      ABS  1e-10', p%s
 write (1, '(a, es20.10)') '"grid:t"      ABS  1e-17', p%t
 
 ! The FFT convolution of the free space solver against the direct sum over the mesh with the same Green function.
-! The differences are relative to the largest field. With an offset the field is that of the image charge.
+! Normalize each component's error by its peak direct-sum field. The offset case models the image charge.
 
 do k = 1, nz
   do j = 1, ny
@@ -173,7 +173,8 @@ do it = 1, 2
         enddo
       enddo
     enddo
-    diff(ic) = maxval(abs(e_fft(:,:,:,ic) / maxval(abs(e_fft(:,:,:,ic))) - e_sum / maxval(abs(e_sum))))
+    e_sum = osc_fpei * e_sum
+    diff(ic) = maxval(abs(e_fft(:,:,:,ic) - e_sum)) / maxval(abs(e_sum))
   enddo
 
   name = '"fft_vs_sum"'

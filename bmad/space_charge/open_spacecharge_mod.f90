@@ -9,6 +9,7 @@ implicit none
 ! Fortran 2008
 !integer, parameter, private :: sp = REAL32
 integer, parameter, private :: dp = REAL64
+real(dp), parameter :: osc_fpei = 299792458.0**2*1.00000000055d-7  ! 1/(4 pi eps0) after the 2019 SI changes
 !integer, parameter, private :: qp = REAL128
 
 type mesh3d_struct
@@ -756,7 +757,6 @@ integer, save :: grn_cache_nx2 = 0, grn_cache_ny2 = 0, grn_cache_nz2 = 0
 logical, save :: grn_cache_valid(0:3) = .false.
 real(dp) :: factr, offset_eff(3)
 real(dp), parameter :: clight=299792458.0
-real(dp), parameter :: fpei=299792458.0**2*1.00000000055d-7  ! this is 1/(4 pi eps0) after the 2019 SI changes
 
 integer :: nx, ny, nz, nx2, ny2, nz2
 integer :: icomp, ishift, jshift, kshift
@@ -840,7 +840,7 @@ do icomp=0, 3
   kshift = nz-1
   
   ! Extract field
-  factr = fpei/(nx2*ny2*nz2)
+  factr = osc_fpei/(nx2*ny2*nz2)
   
   if (icomp == 0) then
     phi(:,:,:) = factr * real(cgrn(1+ishift:nx+ishift, 1+jshift:ny+jshift, 1+kshift:nz+kshift), dp)  
