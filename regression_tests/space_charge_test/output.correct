@@ -30,3 +30,5 @@
 "grid:vec(6)" ABS  3e-12   -1.6415005207E-03
 "grid:s"      ABS  1e-10    4.0000000000E+00
 "grid:t"      ABS  1e-17    1.3360116981E-08
+"fft_vs_sum" ABS  1e-11    0.00E+00    0.00E+00    0.00E+00
+"fft_vs_sum:offset" ABS  1e-11    0.00E+00    0.00E+00    0.00E+00
