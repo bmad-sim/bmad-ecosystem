@@ -10,6 +10,9 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-28 Fixed: The `tilt` of a `multipole` element was ignored if any of its `KnSL` was nonzero (#2348). This
+  affected `bmad_standard` tracking, the floor geometry with `K0L`, and the MAD and Elegant lattice writers.
+  Regression test `pytao/kicks/test_multipole_tilt.py`.
 - 2026-12-24 Fixed: In translating to MAD-8, MAD-X or Elegant, an element with a finite `hkick` or `vkick` (EG: a
   `quadrupole`) was replaced by two kickers and a unit matrix, so the element's own fields and length were lost.
   The element is now kept between the two kickers. Also the length of collimators is now written for Elegant.
@@ -30,9 +33,6 @@ Types of entries:
   dropped in the argument of `sum`, `average`, and `rms`, where double counting matters. Otherwise
   there is again one value per matched element. `min` and `max` also use all matched elements, so
   `max(ele::b*[beta_a])` includes values at the slaves.
-- 2026-12-28 Fixed: The `tilt` of a `multipole` element was ignored if any of its `KnSL` was nonzero (#2348). This
-  affected `bmad_standard` tracking, the floor geometry with `K0L`, and the MAD and Elegant lattice writers.
-  Regression test `pytao/kicks/test_multipole_tilt.py`.
 - 2026-12-21 Changed: The CSR, slice space charge and FFT 3D space charge kicks now update `%beta` and
   `%vec(5)` with the new routine `update_beta_after_pz_kick`, the roundoff-free update used for wake kicks
   (2026-12-20 entry), instead of scaling `%vec(5)` by the ratio of two independently rounded betas. z

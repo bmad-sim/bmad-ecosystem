@@ -3,6 +3,8 @@ Check that the element tilt of a multipole element is used if there are skew com
 
 Each multipole is compared with the ab_multipole of the same strength, bn = KnL / n! and an = KnSL / n!, and the
 same tilt. A tilt that comes from a girder must have the same effect as one of the element.
+
+The lattices are written to one file in quick succession, so digested files must not be used.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import pytest
 from pytao import SubprocessTao
 
 LATTICE = """\
+no_digested
 parameter[particle] = electron
 parameter[geometry] = open
 parameter[p0c] = 1e9
