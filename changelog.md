@@ -10,6 +10,9 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-28 Fixed: `bmad_standard` tracking through a `multipole` element with `K0L` ignored `k0l_status` (#2349).
+  With `straight_reference` the particle was tracked as with `bends_reference`, so the dipole kick was missing. Also,
+  with `bends_reference` the change of `z` was not put into the time. Regression test `pytao/kicks/test_multipole_k0l.py`.
 - 2026-12-24 Fixed: In translating to MAD-8, MAD-X or Elegant, an element with a finite `hkick` or `vkick` (EG: a
   `quadrupole`) was replaced by two kickers and a unit matrix, so the element's own fields and length were lost.
   The element is now kept between the two kickers. Also the length of collimators is now written for Elegant.
