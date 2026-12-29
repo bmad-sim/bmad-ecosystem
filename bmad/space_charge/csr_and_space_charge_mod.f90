@@ -233,16 +233,8 @@ endif
 
 ! make sure that ele_len / track_step is an integer.
 
-csr%ds_track_step = ele%value(csr_ds_step$)
-if (csr%ds_track_step == 0) csr%ds_track_step = space_charge_com%ds_track_step
-if (csr%ds_track_step == 0) then
-  call out_io (s_fatal$, r_name, 'NEITHER SPACE_CHARGE_COM%DS_TRACK_STEP NOR CSR_TRACK_STEP FOR THIS ELEMENT ARE SET! ' // ele%name)
-  if (global_com%exit_on_error) call err_exit
-  return
-endif
-
-n_step = max (1, nint(ele%value(l$) / csr%ds_track_step))
-csr%ds_track_step = ele%value(l$) / n_step
+call csr_track_step_calc (ele, n_step, csr%ds_track_step, err_flag)
+if (err_flag) return
 
 ! Calculate beam centroid info at element edges, etc.
 
@@ -375,6 +367,56 @@ enddo
 err = .false.
 
 end subroutine track1_bunch_csr
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Subroutine csr_track_step_calc (ele, n_step, ds_track_step, err_flag)
+!
+! Routine to calculate the number of steps and the step length used for tracking through an element
+! with CSR and/or space charge. The step length is such that the element length is an integer 
+! number of steps.
+!
+! Input:
+!   ele           -- ele_struct: Element to track through.
+!
+! Output:
+!   n_step        -- integer: Number of steps.
+!   ds_track_step -- real(rp): Step length along the reference orbit. 
+!   err_flag      -- logical: Set True if neither ele%value(csr_ds_step$) nor 
+!                      space_charge_com%ds_track_step is set. False otherwise.
+!-
+
+subroutine csr_track_step_calc (ele, n_step, ds_track_step, err_flag)
+
+implicit none
+
+type (ele_struct) ele
+real(rp) ds_track_step
+integer n_step
+logical err_flag
+
+character(*), parameter :: r_name = 'csr_track_step_calc'
+
+!
+
+err_flag = .true.
+n_step = 0
+
+ds_track_step = ele%value(csr_ds_step$)
+if (ds_track_step == 0) ds_track_step = space_charge_com%ds_track_step
+if (ds_track_step == 0) then
+  call out_io (s_fatal$, r_name, 'NEITHER SPACE_CHARGE_COM%DS_TRACK_STEP NOR CSR_TRACK_STEP FOR THIS ELEMENT ARE SET! ' // ele%name)
+  if (global_com%exit_on_error) call err_exit
+  return
+endif
+
+n_step = max (1, nint(ele%value(l$) / ds_track_step))
+ds_track_step = ele%value(l$) / n_step
+err_flag = .false.
+
+end subroutine csr_track_step_calc
 
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
@@ -2522,16 +2564,8 @@ csr%mesh3d%nhi = space_charge_com%csr3d_mesh_size
 particle => bunch%particle
 ! make sure that ele_len / track_step is an integer.
 
-csr%ds_track_step = ele%value(csr_ds_step$)
-if (csr%ds_track_step == 0) csr%ds_track_step = space_charge_com%ds_track_step
-if (csr%ds_track_step == 0) then
-  call out_io (s_fatal$, r_name, 'NEITHER SPACE_CHARGE_COM%DS_TRACK_STEP NOR CSR_TRACK_STEP FOR THIS ELEMENT ARE SET! ' // ele%name)
-  if (global_com%exit_on_error) call err_exit
-  return
-endif
-
-n_step = max (1, nint(ele%value(l$) / csr%ds_track_step))
-csr%ds_track_step = ele%value(l$) / n_step
+call csr_track_step_calc (ele, n_step, csr%ds_track_step, err_flag)
+if (err_flag) return
 csr%species = bunch%particle(1)%species
 
 if (.not. allocated(csr%position)) allocate(csr%position(size(particle)))
