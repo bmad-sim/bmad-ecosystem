@@ -982,13 +982,21 @@ cgrn(lo(1):isize-1, lo(2):jsize-1, lo(3):ksize-1) = &
 sgn = 1
 if (icomp > 0) sgn(icomp) = -1
 
-do i = 1, lo(1) - 1
-  cgrn(i, lo(2):jsize-1, lo(3):ksize-1) = sgn(1) * cgrn(isize-i, lo(2):jsize-1, lo(3):ksize-1)
-enddo
+! First x and then y in each of the planes that were calculated, and then the remaining planes from those.
 
-do j = 1, lo(2) - 1
-  cgrn(1:isize-1, j, lo(3):ksize-1) = sgn(2) * cgrn(1:isize-1, jsize-j, lo(3):ksize-1)
+!$OMP PARALLEL DO PRIVATE(i, j)
+do k = lo(3), ksize - 1
+  do j = lo(2), jsize - 1
+    do i = 1, lo(1) - 1
+      cgrn(i, j, k) = sgn(1) * cgrn(isize-i, j, k)
+    enddo
+  enddo
+
+  do j = 1, lo(2) - 1
+    cgrn(1:isize-1, j, k) = sgn(2) * cgrn(1:isize-1, jsize-j, k)
+  enddo
 enddo
+!$OMP END PARALLEL DO
 
 !$OMP PARALLEL DO
 do k = 1, lo(3) - 1
