@@ -4,7 +4,7 @@ use beam_mod
 
 !
 
-type (lat_struct), target :: lat, lat_p, lat_split, lat_big, lat_flat, lat_pitch, lat_hh, lat_vv, lat_hv, lat_hv_rot
+type (lat_struct), target :: lat, lat_p, lat_split, lat_big, lat_flat, lat_pitch, lat_hh, lat_vv, lat_hv, lat_hv_rot, lat_low
 type (ele_struct), pointer :: ele
 type (bunch_struct), target :: bunch_init, bunch0, bunch, bunch2
 type (coord_struct), allocatable :: centroid(:)
@@ -295,6 +295,19 @@ space_charge_com%beam_chamber_height = 0.01
 call csr_kicks (lat_hh, bunch_init, dkick)
 call csr_kicks (lat_vv, bunch_init, dkick_split)
 write (1, '(a, es16.8)') '"CSR-Shielded-Vertical-vs-Horizontal-dpz" ABS 1e-8', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+
+!-------------------------------------------------------------
+! There is no 1D CSR kick in a straight line.
+
+call bmad_parser ('csr_low_energy_drift.bmad', lat_low)
+branch => lat_low%branch(0)
+call ran_seed_put(1)
+call init_bunch_distribution (branch%ele(0), branch%param, beam_init, 0, bunch_init)
+
+space_charge_com%n_shield_images = 0
+space_charge_com%ds_track_step = 0.02
+call csr_kicks (lat_low, bunch_init, dkick)
+write (1, '(a, es16.8)') '"CSR-Low-Energy-Drift-dpz" ABS 1e-14', maxval(abs(dkick(6,:)))
 
 !-------------------------------------------------------------
 contains

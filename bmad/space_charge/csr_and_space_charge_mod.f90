@@ -1744,9 +1744,12 @@ if (i_bin == 1) then
   dL = dspline_len(0.0_rp, s_chord_kick, eleinfo, r1/L) ! = Ls - L
   zz = L / (csr%gamma2 * (1 + csr%beta)) + dL
 
+  ! Note: (1 + beta) * gamma^2 = 1 / (1 - beta). In a straight line z = (1 - beta) * Ls and the log term is zero as it must be.
+  ! Using the high energy approximation 2 * gamma^2 here gives a kick without any bending.
+
   if (k%ix_ele_source == ix_ele_kick .or. z <= zz) then
     Ls = k%L + k%dL
-    k%I_int_csr = -csr%kick_factor * (g2_bend * (Ls/2)**2 - log(2 * csr%gamma2 * z / Ls) / csr%gamma2)
+    k%I_int_csr = -csr%kick_factor * (g2_bend * (Ls/2)**2 - log((1 + csr%beta) * csr%gamma2 * z / Ls) / csr%gamma2)
 
   else
     ! Since source pt is in another element, split integral into pieces.
@@ -1755,7 +1758,7 @@ if (i_bin == 1) then
     ! at the entrance of its element). In this case, the quadrature below covers the whole range from zero to z.
     if (zz > 0) then
       Ls = L + dL
-      k%I_int_csr = -csr%kick_factor * (g2_bend * (Ls/2)**2 - log(2 * csr%gamma2 * zz / Ls) / csr%gamma2)
+      k%I_int_csr = -csr%kick_factor * (g2_bend * (Ls/2)**2 - log((1 + csr%beta) * csr%gamma2 * zz / Ls) / csr%gamma2)
     else
       zz = 0
     endif
