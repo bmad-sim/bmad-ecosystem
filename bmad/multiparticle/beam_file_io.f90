@@ -372,7 +372,7 @@ end subroutine write_ascii_beam_file
 !   beam_init   -- beam_init_struct: See above.
 !   ele         -- ele_struct, optional: Element with reference energy, etc.
 !   print_mom_shift_warning   -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
-!   shift_momentum            -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
+!   conserve_momentum         -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
 !
 ! Output:
 !   beam        -- Beam_struct: Structure holding the beam information.
@@ -826,7 +826,7 @@ end subroutine read_beam_file
 !   beam_init   -- beam_init_struct: See above.
 !   ele         -- ele_struct, optional: Element with reference energy, etc.
 !   print_mom_shift_warning   -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
-!   shift_momentum            -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
+!   conserve_momentum         -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
 !
 ! Output:
 !   beam        -- Beam_struct: Structure holding the beam information.
