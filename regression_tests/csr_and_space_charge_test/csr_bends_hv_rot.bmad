@@ -1,0 +1,10 @@
+! Same as csr_bends_hv.bmad with a different floor orientation of the beam line.
+
+tilt1 = 0
+tilt2 = pi/2
+
+call, file = csr_two_bends.bmad
+
+beginning[theta_position] = 0.7
+beginning[phi_position] = 0.4
+beginning[psi_position] = -1.1

@@ -4,7 +4,7 @@ use beam_mod
 
 !
 
-type (lat_struct), target :: lat, lat_p, lat_split, lat_big, lat_flat, lat_pitch
+type (lat_struct), target :: lat, lat_p, lat_split, lat_big, lat_flat, lat_pitch, lat_hh, lat_vv, lat_hv, lat_hv_rot
 type (ele_struct), pointer :: ele
 type (bunch_struct), target :: bunch_init, bunch0, bunch, bunch2
 type (coord_struct), allocatable :: centroid(:)
@@ -259,6 +259,42 @@ call csr_kicks (lat_flat, bunch_init, dkick, fft_3d$)
 space_charge_com%ds_track_step = 0.01   ! Ten steps.
 call csr_kicks (lat_flat, bunch_init, dkick_split, fft_3d$)
 write (1, '(a, es16.8)') '"FFT3D-1-vs-10-Steps-dpz" ABS 1e-8', rms_rel_diff(dkick(6,:), dkick_split(6,:))
+
+!-------------------------------------------------------------
+! 1D CSR with orbits that are not in the horizontal plane.
+! The kicks for two vertical bends must be the same as for two horizontal bends, with and without shielding.
+! With a horizontal bend followed by a vertical bend, the kicks must not depend on the floor orientation of the beam line.
+! The beam has zero transverse size and no energy spread so that the longitudinal motion is independent of the bend plane.
+
+call bmad_parser ('csr_bends_hh.bmad', lat_hh)
+call bmad_parser ('csr_bends_vv.bmad', lat_vv)
+call bmad_parser ('csr_bends_hv.bmad', lat_hv)
+call bmad_parser ('csr_bends_hv_rot.bmad', lat_hv_rot)
+
+branch => lat_hh%branch(0)
+call ran_seed_put(1)
+call init_bunch_distribution (branch%ele(0), branch%param, beam_init, 0, bunch_init)
+do i = 1, size(bunch_init%particle)
+  bunch_init%particle(i)%vec(1:4) = 0
+  bunch_init%particle(i)%vec(6) = 0
+enddo
+
+space_charge_com%n_shield_images = 0
+space_charge_com%ds_track_step = 0.02
+call csr_kicks (lat_hh, bunch_init, dkick)
+call csr_kicks (lat_vv, bunch_init, dkick_split)
+write (1, '(a, es16.8)') '"CSR-Vertical-vs-Horizontal-dpz" ABS 1e-9', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+
+call csr_kicks (lat_hv, bunch_init, dkick)
+call csr_kicks (lat_hv_rot, bunch_init, dkick_split)
+write (1, '(a, es16.8)') '"CSR-HV-Floor-Rotation-dpz" ABS 1e-8', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+write (1, '(a, es16.8)') '"CSR-HV-dpz" ABS 1e-14', dkick(6,10)
+
+space_charge_com%n_shield_images = 4
+space_charge_com%beam_chamber_height = 0.01
+call csr_kicks (lat_hh, bunch_init, dkick)
+call csr_kicks (lat_vv, bunch_init, dkick_split)
+write (1, '(a, es16.8)') '"CSR-Shielded-Vertical-vs-Horizontal-dpz" ABS 1e-8', rms_rel_diff(dkick_split(6,:), dkick(6,:))
 
 !-------------------------------------------------------------
 contains

@@ -1,0 +1,18 @@
+! Two bends separated by a drift that is short enough so that radiation from the first bend affects the beam in the second.
+! tilt1 and tilt2 must be defined in the calling file. See csr_bends_hh.bmad, csr_bends_vv.bmad, etc.
+
+parameter[geometry] = open
+parameter[particle] = electron
+parameter[e_tot] = 42e6
+bmad_com[csr_and_space_charge_on] = T
+
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+b1: sbend, l = 0.2, angle = 0.1, ref_tilt = tilt1
+b2: sbend, l = 0.2, angle = 0.1, ref_tilt = tilt2
+d1: drift, l = 0.1
+
+ln: line = (d1, b1, d1, b2, d1)
+
+use, ln

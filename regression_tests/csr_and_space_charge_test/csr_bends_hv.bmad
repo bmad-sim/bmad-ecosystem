@@ -1,0 +1,6 @@
+! Horizontal bend followed by a vertical bend. The orbit is not in a plane.
+
+tilt1 = 0
+tilt2 = pi/2
+
+call, file = csr_two_bends.bmad
