@@ -380,9 +380,9 @@ do
   call rk_step1 (ele, param, orb, dr_ds, s_body, ds, orb_new, r_err, err_flag, .false.)
   ! Can get errors due to step size too large. For example, for a field map that is only slightly larger than
   ! the aperture, a particle that is outside the aperture and outside of the fieldmap will generate an error.
-  ! The solution is to just take a smaller step.
+  ! The solution is to just take a smaller step. With fixed steps there is none to take and the particle is lost.
   if (err_flag) then
-    if (ds < 1d-3) then
+    if (ds < 1d-3 .or. ele%tracking_method == fixed_step_runge_kutta$) then
       ! call rk_step1 to generate an error message.
       call rk_step1 (ele, param, orb, dr_ds, s_body, ds, orb_new, r_err, err_flag, .true.)
       call out_io (s_error$, r_name, 'Problem with field calc. Tracked particle will be marked as dead.')
@@ -390,7 +390,6 @@ do
      return
     endif
     ds_temp = ds / 10
-    if (ele%tracking_method == fixed_step_runge_kutta$) exit  
 
   elseif (ele%tracking_method == fixed_step_runge_kutta$) then
     exit  ! No adaptive step sizing.
@@ -759,7 +758,10 @@ delta = orbit%vec(6)
 rel_pc = 1.0_rp + delta
 vel(1:2) = [orbit%vec(2), orbit%vec(4)] / rel_pc
 v2 = vel(1)**2 + vel(2)**2
-if (v2 > 0.99999999_rp) return
+if (v2 > 0.99999999_rp) then   ! dr_ds is not set, and em_field_calc has set err to False.
+  err = .true.
+  return
+endif
 vel = orbit%beta * c_light * [vel(1), vel(2), sqrt(1.0_rp - v2) * rel_dir]
 E_force = charge_of(orbit%species) * field%E
 B_force = charge_of(orbit%species) * cross_product(vel, field%B)
