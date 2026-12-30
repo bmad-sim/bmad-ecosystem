@@ -763,6 +763,7 @@ end function rfun
 subroutine fftconvcorr3d(crho,qgrn1,qgrn2,qgrn3,qgrn4,con,rilo,rjlo,rklo, &
      g1ilo,g1jlo,g1klo,g2ilo,g2jlo,g2klo,g3ilo,g3jlo,g3klo,g4ilo,g4jlo,g4klo, &
      cilo,cjlo,cklo,iperiod,jperiod,kperiod,hx,hy,hz,xmin,ymin,zmin)
+use physical_constants, only: fourpi, eps_0_vac
 implicit none
 integer :: rilo,rjlo,rklo,g1ilo,g1jlo,g1klo,g2ilo,g2jlo,g2klo,g3ilo,g3jlo,g3klo,g4ilo,g4jlo,g4klo
 real(dp) :: hx,hy,hz,xmin,ymin,zmin
@@ -780,7 +781,7 @@ real(dp), dimension(cilo:,cjlo:,cklo:) :: con
 complex(dp), allocatable, dimension(:,:,:) :: ccon,ctmp
 
 
-fpei=299792458.**2*1.e-7  ! this is 1/(4 pi eps0)
+fpei = 1 / (fourpi * eps_0_vac)
 qtot=1.d0 !fix later: 1.d-9 ! 1 nC
 !
 allocate(ccon(cilo:cilo+iperiod-1,cjlo:cjlo+jperiod-1,cklo:cklo+kperiod-1))
