@@ -212,8 +212,8 @@ end subroutine track1_bunch_hom
 !     %particle              -- Type of particle.
 !   beam_init           -- beam_init_struct: Use "getf beam_init_struct" for more details.
 !   modes               -- normal_modes_struct, optional: Normal mode parameters. See above.
-!   print_p0c_shift_warning -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
-!   conserve_momentum       -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
+!   print_p0c_shift_warning -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading a hdf5 file.
+!   conserve_momentum       -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading a hdf5 file.
 !
 ! Output:
 !   beam                -- Beam_struct: Structure with initialized particles.
