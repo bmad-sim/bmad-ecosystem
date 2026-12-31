@@ -538,16 +538,16 @@ do ip = 1, size(bunch%particle)
     if (abs(p0c_initial - p0c_final) > 1e-12 * p0c_final .and. &
             logic_option(.true., print_mom_shift_warning) .and. .not. momentum_warning_printed) then
       if (logic_option(.true., conserve_momentum)) then
-        call out_io (s_warn$, r_name, 'REFERENCE MOMENTUM OF PARTICLE IN BEAM FILE:  \es20.12\ ', &
-                                      'FROM FILE: ' // file_name, &
-                                      'DIFFERENT FROM REFERNECE MOMENTUM IN LATTICE: \es20.12\ ', &
-                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S PHASE SPACE PX, PY, AND PZ (BUT NOT THE MOMENTUM)', &
+        call out_io (s_warn$, r_name, 'IN FILE: ' // file_name, &
+                                      'THE REFERENCE MOMENTUM IS:  \es20.12\ AND THIS IS DIFFERENT FROM THE LATTICE REFERENCE MOMENTUM: \es20.12\ ', &
+                                      'THE ACTUAL MOMENTUM = P0*(1 + PZ) WILL BE KEPT THE SAME FOR ALL PARTICLES', &
+                                      'AND THIS WILL CAUSE A SHIFT IN PHASE SPACE PX, PY, AND PZ', &
                                       r_array = [p0c_initial, p0c_final])
       else
-        call out_io (s_warn$, r_name, 'REFERENCE MOMENTUM OF PARTICLE IN BEAM FILE:  \es20.12\ ', &
-                                      'FROM FILE: ' // file_name, &
-                                      'DIFFERENT FROM REFERNECE MOMENTUM IN LATTICE: \es20.12\ ', &
-                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S MOMENTUM (BUT NOT PHASE SPACE PX, PY, AND PZ)', &
+        call out_io (s_warn$, r_name, 'IN FILE: ' // file_name, &
+                                      'THE REFERENCE MOMENTUM IS:  \es20.12\ AND THIS IS DIFFERENT FROM THE LATTICE REFERENCE MOMENTUM: \es20.12\ ', &
+                                      'PHASE SPACE PX, PY, AND PZ WILL BE KEPT THE SAME FOR ALL PARTICLES', &
+                                      'AND THIS WILL CAUSE A SHIFT IN THE ACTUAL MOMENTUM = P0*(1 + PZ), AS WELL AS SHIFTS IN BETA (VELOCITY) AND PHASE SPACE Z', &
                                       r_array = [p0c_initial, p0c_final])
       endif
     endif
@@ -562,10 +562,13 @@ do ip = 1, size(bunch%particle)
   p%species = set_species_charge(species, charge_state(ip))
 
   ! The momenta from the file are in eV. px, py, and pz must all be normalized with the same reference momentum:
-  ! The one of the element to keep the momentum or the one of the file to keep the phase space coords.
+  ! The one of the element to keep the momentum or the one of the file to keep phase space px, py, and pz.
 
-  p0c_phase = p0c_final
-  if (.not. logic_option(.true., conserve_momentum)) p0c_phase = p0c_initial
+  if (logic_option(.true., conserve_momentum)) then
+    p0c_phase = p0c_final
+  else
+    p0c_phase = p0c_initial
+  endif
 
   if (tot_mom(ip) == real_garbage$) then
     p%vec(6) = (sqrt(p%vec(2)**2 + p%vec(4)**2 + p%vec(6)**2) - p0c_phase) / p0c_phase
