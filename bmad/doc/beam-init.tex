@@ -330,6 +330,21 @@ There are two formats for the beam initialization file: ASCII and binary. The bi
 beam position storage is based on the \vn{HDF5} standard. More information is in
 chapter~\sref{c:hdf5}.
 
+The reference momentum of the particles is always set to the reference momentum at the lattice element
+where the beam is initialized. If this is different from the reference momentum the beam file was created
+with, the phase space momenta \vn{px}, \vn{py}, and \vn{pz} (\sref{s:phase.space}) and the actual momentum
+of a particle cannot both be preserved. What is preserved depends upon the file format:
+\begin{itemize}
+\item
+\vn{HDF5}: The actual momentum of each particle is preserved and \vn{px}, \vn{py}, and \vn{pz} are
+rescaled to correspond to the lattice reference momentum. Programs may print a warning message when this
+happens. [Note to programmers: The \vn{conserve_momentum} argument of \vn{hdf5_read_beam} can be used to
+preserve \vn{px}, \vn{py}, and \vn{pz} instead.]
+%
+\item
+\vn{ASCII}: The values of \vn{px}, \vn{py}, and \vn{pz} in the file are used as is. The actual momentum of
+a particle will thus scale with the lattice reference momentum.
+\end{itemize}
 
 The new ASCII format describes a particle bunch with a \vn{header} section followed by a \vn{table}
 of particle parameters. Multiple bunches that comprise a beam can be specified by multiple header
