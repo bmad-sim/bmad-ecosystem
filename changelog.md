@@ -10,6 +10,10 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2026-12-28 Fixed: `bmad_standard` tracking through a planar or helical model wiggler or undulator with multipoles
+  or kicks applied up to twice the octupole kick (#2346). Such an element is tracked in steps of `ds_step`, and the
+  kicks at the boundaries between steps were counted twice. Elements without multipoles and kicks are not affected.
+  Regression test `pytao/kicks/test_wiggler_steps.py`.
 - 2026-12-24 Fixed: In translating to MAD-8, MAD-X or Elegant, an element with a finite `hkick` or `vkick` (EG: a
   `quadrupole`) was replaced by two kickers and a unit matrix, so the element's own fields and length were lost.
   The element is now kept between the two kickers. Also the length of collimators is now written for Elegant.

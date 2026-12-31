@@ -99,10 +99,9 @@ do i = 1, n_step
   rel_p = 1 + orbit%vec(6)
   k1yy = k1y / rel_p**2
 
-  ! 1/2 of the octupole kick.
+  ! 1/2 of the octupole kick of this step.
 
-  k3l = 2 * step_len * k1yy
-  if (i == 1) k3l = k3l / 2
+  k3l = step_len * k1yy
 
   if (logic_option(.false., make_matrix)) then
     m43 = k3l * rel_p * kz**2 * orbit%vec(3)**2
@@ -164,10 +163,9 @@ do i = 1, n_step
 
   orbit%vec(5) = orbit%vec(5) + low_energy_z_correction (orbit, ele, step_len, mat6, make_matrix)
 
-  ! 1/2 of the octupole kick.
+  ! 1/2 of the octupole kick of this step.
 
-  k3l = 2 * step_len * k1yy
-  if (i == n_step) k3l = k3l / 2
+  k3l = step_len * k1yy
 
   if (logic_option(.false., make_matrix)) then
     m43 = k3l * rel_p * kz**2 * orbit%vec(3)**2
