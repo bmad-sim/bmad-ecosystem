@@ -371,8 +371,8 @@ end subroutine write_ascii_beam_file
 !   file_name   -- character(*): Name of beam file.
 !   beam_init   -- beam_init_struct: See above.
 !   ele         -- ele_struct, optional: Element with reference energy, etc.
-!   print_mom_shift_warning   -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
-!   shift_momentum            -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
+!   print_mom_shift_warning   -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading a hdf5 file.
+!   conserve_momentum         -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading a hdf5 file.
 !
 ! Output:
 !   beam        -- Beam_struct: Structure holding the beam information.
@@ -809,7 +809,7 @@ end subroutine read_beam_file
 !-----------------------------------------------------------------------------
 !-----------------------------------------------------------------------------
 !+
-! Subroutine read_beam_ascii (file_name, beam, beam_init, err_flag, ele, print_mom_shift_warning, conserve_momentum)
+! Subroutine read_beam_ascii (file_name, beam, beam_init, err_flag)
 !
 ! Subroutine to read in a beam definition file.
 ! If non_zero, the following components of beam_init are used to rescale the beam:
@@ -817,16 +817,11 @@ end subroutine read_beam_file
 !     %n_particle
 !     %charge_tot
 !
-! If the beam file has '.h5' or '.hdf5' suffix then the file is taken to be an HDF5 file.
-! Otherwise the file is assumed to be ASCII.
+! This routine only reads ASCII files. Use read_beam_file to read either ASCII or HDF5 files.
 !
 ! Input:
-!   iu          -- integer: File unit number
 !   file_name   -- character(*): Name of beam file.
 !   beam_init   -- beam_init_struct: See above.
-!   ele         -- ele_struct, optional: Element with reference energy, etc.
-!   print_mom_shift_warning   -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
-!   shift_momentum            -- logical, optional: Default is True. See hdf5_read_beam doc. Only used when reading hdf5 file.
 !
 ! Output:
 !   beam        -- Beam_struct: Structure holding the beam information.
