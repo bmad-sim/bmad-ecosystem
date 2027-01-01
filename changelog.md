@@ -23,6 +23,10 @@ Types of entries:
   kicks at the boundaries between steps were counted twice. Elements without multipoles and kicks are not affected.
   Regression test `pytao/kicks/test_wiggler_steps.py`.
 
+- 2026-12-28 Fixed: The `tilt` of a `multipole` element was ignored if any of its `KnSL` was nonzero (#2348). This
+  affected `bmad_standard` tracking, the floor geometry with `K0L`, and the MAD and Elegant lattice writers.
+  Regression test `pytao/kicks/test_multipole_tilt.py`.
+
 - 2026-12-24 Fixed: In translating to MAD-8, MAD-X or Elegant, an element with a finite `hkick` or `vkick` (EG: a
   `quadrupole`) was replaced by two kickers and a unit matrix, so the element's own fields and length were lost.
   The element is now kept between the two kickers. Also the length of collimators is now written for Elegant.
