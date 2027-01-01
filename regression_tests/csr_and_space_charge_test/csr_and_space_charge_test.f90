@@ -299,6 +299,24 @@ write (1, '(a, es16.8)') '"CSR-Shielded-Vertical-vs-Horizontal-dpz" ABS 1e-8', r
 call csr_kicks (lat_hv, bunch_init, dkick)
 write (1, '(a, es16.8)') '"CSR-Shielded-HV-dpz" ABS 1e-12', dkick(6,10)
 
+! With a small chamber height, the image charge kick as a function of particle separation varies over distances that are
+! much smaller than the bin width. This must not make the kicks depend strongly upon the number of bins.
+! The particle z positions are set to give a cosine shaped density without noise.
+
+bunch = bunch_init
+do i = 1, size(bunch%particle)
+  bunch%particle(i)%vec(5) = 0.002_rp * (2 / pi) * asin((2*i - 1.0_rp) / size(bunch%particle) - 1)
+enddo
+
+space_charge_com%beam_chamber_height = 0.002
+call csr_kicks (lat_hh, bunch, dkick)
+space_charge_com%n_bin = 160
+call csr_kicks (lat_hh, bunch, dkick_split)
+write (1, '(a, es16.8)') '"CSR-Small-Gap-40-vs-160-Bins-dpz" ABS 1e-6', rms_rel_diff(dkick(6,:), dkick_split(6,:))
+
+space_charge_com%n_bin = 40
+space_charge_com%beam_chamber_height = 0.01
+
 !-------------------------------------------------------------
 ! Orbit discontinuities, patches, and shielding with a weak or finely split vertical bend. 
 ! See csr_jumps_and_patches.bmad for the branches. This uses the bunch from above.

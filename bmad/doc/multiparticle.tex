@@ -433,6 +433,22 @@ fields are calculated using the orbit projected onto the plane of the plates. If
 significant component perpendicular to the plates, a warning is issued since the shielding calculation
 will not be accurate.
 
+The field of an image charge is not singular so the SC term is not removed. With $\Bf N = \bfL/L$, and
+with $\Bf t_s$ and $\Bf t_k$ being the unit vectors along the direction of motion of the source and
+kicked particles, the kick integral for an image charge is
+\begin{equation}
+  I_{image}(z) = -r_c \, m c^2 \left[
+    \frac{1 - \beta \, \Bf N \cdot \Bf t_s + \beta \, \Bf N \cdot \Bf t_k - \beta^2 \, \Bf t_s \cdot \Bf t_k}
+         {L \, (1 - \beta \, \Bf N \cdot \Bf t_s)} +
+    \int^{P'} \! \frac{(\Bf t_k - \Bf t_s) \cdot \Bf N}{L^2} \, ds \right]
+  \label{iimage}
+\end{equation}
+where the integral is along the orbit up to the source point. When the source particle is moving nearly
+directly toward the point $P$, which is common with wigglers and with small chamber heights, $I_{image}$
+varies over distances in $z$ that can be orders of magnitude smaller than the width of a bin. What is needed for
+the kick is the integral of $I_{image}$ over a bin. This is evaluated by using the path length along
+the orbit as the integration variable in place of $z$ since, with this, the integrand varies slowly.
+
 %-----------------------------------------------------------------   
 \subsection{Slice Space Charge Calculation}
 \label{s:sc.slice}

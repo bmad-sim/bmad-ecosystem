@@ -81,7 +81,8 @@ end type
 type csr_kick1_struct ! Sub-structure for csr calculation cache
   real(rp) I_csr            ! Kick integral.
   real(rp) I_int_csr        ! Integrated Kick integral.
-  real(rp) image_kick_csr   ! kick.
+  real(rp) I_int_image      ! Image charge kick integral integrated from %dz_particles to %dz_particles + bin width.
+                            !   See image_charge_int_calc.
   real(rp) L_vec(3)         ! L vector in global coordinates.
   real(rp) L                ! Distance between source and kick points.
   real(rp) dL               ! = epsilon_L = Ls - L
@@ -1358,11 +1359,11 @@ type (csr_kick1_struct), pointer :: kick1
 
 real(rp) ds_kick_pt, coef
 
-integer i, n_bin, m_fft
+integer i, n_bin, m_fft, ix_first
 logical err_flag, source_ahead
 
 ! Contiguous arrays for vectorized convolution
-real(rp), allocatable :: I_int_arr(:), edge_dcharge_arr(:), image_kick_arr(:), charge_arr(:)
+real(rp), allocatable :: I_int_arr(:), edge_dcharge_arr(:)
 
 ! FFT workspace for O(n_bin * log(n_bin)) convolution
 complex(rp), allocatable :: fft_a(:), fft_b(:)
@@ -1400,7 +1401,10 @@ if (csr%y_source == 0) then
   enddo
 
 else
-  ! Image charges: need full range for both positive and negative separations
+  ! Image charges: need full range for both positive and negative separations.
+  ! First find the source points. Then integrate along the orbit from one source point to the next.
+  ! ix_first is the index of the first source point that is not to be ignored.
+  ix_first = lbound(csr%kick1, 1)
   do i = lbound(csr%kick1, 1), ubound(csr%kick1, 1)
     kick1 => csr%kick1(i)
     kick1%dz_particles = i * csr%dz_slice
@@ -1413,12 +1417,10 @@ else
 
     kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, source_ahead)
     if (err_flag) return
-    if (source_ahead) then
-      kick1%image_kick_csr = 0
-    else
-      call image_charge_kick_calc (kick1, csr)
-    endif
+    if (source_ahead) ix_first = i + 1
   enddo
+
+  call image_charge_int_calc (csr, ix_first)
 endif
 
 ! Note: classical_radius(species) already contains the factor of 1/mass. There is no separate mass factor.
@@ -1468,18 +1470,26 @@ if (csr%y_source == 0) then
   endif
 
 else  ! Image charge
-  allocate(image_kick_arr(-n_bin:n_bin), charge_arr(n_bin))
-  do i = -n_bin, n_bin
-    image_kick_arr(i) = csr%kick1(i)%image_kick_csr
+  ! As with the CSR kick, the charge density is taken to vary linearly between the bin centers.
+  ! Since image charge sources can be on both sides of the kicked particle, the density gradients at the outer
+  ! edges of the first and last bins are also needed. The density is zero outside of the bins.
+
+  allocate(I_int_arr(-n_bin:n_bin-1), edge_dcharge_arr(n_bin+1))
+  do i = -n_bin, n_bin-1
+    I_int_arr(i) = csr%kick1(i)%I_int_image
   enddo
-  do i = 1, n_bin
-    charge_arr(i) = csr%slice(i)%charge
+
+  edge_dcharge_arr(1) = csr%slice(1)%charge / csr%dz_slice**2
+  do i = 2, n_bin
+    edge_dcharge_arr(i) = csr%slice(i)%edge_dcharge_density_dz
   enddo
+  edge_dcharge_arr(n_bin+1) = -csr%slice(n_bin)%charge / csr%dz_slice**2
+
   do i = 1, n_bin
     csr%slice(i)%kick_csr = csr%slice(i)%kick_csr + coef * &
-                  dot_product(image_kick_arr(i-1:i-n_bin:-1), charge_arr(1:n_bin))
+                  dot_product(I_int_arr(i-1:i-n_bin-1:-1), edge_dcharge_arr(1:n_bin+1))
   enddo
-  deallocate(image_kick_arr, charge_arr)
+  deallocate(I_int_arr, edge_dcharge_arr)
 endif
 
 ! Longitudinal space charge kick
@@ -1511,7 +1521,8 @@ end subroutine csr_bin_kicks
 !                      point is ahead of the kick point and outside of the kick element for CSR (csr%y_source = 0). For image
 !                      charges this is the case if the source point is beyond the downstream elements where csr%eleinfo
 !                      has been computed, beyond a floor_shift element, or beyond where the centroid is lost.
-!                      In this case the source point is not computed and kick1 does not hold a valid source geometry.
+!                      In this case the source point is not computed. For image charges, s_source and kick1 are for the
+!                      point where the search stopped which is the exit end of the last element searched.
 !-
 
 function s_source_calc (kick1, csr, err_flag, source_ahead) result (s_source)
@@ -1660,6 +1671,7 @@ do
       if (.not. ignore) ignore = (csr%eleinfo(ix)%ele%key == floor_shift$ .or. csr%eleinfo(ix)%orbit1%state /= alive$)
       if (ignore) then
         if (present(source_ahead)) source_ahead = .true.
+        if (csr%y_source /= 0) s_source = einfo_s%L_chord
         return
       endif
     endif
@@ -2386,72 +2398,135 @@ end function I_csr_point
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
 !+
-! Subroutine image_charge_kick_calc (kick1, csr) 
+! Subroutine image_charge_int_calc (csr, ix_first)
 !
-! Routine to calculate the image charge kick.
+! Routine to calculate, for each bin, the integral over particle separation of the image charge kick integral.
+!
+! The kick K(z) due to an image charge, with z being the separation between the kicked and source particles, is the component of
+! the Lienard-Wiechert electric field along the direction of motion of the kicked particle. K can vary by orders of magnitude over
+! a distance that is much smaller than the bin width. This happens when the direction of motion at the source point is within an angle
+! of order 1/gamma of the line from the source point to the kick point which is common with wigglers and with small chamber heights.
+! Thus K cannot be evaluated just once per bin. To get around this, define the kick integral W by K = dW/dz. This is
+!   W(z) = -[1 - beta * N.t_s + beta * t_k.N - beta^2 * t_k.t_s] / (L * D) - H
+! where
+!   L   = Distance from source point to kick point.
+!   N   = Unit vector from source point to kick point.
+!   t_s = Unit vector along the direction of motion at the source point.
+!   t_k = Unit vector along the direction of motion at the kick point.
+!   D   = 1 - beta * N.t_s
+!   H   = Integral of (t_k - t_s).N / L^2 along the orbit up to the source point.
+! This is the same as the CSR kick integral (see I_csr_point) except that the space charge part is not removed and
+! that there is the H term which is only important for source points close to the kick point.
+!
+! What is needed for the kick is the integral of W over a bin (see csr_bin_kicks). W also varies rapidly. However, with
+! p being the path length along the orbit, dz = -D dp. So the integral of W over z is the integral over p of
+!   [1 - beta * N.t_s + beta * t_k.N - beta^2 * t_k.t_s] / L + D * H
+! which varies slowly since there is no division by D.
+!
+! For the accuracy of the above with high energy particles, quantities are evaluated using
+! the vectors a = t_s - N and b = t_k - N with N.t_s = 1 - a.a/2, etc.
+!
+! As explained in ddz_calc_csr, the orbit used here is the centroid orbit projected onto the plane parallel to the plates.
 !
 ! Input:
-!   kick1    -- csr_kick1_struct: 
-!   csr      -- csr_struct:
+!   csr       -- csr_struct:
+!     %kick1(:)     -- Source points.
+!   ix_first  -- integer: Index of the first source point to use. Points with a smaller index are ahead of the last
+!                  downstream element that can be used. See s_source_calc. For these points the kick is taken to be zero.
 !
 ! Output:
-!   kick1             -- csr_kick1_struct: 
-!     %image_kick_csr -- real(rp): Image charge kick.
+!   csr       -- csr_struct:
+!     %kick1(:)%I_int_image -- Integral from %kick1(i)%dz_particles to %kick1(i+1)%dz_particles.
 !-
 
-subroutine image_charge_kick_calc (kick1, csr)
+subroutine image_charge_int_calc (csr, ix_first)
 
 implicit none
 
-type (csr_kick1_struct), target :: kick1
 type (csr_struct), target :: csr
 type (csr_kick1_struct), pointer :: k
-type (csr_ele_info_struct), pointer :: einfo_s
 
-real(rp) N_vec(3), G_vec(3), B_vec(3), Bp_vec(3), NBp_vec(3), NBpG_vec(3), rad_cross_vec(3)
-real(rp) OneNBp, OneNBp3, radiate, coulomb1, n_plate(3), dir_s(3)
+! Three point Gauss-Legendre quadrature. gl_x are the points and gl_w are the weights.
+! gl_a(i,j) are the weights for integrating from 0 to gl_x(i).
+real(rp), parameter :: r15 = 3.872983346207417_rp   ! Sqrt(15)
+real(rp), parameter :: gl_x(3) = [0.5_rp - r15/10, 0.5_rp, 0.5_rp + r15/10]
+real(rp), parameter :: gl_w(3) = [5.0_rp/18, 4.0_rp/9, 5.0_rp/18]
+real(rp), parameter :: gl_a(3,3) = reshape([ &
+      5.0_rp/36,          5.0_rp/36 + r15/24, 5.0_rp/36 + r15/30, &
+      2.0_rp/9 - r15/15,  2.0_rp/9,           2.0_rp/9 + r15/15, &
+      5.0_rp/36 - r15/30, 5.0_rp/36 - r15/24, 5.0_rp/36], [3,3])
 
-character(*), parameter :: r_name = 'image_charge_kick_calc'
+real(rp), parameter :: step_max = 0.5_rp   ! Max integration step relative to the source point to kick point distance.
+
+real(rp) n_plate(3), t_k(3), W_int, H_int, L_now, s_now, W_end, f_W, f_D, f_H
+integer ix_first, i, i0, i1, ie, ie_end
+
+character(*), parameter :: r_name = 'image_charge_int_calc'
 
 !
 
-k => kick1
-einfo_s => csr%eleinfo(k%ix_ele_source)
+i0 = lbound(csr%kick1, 1)
+i1 = ubound(csr%kick1, 1)
+csr%kick1%I_int_image = 0
+if (ix_first > i1) return
+
 n_plate = csr%n_plate
+t_k = in_plane(csr%dir_k)
 
 ! The image charge method is only valid if the orbit is parallel to the plates.
 
-if (.not. csr%plate_warn .and. max(abs(dot_product(k%dir_s, n_plate)), abs(dot_product(csr%dir_k, n_plate))) > 0.01_rp) then
+do i = ix_first, i1
+  if (csr%plate_warn) exit
+  if (max(abs(dot_product(csr%kick1(i)%dir_s, n_plate)), abs(dot_product(csr%dir_k, n_plate))) <= 0.01_rp) cycle
   call out_io (s_warn$, r_name, 'THE CENTROID ORBIT IS NOT IN A PLANE PARALLEL TO THE SHIELDING PLATES.', &
         'THE CSR SHIELDING (IMAGE CHARGE) CALCULATION WILL NOT BE ACCURATE IN ELEMENT: ' // ele_full_name(csr%kick_ele))
   csr%plate_warn = .true.
+enddo
+
+! Starting point. W_int is the integral of W for the present bin. H_int is the H term.
+! W is only defined up to a constant since the integral over the bunch of the charge density gradient is zero.
+! If there are points to be ignored, start at the point where the source point search stopped.
+! Since K = 0 is used ahead of this point, W is constant there.
+
+i0 = max(i0, ix_first - 1)
+k => csr%kick1(i0)
+ie = k%ix_ele_source
+s_now = k%s_chord_source
+L_now = k%L
+H_int = 0
+W_int = 0
+
+if (i0 < ix_first) then
+  call integrand_calc (ie, s_now, f_W, f_D, f_H, L_now)
+  W_end = -f_W / f_D
+  csr%kick1(:i0-1)%I_int_image = csr%kick_factor * W_end * csr%dz_slice
+  ! z at the starting point is L * (1 - beta) + dL. See ddz_calc_csr.
+  W_int = W_end * (k%L / (csr%gamma2 * (1 + csr%beta)) + k%dL - k%dz_particles)
 endif
 
-! The source moves along the centroid orbit projected onto the plane of the plates. See the comments in ddz_calc_csr.
-! The curvature of the projected orbit has a factor of 1 / (1 - (dir_s . n_plate)^2).
+! Integrate from source point to source point.
 
-dir_s = in_plane(k%dir_s)
-Bp_vec = csr%beta * dir_s                         ! beta vector at source point
-G_vec = matmul(einfo_s%w_chord, csr_centroid_curvature(k%s_chord_source, einfo_s))
-G_vec = G_vec - n_plate * dot_product(G_vec, n_plate)
-G_vec = G_vec - dir_s * dot_product(G_vec, dir_s)
-G_vec = csr%beta**2 * G_vec / (1 - dot_product(k%dir_s, n_plate)**2) ! Acceleration vector
+do i = i0, i1-1
+  k => csr%kick1(i+1)
+  ie_end = k%ix_ele_source
 
-k%image_kick_csr = 0
+  do while (ie > ie_end)    ! Go upstream
+    call integrate_to (0.0_rp)
+    ie = ie - 1
+    s_now = s_exit(ie)
+  enddo
 
-N_vec = (csr%floor_k%r - k%floor_s%r) / k%L
-B_vec = in_plane(csr%dir_k)                       ! Beta vector at kicked point
+  do while (ie < ie_end)    ! Go downstream. Possible if the centroid takes a backstep in an element.
+    call integrate_to (s_exit(ie))
+    ie = ie + 1
+    s_now = 0
+  enddo
 
-OneNBp = 1 - sum(N_vec * Bp_vec)
-OneNBp3 = OneNBp**3
+  call integrate_to (k%s_chord_source)
 
-NBp_vec = N_vec - Bp_vec
-NBpG_vec = cross_product(NBp_vec, G_vec)
-rad_cross_vec = cross_product(N_vec, NBpG_vec)
-
-radiate  = dot_product (B_vec, rad_cross_vec) / (k%L * OneNBp3)
-coulomb1 = dot_product (B_vec, NBp_vec) / (csr%gamma2 * k%L**2 * OneNBp3)
-kick1%image_kick_csr = csr%kick_factor * (radiate + coulomb1)
+  csr%kick1(i)%I_int_image = csr%kick_factor * W_int
+  W_int = 0
+enddo
 
 !---------------------------
 contains
@@ -2467,7 +2542,107 @@ v_plane = v_plane / norm2(v_plane)
 
 end function in_plane
 
-end subroutine image_charge_kick_calc
+!---------------------------
+! contains
+
+! Longitudinal coordinate, as used for %s_chord_source, of the exit end of an element.
+! In element 0 the source point is on an infinite drift before the beginning of the lattice. See s_source_calc.
+
+function s_exit (ie) result (s_end)
+
+integer ie
+real(rp) s_end
+
+if (ie == 0) then
+  s_end = csr%eleinfo(0)%ele%s
+else
+  s_end = csr%eleinfo(ie)%L_chord
+endif
+
+end function s_exit
+
+!---------------------------
+! contains
+
+! Integrate within element ie from s_now to s_end.
+! The integrand varies on a length scale of L so the step size is limited to a fraction of L.
+
+subroutine integrate_to (s_end)
+
+real(rp) s_end, ds, f_W(3), f_D(3), f_H(3)
+integer j
+
+do
+  ds = s_end - s_now
+  if (ds == 0) return
+  if (abs(ds) > step_max * L_now) ds = sign(step_max * L_now, ds)
+
+  do j = 1, 3
+    call integrand_calc (ie, s_now + gl_x(j) * ds, f_W(j), f_D(j), f_H(j), L_now)
+  enddo
+
+  W_int = W_int + ds * dot_product(gl_w, f_W + f_D * (H_int + ds * matmul(gl_a, f_H)))
+  H_int = H_int + ds * dot_product(gl_w, f_H)
+
+  if (abs(s_end - s_now) <= abs(ds)) then
+    s_now = s_end
+    return
+  endif
+
+  s_now = s_now + ds
+enddo
+
+end subroutine integrate_to
+
+!---------------------------
+! contains
+
+! Calculate the factors needed for the integration:
+!   f_W = dp/ds * [1 - beta * N.t_s + beta * t_k.N - beta^2 * t_k.t_s] / L
+!   f_D = dp/ds * D
+!   f_H = dp/ds * (t_k - t_s).N / L^2
+! where p is the path length along the projected orbit.
+
+subroutine integrand_calc (ie, s, f_W, f_D, f_H, L)
+
+type (csr_ele_info_struct), pointer :: einfo
+real(rp) s, f_W, f_D, f_H, L, r(3), t_s(3), N_vec(3), a(3), b(3), dp_ds, a2, b2, one_minus_beta
+integer ie
+
+!
+
+einfo => csr%eleinfo(ie)
+
+if (ie == 0) then
+  t_s = in_plane(einfo%dir1)
+  dp_ds = 1
+  r = einfo%floor1%r + (s - s_exit(0)) * t_s
+else
+  t_s = matmul(einfo%w_chord, [spline1(einfo%spline_x, s, 1), spline1(einfo%spline_y, s, 1), 1.0_rp])
+  t_s = t_s - n_plate * dot_product(t_s, n_plate)
+  dp_ds = norm2(t_s)
+  t_s = t_s / dp_ds
+  r = csr_centroid_r(s, einfo)
+endif
+
+N_vec = csr%floor_k%r - (r + einfo%dr_shift)
+N_vec = N_vec - (csr%y_source + dot_product(N_vec, n_plate)) * n_plate
+L = norm2(N_vec)
+N_vec = N_vec / L
+
+a = t_s - N_vec
+b = t_k - N_vec
+a2 = dot_product(a, a)
+b2 = dot_product(b, b)
+one_minus_beta = 1 / (csr%gamma2 * (1 + csr%beta))
+
+f_W = dp_ds * (1 / csr%gamma2 + csr%beta * ((1 + csr%beta) * a2 / 2 - csr%beta * dot_product(a, b) - one_minus_beta * b2 / 2)) / L
+f_D = dp_ds * (one_minus_beta + csr%beta * a2 / 2)
+f_H = dp_ds * (a2 - b2) / (2 * L**2)
+
+end subroutine integrand_calc
+
+end subroutine image_charge_int_calc
 
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------

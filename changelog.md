@@ -10,6 +10,13 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-01 Fixed: The image charge (shielding) kick of the `1_dim` CSR calculation was wrong with a small
+  `beam_chamber_height`. The kick as a function of particle separation can have spikes that are much narrower than the
+  bin width but it was evaluated only once per bin. The kick is now integrated over the bins. Example: With a 0.1 mm
+  long bunch at 42 MeV, 40 bins, and a 1 mm chamber height, the error was 60% of the peak kick in a 1 m radius bend and
+  18 times the peak kick in a wiggler. With a 10 mm height the errors were 0.1% and 3%. The image charge kick
+  from the direction change in a zero length element, like a kicker, is now also included.
+
 - 2027-01-01 Fixed: The `1_dim` CSR calculation now ignores the orbit discontinuity of a zero length element like a `gkicker`.
   Before, this was treated as motion of the beam. Also fixed: The orbit discontinuities of several `match`
   elements are added together, a `match` element near the beginning of the lattice is handled correctly, and the orbit at
