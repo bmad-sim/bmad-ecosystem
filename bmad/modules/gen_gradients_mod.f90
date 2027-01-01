@@ -162,11 +162,17 @@ real(rp), intent(out) :: kbump(4:6, 0:gg_coef_max_pq$, 0:gg_coef_max_pq$)
 
 real(rp) :: gpow(0:gg_coef_max_k$), c, g, g_bump
 integer it, comp, comp1, comp2, knd, n, m, p, q, kk, i
-logical is_straight
+logical is_straight, is_initted
 
 !
 
-call gg_coef_table_index_init()
+! The first call may come from several OpenMP threads at once. A thread that sees gg_index_initted set by the
+! atomic write in gg_coef_table_index_init also sees the table and the index. The check is here, and not in
+! gg_coef_table_index_init, to save a subroutine call at every field evaluation.
+
+!$OMP atomic read seq_cst
+is_initted = gg_index_initted
+if (.not. is_initted) call gg_coef_table_index_init()
 
 kcoef = 0; kbump = 0
 if (.not. do_field .and. .not. do_potential) return
@@ -245,6 +251,8 @@ end subroutine gg_accumulate_coefs
 !
 ! Sets up gg_coef_table and, on the first call, the index of its terms by (comp, kind, n, m).
 ! See gg_ix_term1 at the top of this module.
+!
+! If several OpenMP threads call this at once, one of them does the setup and the others wait for it.
 !-
 
 subroutine gg_coef_table_index_init ()
@@ -255,38 +263,43 @@ logical is_sorted
 
 !
 
-if (gg_index_initted) return
-call gg_coef_table_init()
+!$OMP critical (gg_index_init)
+if (.not. gg_index_initted) then   ! Another thread may have done the setup in the meantime.
+  call gg_coef_table_init()
 
-ix1 = 1
-ix2 = 0
-last_key = -1
-is_sorted = .true.
+  ix1 = 1
+  ix2 = 0
+  last_key = -1
+  is_sorted = .true.
 
-do it = 1, gg_n_coef_term$
-  comp = gg_coef_table(it)%comp
-  knd  = gg_coef_table(it)%kind
-  n    = gg_coef_table(it)%n
-  m    = gg_coef_table(it)%m
-  if (ix2(comp, knd, n, m) == 0) then
-    ix1(comp, knd, n, m) = it
-  elseif (ix2(comp, knd, n, m) /= it - 1) then
-    is_sorted = .false.       ! The terms of this (comp, kind, n, m) are not next to each other.
-  endif
-  ix2(comp, knd, n, m) = it
+  do it = 1, gg_n_coef_term$
+    comp = gg_coef_table(it)%comp
+    knd  = gg_coef_table(it)%kind
+    n    = gg_coef_table(it)%n
+    m    = gg_coef_table(it)%m
+    if (ix2(comp, knd, n, m) == 0) then
+      ix1(comp, knd, n, m) = it
+    elseif (ix2(comp, knd, n, m) /= it - 1) then
+      is_sorted = .false.       ! The terms of this (comp, kind, n, m) are not next to each other.
+    endif
+    ix2(comp, knd, n, m) = it
 
-  ! And for each comp, kind, n and m must come in rising order: that is the order gg_accumulate_coefs takes them in.
-  key = m + (gg_coef_max_m$ + 1) * (n + (gg_coef_max_n$ + 1) * knd)
-  if (key < last_key(comp)) is_sorted = .false.
-  last_key(comp) = key
-enddo
+    ! And for each comp, kind, n and m must come in rising order: that is the order gg_accumulate_coefs takes them in.
+    key = m + (gg_coef_max_m$ + 1) * (n + (gg_coef_max_n$ + 1) * knd)
+    if (key < last_key(comp)) is_sorted = .false.
+    last_key(comp) = key
+  enddo
 
-! The flag is set last, so that a thread that sees it set also sees the index.
+  gg_ix_term1 = ix1
+  gg_ix_term2 = ix2
+  gg_table_is_indexed = is_sorted
 
-gg_ix_term1 = ix1
-gg_ix_term2 = ix2
-gg_table_is_indexed = is_sorted
-gg_index_initted = .true.
+  ! The flag is set last. See gg_accumulate_coefs for the atomic read that goes with this write.
+
+  !$OMP atomic write seq_cst
+  gg_index_initted = .true.
+endif
+!$OMP end critical (gg_index_init)
 
 end subroutine gg_coef_table_index_init
 
