@@ -24,6 +24,9 @@ Types of entries:
   + The g integrals used for the spin polarization calculation in Tao applied element offsets twice, rotated the result
     incorrectly in a tilted element, and ignored the `ref_tilt` of a bend.
 
+- 2027-01-01 Fixed: Round-off error in z with Runge-Kutta tracking. The change in z was calculated by subtracting two nearly
+  equal times. The resulting error of order 1e-12 in the z row of a transfer matrix calculated by tracking is now about 1e-17.
+
 - 2027-01-01 Fixed: The `1_dim` CSR calculation now ignores the orbit discontinuity of a zero length element like a `gkicker`.
   Before, this was treated as motion of the beam. Also fixed: The orbit discontinuities of several `match`
   elements are added together, a `match` element near the beginning of the lattice is handled correctly, and the orbit at

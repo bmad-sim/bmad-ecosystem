@@ -612,7 +612,9 @@ type (coord_struct) orb_in, orb_out
 real(rp) dvec(11), t_temp, s1
 logical all_transfer
 
-! Ignore dvec(5) and compute the change in z from the change in t to keep z and t consistent.
+! Ignore dvec(5) and compute the change in z from the change in time relative to the reference time to keep z and t consistent.
+! Note: Calculating c_light * (dt_ref - dt) by subtracting two times would give a round-off error of order 1e-16 * ds.
+! This is significant when a transfer matrix is calculated by differencing orbits so dvec(11) is calculated directly.
 
 if (all_transfer) orb_out = orb_in
 orb_out%vec = orb_in%vec + dvec(1:6)
@@ -623,7 +625,7 @@ if (dvec(6) /= 0) then
   call convert_pc_to (orb_out%p0c * (1.0_rp + orb_out%vec(6)), param%particle, beta = orb_out%beta)
 endif
 
-orb_out%vec(5) = orb_in%vec(5) * orb_out%beta / orb_in%beta + c_light * orb_out%beta * (dvec(11) - dvec(7))
+orb_out%vec(5) = orb_in%vec(5) * orb_out%beta / orb_in%beta + orb_out%beta * dvec(11)
 
 end subroutine transfer_this_orbit
 
@@ -675,7 +677,8 @@ end subroutine rk_step1
 !
 !   dr(8:10)/ds = Spin omega vector
 !
-!   dr(11)/ds = dt_ref/ds
+!   dr(11)/ds = c_light * [dt/ds(ref) - dt/ds]
+!     Used by transfer_this_orbit to calculate z.
 !
 ! Input:
 !   ele   -- Ele_struct: Element being tracked thorugh.
@@ -707,7 +710,7 @@ real(rp), intent(in) :: s_body
 real(rp), intent(out) :: dr_ds(11)
 real(rp) g_bend, dt_ds, dp_ds, dbeta_ds, s2
 real(rp) vel(3), E_force(3), B_force(3), w_mat(3,3), ww(3,3), ww_inv(3,3), r_vec(3)
-real(rp) e_tot, dt_ds_ref, p0, beta0, v2, pz_p0, mc2, delta, dh_bend, rel_pc
+real(rp) e_tot, dt_ds_ref, p0, beta0, v2, pz_p0, mc2, delta, dh_bend, rel_pc, beta_p0, m2_p0
 
 integer rel_dir, i
 
@@ -817,7 +820,21 @@ dr_ds(5) = rel_dir * (orbit%beta / beta0 - 1) + &
            rel_dir * (sqrt_one(-v2) - dh_bend) / sqrt(1-v2) + dbeta_ds * orbit%vec(5) / orbit%beta
 dr_ds(6) = dp_ds / p0
 dr_ds(7) = dt_ds
-dr_ds(11) = dt_ds_ref
+
+! dr_ds(11) = c_light * (dt_ds_ref - dt_ds) where, to avoid round-off, the terms that are nearly equal are not subtracted:
+!   1/beta0 - (1 + dh_bend) / (beta * sqrt(1-v2)) = 
+!             (1/beta0 - 1/beta_p0) + (1/beta_p0 - 1/beta) + (1/beta) * (1 - (1 + dh_bend) / sqrt(1-v2))
+! Here beta_p0 is the velocity at momentum p0c. The first term is independent of the particle coordinates and
+! is zero if the reference velocity is constant.
+
+if (rel_dir == ele%orientation) then
+  beta_p0 = orbit%p0c / sqrt(orbit%p0c**2 + mc2**2)
+  m2_p0 = (mc2 / orbit%p0c)**2
+  dr_ds(11) = rel_dir * ((beta_p0 - beta0) / (beta_p0 * beta0) + (sqrt_one(m2_p0) - sqrt_one(m2_p0 / rel_pc**2)) + &
+                                                       (sqrt_one(-v2) - dh_bend) / (orbit%beta * sqrt(1-v2)))
+else
+  dr_ds(11) = c_light * (dt_ds_ref - dt_ds)
+endif
 
 if (bmad_com%spin_tracking_on .and. ele%spin_tracking_method == tracking$) then
   ! dr_ds(8:10) = Omega/v_z
