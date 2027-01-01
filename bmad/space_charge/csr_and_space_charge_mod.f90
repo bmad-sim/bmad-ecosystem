@@ -28,16 +28,20 @@ type csr_ele_info_struct
                                                !   along the chord. The splines are zero at the ends by construction.
   real(rp) :: w_chord(3,3) = 0                 ! Columns are the chord frame (x, y, s) axes in floor coordinates.
                                                !   The s-axis points along the direction of motion.
-  real(rp) :: n_plate(3) = 0                   ! Unit normal (floor coords) of the shielding plates. This is the normal to the
-                                               !   reference bend plane of the nearest bend at or upstream of the element.
   real(rp) L_chord                             ! Chord Length. Negative if bunch moves backwards in element.
   real(rp) dL_s                                ! L_s(of element) - L_chord
+  real(rp) :: dr_jump(3) = 0                   ! Centroid position discontinuity (floor coords) across the element. Nonzero for match
+                                               !   elements and zero length elements like gkickers. These have %L_chord = 0.
   real(rp) :: theta_end = 0                    ! Max of the centroid end angles with respect to the chord.
   ! Sums over the elements between this one and the kicked element, both excluded. See csr_kick_ele_setup.
   real(rp) :: dL_sum = 0                       ! Sum of dL_s + L_chord * (1 - c_s)
   real(rp) :: L_cos_sum = 0                    ! Sum of L_chord * c_s
   real(rp) :: L_sin_sum(2) = 0                 ! Sum of L_chord * [c_x, c_y]
   real(rp) :: dtheta_max = 0                   ! Max angle between the chord and the chord of the kicked element.
+  real(rp) :: dr_shift(3) = 0                  ! Shift of the centroid position (floor coords) that removes the orbit discontinuities
+                                               !   between this element and the kicked element. See csr_kick_ele_setup.
+  real(rp) :: dL_perp_sum = 0                  ! Sum of csr_perp_len over the elements between this one and the kicked element, both
+                                               !   excluded. Only used with image charges. See csr_perp_sum_calc.
   logical :: large_angle = .false.             ! theta_end > csr_spline_theta_max and not yet warned about? See csr_spline_slope.
 end type
 
@@ -105,6 +109,9 @@ type csr_struct           ! Structurture for binning particle averages
   real(rp) s_chord_kick         ! Kick point along beam centroid line
   real(rp) dL_s_kick            ! = dspline_len(0, s_chord_kick, kick element spline). Ls - L_chord up to the kick pt.
   real(rp) y_source             ! Distance of the (image) source particle from the centroid orbit along n_plate.
+  real(rp) :: n_plate(3) = 0    ! Unit normal (global coords) of the shielding plates. See csr_plate_calc.
+  real(rp) :: dL_perp_kick = 0  ! csr_perp_len from the kick element entrance to the kick point.
+  integer :: ix_perp0 = 0, ix_perp1 = 0 ! Range of elements where %eleinfo(:)%dL_perp_sum is valid. See csr_perp_sum_calc.
   real(rp) dir_k(3)             ! Direction of centroid motion at the kick point in global coordinates.
   logical :: plate_warn = .false. ! Already warned about shielding with a nonplanar orbit in this element?
   real(rp) kick_factor          ! Coefficient to scale the kick. = step_factor * image charge factor.
@@ -127,10 +134,10 @@ end type
 type (csr_kick1_struct), pointer, private :: csr_kick1_ptr
 type (csr_struct), pointer, private :: csr_csr_ptr
 type (csr_ele_info_struct), pointer, private :: csr_einfo_s_ptr
-real(rp), pointer, private :: csr_dr_match_ptr(:)
-!$OMP THREADPRIVATE(csr_kick1_ptr, csr_csr_ptr, csr_einfo_s_ptr, csr_dr_match_ptr)
+!$OMP THREADPRIVATE(csr_kick1_ptr, csr_csr_ptr, csr_einfo_s_ptr)
 
 private csr_spline_slope, csr_large_angle_warn, csr_centroid_r, csr_centroid_dir, csr_centroid_curvature, csr_angle_calc
+private csr_plate_calc, csr_perp_sum_calc, csr_perp_len
 
 contains
 
@@ -330,6 +337,10 @@ do i_step = 0, n_step
 
       csr%y_source = ns * space_charge_com%beam_chamber_height
 
+      ! The plate orientation depends upon the source points that were found in the ns = 0 calculation.
+
+      if (ns == 1) call csr_plate_calc (csr)
+
       call csr_bin_kicks (ele, s0_step, csr, err_flag)
       if (err_flag) return
     enddo
@@ -433,8 +444,8 @@ end subroutine csr_track_step_calc
 ! Subroutine csr_ele_geometry_calc (ele, centroid, csr, ix_ele0, ix_ele1, err_flag)
 !
 ! Routine to calculate the beam centroid geometry (chord, splines, etc.) for a range of elements.
-! The geometry of element i uses the exit end and the shielding plate orientation of element i-1 so, if ix_ele0 > 0,
-! csr%eleinfo(ix_ele0-1) must have been calculated previously.
+! The geometry of element i uses the exit end of element i-1 so, if ix_ele0 > 0, csr%eleinfo(ix_ele0-1)
+! must have been calculated previously.
 !
 ! Input:
 !   ele           -- ele_struct: The element being tracked through. Used to locate the lattice branch.
@@ -464,7 +475,7 @@ type (floor_position_struct) floor
 
 real(rp) vec(6), theta0, theta1, pz, r_chord(3), v0(3), v1(3)
 integer ix_ele0, ix_ele1, i
-logical err_flag, parallel0, parallel1
+logical err_flag, parallel0, parallel1, has_jump
 
 character(*), parameter :: r_name = 'csr_ele_geometry_calc'
 
@@ -479,8 +490,17 @@ do i = ix_ele0, ix_ele1
   s_ele => eleinfo%ele
   eleinfo%orbit1 = centroid(i)
   vec = eleinfo%orbit1%vec
-  floor%r = [vec(1), vec(3), s_ele%value(l$)]
-  eleinfo%floor1 = coords_local_curvilinear_to_floor (floor, s_ele)
+
+  ! The centroid is in the coordinates of the exit end. For a patch, coords_local_curvilinear_to_floor uses the
+  ! coordinates set by %value(ref_coords$), which may be those of the entrance end. So it cannot be used here.
+
+  if (s_ele%key == patch$) then
+    eleinfo%floor1 = s_ele%floor
+    eleinfo%floor1%r = s_ele%floor%r + matmul(s_ele%floor%w, [vec(1), vec(3), 0.0_rp])
+  else
+    floor%r = [vec(1), vec(3), s_ele%value(l$)]
+    eleinfo%floor1 = coords_local_curvilinear_to_floor (floor, s_ele)
+  endif
 
   ! Direction of centroid motion. If the particle has zero momentum (EG: beginning of an e_gun), use the ref direction.
 
@@ -488,19 +508,6 @@ do i = ix_ele0, ix_ele1
   if (pz == 0) pz = 1
   eleinfo%dir1 = matmul(eleinfo%floor1%w, [vec(2), vec(4), pz])
   eleinfo%dir1 = eleinfo%dir1 / norm2(eleinfo%dir1)
-
-  ! Shielding plates are taken to be parallel to the plane of the nearest bend at or upstream of the element.
-
-  if (i == 0) then
-    eleinfo%n_plate = s_ele%floor%w(:,2)
-  else
-    eleinfo%n_plate = csr%eleinfo(i-1)%n_plate
-  endif
-
-  if (s_ele%key == sbend$ .or. s_ele%key == rf_bend$) then
-    if (abs(s_ele%value(g$) * s_ele%value(l$)) > 1d-3) eleinfo%n_plate = &
-                matmul(s_ele%floor%w, [-sin(s_ele%value(ref_tilt_tot$)), cos(s_ele%value(ref_tilt_tot$)), 0.0_rp])
-  endif
 
   if (i == 0) then
     eleinfo%floor0   = csr%eleinfo(i)%floor1
@@ -512,9 +519,21 @@ do i = ix_ele0, ix_ele1
     eleinfo%orbit0   = csr%eleinfo(i-1)%orbit1
   endif
 
-  ! Chord frame. The chord x-axis is in the plane perpendicular to the element ref frame y-axis.
+  ! A match element, or an element of zero length like a gkicker, can have an orbit discontinuity. This is not motion of the
+  ! beam along the orbit. So the element is treated as having zero chord length, like a marker, and the centroid
+  ! positions are shifted to remove the discontinuity. See csr_kick_ele_setup. Any angle discontinuity is ignored.
+  ! With a zero length patch the coordinates change so the beam can move through a finite distance.
+
+  has_jump = (s_ele%key == match$ .or. (s_ele%value(l$) == 0 .and. s_ele%key /= patch$ .and. &
+                                                  s_ele%key /= floor_shift$ .and. s_ele%key /= fiducial$))
 
   r_chord = eleinfo%floor1%r - eleinfo%floor0%r
+  eleinfo%dr_jump = 0
+  if (has_jump) then
+    eleinfo%dr_jump = r_chord
+    r_chord = 0
+  endif
+
   eleinfo%L_chord = norm2(r_chord)
   if (eleinfo%L_chord < 1d-8) then   ! 1d-8 is rather arbitrary.
     r_chord = eleinfo%dir1
@@ -522,7 +541,11 @@ do i = ix_ele0, ix_ele1
     r_chord = r_chord / eleinfo%L_chord
   endif
 
+  ! Chord frame. The chord x-axis is in the plane perpendicular to the element ref frame y-axis or, if the chord is 
+  ! nearly parallel to the y-axis, perpendicular to the z-axis.
+
   eleinfo%w_chord(:,1) = cross_product(eleinfo%floor0%w(:,2), r_chord)
+  if (norm2(eleinfo%w_chord(:,1)) < 0.1_rp) eleinfo%w_chord(:,1) = cross_product(eleinfo%floor0%w(:,3), r_chord)
   eleinfo%w_chord(:,1) = eleinfo%w_chord(:,1) / norm2(eleinfo%w_chord(:,1))
   eleinfo%w_chord(:,2) = cross_product(r_chord, eleinfo%w_chord(:,1))
   eleinfo%w_chord(:,3) = r_chord
@@ -530,11 +553,6 @@ do i = ix_ele0, ix_ele1
   if (eleinfo%L_chord < 1d-8) then
     eleinfo%spline_x = spline_struct()
     eleinfo%spline_y = spline_struct()
-    eleinfo%dL_s = 0
-    cycle
-  endif
-
-  if (s_ele%key == match$) then  ! Match elements offsets are ignored so essentially they are like markers.
     eleinfo%dL_s = 0
     cycle
   endif
@@ -597,6 +615,7 @@ end subroutine csr_ele_geometry_calc
 !     %ix_ele_kick        -- Index of ele.
 !     %actual_track_step  -- Step length along the centroid orbit.
 !     %eleinfo(:)%dL_sum, %L_cos_sum, %L_sin_sum, %dtheta_max  -- Sums over the elements up to ele. See below.
+!     %eleinfo(:)%dr_shift  -- Shift to remove orbit discontinuities.
 !-
 
 subroutine csr_kick_ele_setup (ele, csr)
@@ -623,25 +642,37 @@ csr%ix_ele_kick = ele%ix_ele
 ! The sums do not depend on the source point. So they are calculated here, once for all source points,
 ! and ddz_calc_csr does not need to loop over the elements in between each time it is called.
 ! (1 - c_s) is evaluated without roundoff problems as (c_x^2 + c_y^2) / (1 + c_s).
-! As in ddz_calc_csr, the sign of c does not matter (a chord that points backwards is the same line) and match elements are skipped.
+! As in ddz_calc_csr, the sign of c does not matter (a chord that points backwards is the same line).
 
 eleinfo => csr%eleinfo(ele%ix_ele)
 eleinfo%dL_sum = 0;      eleinfo%L_cos_sum = 0
 eleinfo%L_sin_sum = 0;   eleinfo%dtheta_max = 0
+eleinfo%dr_shift = 0
 
 do i = ele%ix_ele - 1, 0, -1
   e_now => csr%eleinfo(i)
   e_next => csr%eleinfo(i+1)
   e_now%dL_sum = e_next%dL_sum;        e_now%L_cos_sum = e_next%L_cos_sum
   e_now%L_sin_sum = e_next%L_sin_sum;  e_now%dtheta_max = e_next%dtheta_max
+
+  ! Shift the orbit to remove the orbit discontinuities between element i and the kicked element.
+  ! The discontinuity of element i itself is included since positions are calculated from the entrance end.
+  e_now%dr_shift = e_next%dr_shift + e_now%dr_jump
+
   if (i == ele%ix_ele - 1) cycle       ! e_next is the kicked element
-  if (e_next%ele%key == match$) cycle
   c = matmul(e_next%w_chord(:,3), eleinfo%w_chord)
   if (c(3) < 0) c = -c
   e_now%dL_sum    = e_now%dL_sum + e_next%dL_s + e_next%L_chord * (c(1)**2 + c(2)**2) / (1 + c(3))
   e_now%L_cos_sum = e_now%L_cos_sum + e_next%L_chord * c(3)
   e_now%L_sin_sum = e_now%L_sin_sum + e_next%L_chord * c(1:2)
   if (e_next%L_chord /= 0) e_now%dtheta_max = max(e_now%dtheta_max, atan2(norm2(c(1:2)), c(3)))
+enddo
+
+! Same for the elements downstream of the kicked element. These are used with image charges.
+
+do i = ele%ix_ele + 1, ubound(csr%eleinfo, 1)
+  csr%eleinfo(i)%dr_shift = csr%eleinfo(i-1)%dr_shift
+  if (i > ele%ix_ele + 1) csr%eleinfo(i)%dr_shift = csr%eleinfo(i)%dr_shift - csr%eleinfo(i-1)%dr_jump
 enddo
 
 ! The kicks are per unit length along the centroid orbit. So the step length is scaled by the ratio of the
@@ -701,6 +732,240 @@ csr%floor_k%r = csr_centroid_r (csr%s_chord_kick, csr%eleinfo(ele%ix_ele))
 csr%dir_k = matmul(csr%eleinfo(ele%ix_ele)%w_chord, csr_centroid_dir(csr%s_chord_kick, csr%eleinfo(ele%ix_ele)))
 
 end subroutine csr_kick_point_calc
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Subroutine csr_plate_calc (csr)
+!
+! Routine to calculate the orientation of the shielding plates at the present kick point.
+!
+! The plates are taken to be parallel to the plane that is the best fit to the centroid orbit between the kick point and the
+! source point farthest upstream that can affect the bunch (the source point for a particle separation of the length of
+! the bunch). Thus, for an orbit that is in a plane, which includes orbits with only horizontal or only vertical bends, the plates
+! are parallel to the plane of the orbit. With bends in different planes, the strongest bend in the source region dominates.
+! The fit uses integrals over the orbit so the orientation does not depend upon how a bend is split into elements.
+!
+! The best fit plane contains the line from the source point to the kick point and is rotated about this line to minimize 
+! the integral along the orbit of the square of the slope perpendicular to the plane. 
+! For a straight orbit the rotation angle does not matter and the normal is along the y-axis of the element.
+!
+! Input:
+!   csr           -- csr_struct: 
+!     %kick1(:)        -- Source points for CSR without image charges.
+!     %eleinfo(:)      -- Centroid geometry.
+!
+! Output:
+!   csr           -- csr_struct: 
+!     %n_plate                  -- Unit vector normal to the plates.
+!     %dL_perp_kick             -- csr_perp_len from the kick element entrance to the kick point.
+!     %ix_perp0, %ix_perp1      -- Reset since %eleinfo(:)%dL_perp_sum depends upon %n_plate.
+!-
+
+subroutine csr_plate_calc (csr)
+
+implicit none
+
+type (csr_struct), target :: csr
+type (csr_ele_info_struct), pointer :: e_k, e_s
+
+real(rp) s_source, ds, L_hat(3), e1(3), e2(3), c11, c12, c22, angle
+integer i, ix, ik
+
+!
+
+ik = csr%ix_ele_kick
+e_k => csr%eleinfo(ik)
+
+! If the source point search stopped ahead of the kick point (possible with a backstep) there is no source point.
+
+i = ubound(csr%kick1, 1)
+ix = csr%kick1(i)%ix_ele_source
+s_source = csr%kick1(i)%s_chord_source
+if (ix > ik) then
+  ix = ik
+  s_source = 0
+endif
+e_s => csr%eleinfo(ix)
+
+! In element 0 the source point is on an infinite drift before the beginning of the lattice. See s_source_calc.
+
+if (ix == 0) then
+  ds = s_source - e_s%ele%s
+  L_hat = csr%floor_k%r - (e_s%floor1%r + e_s%dr_shift + ds * e_s%dir1)
+else
+  L_hat = csr%floor_k%r - (csr_centroid_r(s_source, e_s) + e_s%dr_shift)
+endif
+
+if (norm2(L_hat) < 1d-8) L_hat = csr%dir_k
+L_hat = L_hat / norm2(L_hat)
+
+! e1 and e2 are the axes perpendicular to L_hat.
+
+e2 = e_k%w_chord(:,2) - L_hat * dot_product(e_k%w_chord(:,2), L_hat)
+if (norm2(e2) < 0.1_rp) e2 = e_k%w_chord(:,1) - L_hat * dot_product(e_k%w_chord(:,1), L_hat)
+e2 = e2 / norm2(e2)
+e1 = cross_product(e2, L_hat)
+
+! c11, c12, and c22 are integrals of the products of the orbit slopes along e1 and e2.
+
+c11 = 0;  c12 = 0;  c22 = 0
+
+if (ix == ik) then
+  call add_to_integrals (s_source, csr%s_chord_kick, e_k)
+else
+  if (ix == 0) then
+    c11 = abs(ds) * dot_product(e_s%dir1, e1)**2
+    c12 = abs(ds) * dot_product(e_s%dir1, e1) * dot_product(e_s%dir1, e2)
+    c22 = abs(ds) * dot_product(e_s%dir1, e2)**2
+  else
+    call add_to_integrals (s_source, e_s%L_chord, e_s)
+  endif
+  do i = ix+1, ik-1
+    call add_to_integrals (0.0_rp, csr%eleinfo(i)%L_chord, csr%eleinfo(i))
+  enddo
+  call add_to_integrals (0.0_rp, csr%s_chord_kick, e_k)
+endif
+
+! angle is the angle from e1 to the direction of the largest slopes.
+
+angle = 0
+if (c12 /= 0 .or. c11 /= c22) angle = atan2(2*c12, c11 - c22) / 2
+csr%n_plate = cos(angle) * e2 - sin(angle) * e1
+
+csr%dL_perp_kick = csr_perp_len(0.0_rp, csr%s_chord_kick, e_k, csr%n_plate)
+csr%ix_perp0 = ik
+csr%ix_perp1 = ik
+
+!---------------------------
+contains
+
+subroutine add_to_integrals (s0, s1, eleinfo)
+
+type (csr_ele_info_struct) eleinfo
+real(rp) s0, s1, s, v(3), v1, v2, wgt
+real(rp), parameter :: gl_x(4) = [-0.8611363115940526_rp, -0.3399810435848563_rp, 0.3399810435848563_rp, 0.8611363115940526_rp]
+real(rp), parameter :: gl_w(4) = [ 0.3478548451374538_rp,  0.6521451548625461_rp, 0.6521451548625461_rp, 0.3478548451374538_rp]
+integer j
+
+if (s0 == s1) return
+
+do j = 1, 4
+  s = (s0 + s1 + gl_x(j) * (s1 - s0)) / 2
+  v = matmul(eleinfo%w_chord, [spline1(eleinfo%spline_x, s, 1), spline1(eleinfo%spline_y, s, 1), 1.0_rp])
+  v1 = dot_product(v, e1)
+  v2 = dot_product(v, e2)
+  wgt = gl_w(j) * abs(s1 - s0) / (2 * norm2(v))
+  c11 = c11 + wgt * v1**2
+  c12 = c12 + wgt * v1 * v2
+  c22 = c22 + wgt * v2**2
+enddo
+
+end subroutine add_to_integrals
+
+end subroutine csr_plate_calc
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Subroutine csr_perp_sum_calc (csr, ix_ele)
+!
+! Routine to make sure that csr%eleinfo(ix_ele)%dL_perp_sum has been calculated.
+! The sum is only needed for elements where image charge source points are searched for. So, to save time,
+! the sums are calculated when needed.
+!
+! Input:
+!   csr           -- csr_struct: 
+!     %n_plate              -- Normal to the shielding plates.
+!     %ix_perp0, %ix_perp1  -- Range of elements where the sum has been calculated.
+!   ix_ele        -- integer: Index of the element.
+!
+! Output:
+!   csr           -- csr_struct: 
+!     %eleinfo(:)%dL_perp_sum  -- Sum of csr_perp_len over the elements between element (:) and the kicked element.
+!     %ix_perp0, %ix_perp1     -- Updated range.
+!-
+
+subroutine csr_perp_sum_calc (csr, ix_ele)
+
+implicit none
+
+type (csr_struct), target :: csr
+type (csr_ele_info_struct), pointer :: e_last
+integer ix_ele
+
+!
+
+do while (csr%ix_perp0 > ix_ele)
+  e_last => csr%eleinfo(csr%ix_perp0)
+  csr%ix_perp0 = csr%ix_perp0 - 1
+  csr%eleinfo(csr%ix_perp0)%dL_perp_sum = 0
+  if (csr%ix_perp0 == csr%ix_ele_kick - 1) cycle
+  csr%eleinfo(csr%ix_perp0)%dL_perp_sum = e_last%dL_perp_sum + csr_perp_len(0.0_rp, e_last%L_chord, e_last, csr%n_plate)
+enddo
+
+do while (csr%ix_perp1 < ix_ele)
+  e_last => csr%eleinfo(csr%ix_perp1)
+  csr%ix_perp1 = csr%ix_perp1 + 1
+  csr%eleinfo(csr%ix_perp1)%dL_perp_sum = 0
+  if (csr%ix_perp1 == csr%ix_ele_kick + 1) cycle
+  csr%eleinfo(csr%ix_perp1)%dL_perp_sum = e_last%dL_perp_sum + csr_perp_len(0.0_rp, e_last%L_chord, e_last, csr%n_plate)
+enddo
+
+end subroutine csr_perp_sum_calc
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Function csr_perp_len (s_chord0, s_chord1, eleinfo, n_plate) result (dlen)
+!
+! Routine to calculate the difference between the length of the centroid orbit and the length of the orbit projected onto 
+! the plane with normal n_plate. The integral is evaluated using 4-point Gauss-Legendre quadrature.
+!
+! Input:
+!   s_chord0    -- real(rp): Start position along centroid chord.
+!   s_chord1    -- real(rp): Stop position along centroid chord.
+!   eleinfo     -- csr_ele_info_struct: Element info with the orbit splines.
+!   n_plate(3)  -- real(rp): Unit vector (floor coords) normal to the plane.
+!
+! Output:
+!   dlen        -- real(rp): L_orbit - L_projected. Negative if s_chord1 < s_chord0.
+!-
+
+function csr_perp_len (s_chord0, s_chord1, eleinfo, n_plate) result (dlen)
+
+implicit none
+
+type (csr_ele_info_struct) eleinfo
+
+real(rp) s_chord0, s_chord1, n_plate(3), dlen
+real(rp) ds, s, n(3), v(3), v2, vn2
+real(rp), parameter :: gl_x(4) = [-0.8611363115940526_rp, -0.3399810435848563_rp, 0.3399810435848563_rp, 0.8611363115940526_rp]
+real(rp), parameter :: gl_w(4) = [ 0.3478548451374538_rp,  0.6521451548625461_rp, 0.6521451548625461_rp, 0.3478548451374538_rp]
+integer i
+
+!
+
+dlen = 0
+ds = s_chord1 - s_chord0
+if (ds == 0) return
+
+n = matmul(n_plate, eleinfo%w_chord)   ! In chord frame
+
+do i = 1, 4
+  s = (s_chord0 + s_chord1 + gl_x(i) * ds) / 2
+  v = [spline1(eleinfo%spline_x, s, 1), spline1(eleinfo%spline_y, s, 1), 1.0_rp]
+  v2 = dot_product(v, v)
+  vn2 = dot_product(v, n)**2
+  dlen = dlen + gl_w(i) * vn2 / (sqrt(v2) + sqrt(v2 - vn2))
+enddo
+
+dlen = dlen * ds / 2
+
+end function csr_perp_len
 
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
@@ -1091,7 +1356,7 @@ type (csr_struct), target :: csr
 type (branch_struct), pointer :: branch
 type (csr_kick1_struct), pointer :: kick1
 
-real(rp) ds_kick_pt, coef, dr_match(3)
+real(rp) ds_kick_pt, coef
 
 integer i, n_bin, m_fft
 logical err_flag, source_ahead
@@ -1119,12 +1384,11 @@ if (csr%y_source == 0) then
 
     if (i == 1) then
       kick1%ix_ele_source = csr%ix_ele_kick
-      dr_match = 0
     else
       kick1%ix_ele_source = csr%kick1(i-1)%ix_ele_source
     endif
 
-    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, dr_match, source_ahead)
+    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, source_ahead)
     if (err_flag) return
     if (source_ahead) then
       kick1%I_csr = 0
@@ -1143,12 +1407,11 @@ else
 
     if (i == lbound(csr%kick1, 1)) then
       kick1%ix_ele_source = csr%ix_ele_kick
-      dr_match = 0
     else
       kick1%ix_ele_source = csr%kick1(i-1)%ix_ele_source
     endif
 
-    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, dr_match, source_ahead)
+    kick1%s_chord_source = s_source_calc(kick1, csr, err_flag, source_ahead)
     if (err_flag) return
     if (source_ahead) then
       kick1%image_kick_csr = 0
@@ -1232,20 +1495,18 @@ end subroutine csr_bin_kicks
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
 !+
-! Function s_source_calc (kick1, csr, err_flag, dr_match, source_ahead) result (s_source)
+! Function s_source_calc (kick1, csr, err_flag, source_ahead) result (s_source)
 !
 ! Routine to calculate the distance between source and kick points.
 !
 ! Input:
 !   kick1         -- csr_kick1_struct:
 !   csr           -- csr_struct:
-!   dr_match(3)   -- real(rp): Discontinuity factor if there is a match element between source and kick elements.
 !
 ! Output:
 !   s_source      -- real(rp): source s-position.
 !   kick1         -- csr_kick1_struct:
 !   err_flag      -- logical: Set True if there is an error. Untouched otherwise.
-!   dr_match(3)   -- real(rp): Discontinuity factor if there is a match element between source and kick elements.
 !   source_ahead  -- logical, optional: Set True if the source point is to be ignored. This is the case if the source
 !                      point is ahead of the kick point and outside of the kick element for CSR (csr%y_source = 0). For image
 !                      charges this is the case if the source point is beyond the downstream elements where csr%eleinfo
@@ -1253,7 +1514,7 @@ end subroutine csr_bin_kicks
 !                      In this case the source point is not computed and kick1 does not hold a valid source geometry.
 !-
 
-function s_source_calc (kick1, csr, err_flag, dr_match, source_ahead) result (s_source)
+function s_source_calc (kick1, csr, err_flag, source_ahead) result (s_source)
 
 implicit none
 
@@ -1264,8 +1525,7 @@ type (floor_position_struct), pointer :: fk, f0, fs
 type (ele_struct), pointer :: ele
 
 real(rp) a, b, c, dz, s_source, beta2, L0, Lz, ds_source
-real(rp) Lsz0, ddz0, ddz1, n_plate(3), dy
-real(rp), target :: dr_match(3)
+real(rp) Lsz0, ddz0, ddz1, dy, r0(3), dr(3), dir_s(3)
 
 integer i, ix, last_step, status
 logical err_flag, ignore
@@ -1282,11 +1542,10 @@ last_step = 0
 s_source = 0        ! To prevent uninitalized complaints from the compiler.
 if (present(source_ahead)) source_ahead = .false.
 
-! Set state for the ddz_calc_csr callback (see module header). kick1, csr, dr_match have fixed
+! Set state for the ddz_calc_csr callback (see module header). kick1 and csr have fixed
 ! addresses; einfo_s is a pointer that is reassigned below so csr_einfo_s_ptr is reset after each.
 csr_kick1_ptr => kick1
 csr_csr_ptr => csr
-csr_dr_match_ptr => dr_match
 
 do
 
@@ -1301,6 +1560,8 @@ do
     einfo_s%large_angle = .false.
   endif
 
+  if (csr%y_source /= 0) call csr_perp_sum_calc (csr, kick1%ix_ele_source)
+
   ! If at beginning of lattice assume an infinite drift.
   ! s_source will be negative
 
@@ -1308,19 +1569,30 @@ do
     fk => csr%floor_k
     fs => kick1%floor_s
     f0 => einfo_s%floor1
-    n_plate = csr%eleinfo(csr%ix_ele_kick)%n_plate
 
-    ! dy = Displacement of the source along n_plate. See the comments on image charges in ddz_calc_csr.
-    dy = 0
-    if (csr%y_source /= 0) dy = csr%y_source + dot_product(fk%r - f0%r, n_plate)
-    L0 = norm2(fk%r - f0%r - dy * n_plate)
-    ! L_z is the z-component from lat start to the kick point.
-    Lz = dot_product(fk%r - f0%r - dy * n_plate, einfo_s%dir1)
+    r0 = f0%r + einfo_s%dr_shift
+    dr = fk%r - r0
+    dir_s = einfo_s%dir1
     ! Lsz0 is Ls from the lat start to the kick point
     Lsz0 = csr%dL_s_kick + csr%s_chord_kick
     do i = 1, csr%ix_ele_kick - 1
       Lsz0 = Lsz0 + csr%eleinfo(i)%dL_s + csr%eleinfo(i)%L_chord
     enddo
+
+    ! For image charges the orbit projected onto the plane of the plates is used. See the comments in ddz_calc_csr.
+    ! dy = Displacement of the source along n_plate.
+    dy = 0
+    if (csr%y_source /= 0) then
+      dy = csr%y_source + dot_product(dr, csr%n_plate)
+      dr = dr - dy * csr%n_plate
+      dir_s = dir_s - csr%n_plate * dot_product(dir_s, csr%n_plate)
+      dir_s = dir_s / norm2(dir_s)
+      Lsz0 = Lsz0 - (einfo_s%dL_perp_sum + csr%dL_perp_kick)
+    endif
+
+    L0 = norm2(dr)
+    ! L_z is the z-component from lat start to the kick point.
+    Lz = dot_product(dr, dir_s)
 
     a = 1/csr%gamma2
     b = 2 * (Lsz0 - dz - beta2 * Lz)
@@ -1328,7 +1600,7 @@ do
     ds_source = -(-b + sqrt(b**2 - 4 * a * c)) / (2 * a)
     s_source = einfo_s%ele%s + ds_source
 
-    fs%r = f0%r + ds_source * einfo_s%dir1 + dy * n_plate
+    fs%r = r0 + ds_source * dir_s + dy * csr%n_plate
     kick1%dir_s = einfo_s%dir1
     kick1%L_vec = fk%r - fs%r
     kick1%L = norm2(kick1%L_vec)
@@ -1336,10 +1608,6 @@ do
     call csr_angle_calc (kick1%L_vec / kick1%L, kick1%dir_s, csr%dir_k, kick1%ang_sl2, kick1%ang_sl_lk)
     return
   endif
-
-  ! Match elements can have an orbit discontinuity which is non-physical.
-  ! So if there is a match element then shift the orbit using dr_match to remove the discontinuity.
-  ! Any angle discontinuity is ignored.
 
   ele => einfo_s%ele
 
@@ -1376,20 +1644,6 @@ do
     if (last_step == 1) exit       ! Round off error can cause problems
     last_step = -1
     kick1%ix_ele_source = kick1%ix_ele_source - 1
-
-    einfo_s => csr%eleinfo(kick1%ix_ele_source)
-    csr_einfo_s_ptr => einfo_s
-    if (einfo_s%ele%key == match$) then
-      ! Upstream of a match element, positions are shifted to remove the orbit discontinuity.
-      ! There is no shift for (image charge) source points between the kick element and a downstream match element.
-      if (kick1%ix_ele_source < csr%ix_ele_kick) then
-        dr_match = einfo_s%floor1%r - einfo_s%floor0%r ! orbit discontinuity.
-      else
-        dr_match = 0
-      endif
-      kick1%ix_ele_source = kick1%ix_ele_source - 1
-    endif
-
     cycle
   endif
 
@@ -1400,9 +1654,6 @@ do
 
   if (ddz0 > 0 .and. ddz1 > 0) then
     ix = kick1%ix_ele_source + 1
-    if (ix <= ubound(csr%eleinfo, 1)) then
-      if (csr%eleinfo(ix)%ele%key == match$) ix = ix + 1
-    endif
 
     if (kick1%ix_ele_source >= csr%ix_ele_kick) then
       ignore = (csr%y_source == 0 .or. ix > ubound(csr%eleinfo, 1))
@@ -1415,14 +1666,6 @@ do
 
     if (last_step == -1) exit      ! Round off error can cause problems
     last_step = 1
-
-    if (ix == kick1%ix_ele_source + 2) then  ! Stepped over a match element.
-      if (ix-1 < csr%ix_ele_kick) then
-        dr_match = 0
-      else
-        dr_match = -(csr%eleinfo(ix-1)%floor1%r - csr%eleinfo(ix-1)%floor0%r)
-      endif
-    endif
 
     kick1%ix_ele_source = ix
     cycle
@@ -1457,7 +1700,7 @@ end function s_source_calc
 ! Routine to calculate the distance between the source particle and the
 ! kicked particle at constant time minus the target distance.
 ! Made a module procedure (not nested) to avoid a stack trampoline. State is passed
-! from s_source_calc via the csr_*_ptr / csr_dr_match module variables.
+! from s_source_calc via the csr_*_ptr module variables.
 !
 ! Input:
 !   s_chord_source  -- real(rp): Chord distance from start of element.
@@ -1474,7 +1717,7 @@ type (csr_ele_info_struct), pointer :: ce, es
 type (csr_kick1_struct), pointer :: k1
 real(rp), intent(in) :: s_chord_source
 real(rp) ddz_this, Lp_vec(3), L_hat(3), L_loc(3), Lp, n_plate(3), t_s(3), u(3)
-real(rp) s0, s1, ds, dL, Ls
+real(rp) s0, s1, ds, dL, Ls, dL_perp
 
 integer status
 integer i
@@ -1489,14 +1732,18 @@ character(*), parameter :: r_name = 'ddz_calc_csr'
 es => csr_einfo_s_ptr
 ce => csr_csr_ptr%eleinfo(csr_csr_ptr%ix_ele_kick)
 k1 => csr_kick1_ptr
-n_plate = ce%n_plate
+n_plate = csr_csr_ptr%n_plate
 
-k1%floor_s%r = csr_centroid_r (s_chord_source, es) + csr_dr_match_ptr   ! Floor coordinates
+k1%floor_s%r = csr_centroid_r (s_chord_source, es) + es%dr_shift   ! Floor coordinates
 Lp_vec = csr_csr_ptr%floor_k%r - k1%floor_s%r
 Lp = norm2(Lp_vec)
 
-! For image charges any small motion perpendicular to the plates is removed. Since only the images on one side of the
-! orbit are computed (and then multiplied by 2), this avoids a spurious term linear in the orbit displacement.
+! For image charges the orbit is projected onto the plane through the kick point that is parallel to the plates, and the source
+! moves with the same speed along the projected orbit. Thus, the image charge fields are those of an orbit in a plane.
+! The path length along the projected orbit must be used (see dL_perp below). Otherwise the source position is not consistent
+! with z and, since the image charge kick integrated over z has large cancellations, the kick could be much too large.
+! Since only the images on one side of the orbit are computed (and then multiplied by 2), the projection also avoids a
+! spurious term linear in the orbit displacement.
 
 if (csr_csr_ptr%y_source /= 0) &
       k1%floor_s%r = k1%floor_s%r + (csr_csr_ptr%y_source + dot_product(Lp_vec, n_plate)) * n_plate
@@ -1539,7 +1786,6 @@ else
     ! The kick element orbit length from the kick pt to the element end is (L_chord + dL_s) - (s1 + dL_s_kick).
     Ls = (s1 + csr_csr_ptr%dL_s_kick) - (ce%L_chord + ce%dL_s)
     do i = csr_csr_ptr%ix_ele_kick+1, k1%ix_ele_source-1
-      if (csr_csr_ptr%eleinfo(i)%ele%key == match$) cycle  ! Match elements are adjusted to give zero displacement.
       Ls = Ls - (csr_csr_ptr%eleinfo(i)%L_chord + csr_csr_ptr%eleinfo(i)%dL_s)
     enddo
     Ls = Ls - (s0 + dspline_len(0.0_rp, s0, es))
@@ -1556,7 +1802,6 @@ else
       dL = dL + es%dL_sum + es%L_cos_sum * (u(1)**2 + u(2)**2) / (1 + u(3)) - dot_product(u(1:2), es%L_sin_sum)
     else
       do i = k1%ix_ele_source+1, csr_csr_ptr%ix_ele_kick-1
-        if (csr_csr_ptr%eleinfo(i)%ele%key == match$) cycle  ! Match elements are adjusted to give zero displacement.
         dL = dL + dspline_len(0.0_rp, csr_csr_ptr%eleinfo(i)%L_chord, csr_csr_ptr%eleinfo(i), &
                                     matmul(L_hat, csr_csr_ptr%eleinfo(i)%w_chord), csr_csr_ptr%eleinfo(i)%dL_s)
       enddo
@@ -1568,8 +1813,19 @@ else
 endif
 
 ! The above calc for dL neglected csr%y_source. So must correct for this.
+! dL_perp is the path length from source to kick point minus the path length of the orbit projected onto the plane of the plates.
 
-if (csr_csr_ptr%y_source /= 0) dL = dL - (k1%L - Lp)
+if (csr_csr_ptr%y_source /= 0) then
+  if (k1%ix_ele_source == csr_csr_ptr%ix_ele_kick) then
+    dL_perp = csr_perp_len(s0, s1, ce, n_plate)
+  elseif (k1%ix_ele_source > csr_csr_ptr%ix_ele_kick) then
+    dL_perp = -(csr_perp_len(s1, ce%L_chord, ce, n_plate) + es%dL_perp_sum + csr_perp_len(0.0_rp, s0, es, n_plate))
+  else
+    dL_perp = csr_perp_len(s0, es%L_chord, es, n_plate) + es%dL_perp_sum + csr_csr_ptr%dL_perp_kick
+  endif
+  dL = dL - dL_perp - (k1%L - Lp)
+endif
+
 k1%dL = dL
 ! ddz = Ls - beta * L - dz_particles = L * (1 - beta) + dL - dz_particles
 ddz_this = k1%L / (csr_csr_ptr%gamma2 * (1 + csr_csr_ptr%beta)) + dL
@@ -2001,7 +2257,7 @@ type (csr_kick1_struct), pointer :: k
 type (csr_kick1_struct), target :: k2
 type (csr_ele_info_struct), pointer :: eleinfo
 
-real(rp) g2_bend, z, zz, Ls, L, dL, r1(3), kappa(3), s_chord_kick, u0, u1, u, du, dr_match(3), s_source
+real(rp) g2_bend, z, zz, Ls, L, dL, r1(3), kappa(3), s_chord_kick, u0, u1, u, du, s_source
 real(rp), parameter :: gl_x(4) = [-0.8611363115940526_rp, -0.3399810435848563_rp, 0.3399810435848563_rp, 0.8611363115940526_rp]
 real(rp), parameter :: gl_w(4) = [ 0.3478548451374538_rp,  0.6521451548625461_rp, 0.6521451548625461_rp, 0.3478548451374538_rp]
 integer i_bin, ix_ele_kick, i, j
@@ -2080,8 +2336,7 @@ if (i_bin == 1) then
         u = u0 + (i - 0.5_rp + gl_x(j) / 2) * du
         k2%dz_particles = u**3
         k2%ix_ele_source = csr%ix_ele_kick
-        dr_match = 0
-        s_source = s_source_calc(k2, csr, err_flag, dr_match, source_ahead)
+        s_source = s_source_calc(k2, csr, err_flag, source_ahead)
         if (err_flag) return
         if (source_ahead) cycle
         k%I_int_csr = k%I_int_csr + gl_w(j) * (du / 2) * 3 * u**2 * I_csr_point(k2, csr)
@@ -2154,7 +2409,7 @@ type (csr_kick1_struct), pointer :: k
 type (csr_ele_info_struct), pointer :: einfo_s
 
 real(rp) N_vec(3), G_vec(3), B_vec(3), Bp_vec(3), NBp_vec(3), NBpG_vec(3), rad_cross_vec(3)
-real(rp) OneNBp, OneNBp3, radiate, coulomb1, n_plate(3)
+real(rp) OneNBp, OneNBp3, radiate, coulomb1, n_plate(3), dir_s(3)
 
 character(*), parameter :: r_name = 'image_charge_kick_calc'
 
@@ -2162,7 +2417,7 @@ character(*), parameter :: r_name = 'image_charge_kick_calc'
 
 k => kick1
 einfo_s => csr%eleinfo(k%ix_ele_source)
-n_plate = csr%eleinfo(csr%ix_ele_kick)%n_plate
+n_plate = csr%n_plate
 
 ! The image charge method is only valid if the orbit is parallel to the plates.
 
@@ -2172,11 +2427,15 @@ if (.not. csr%plate_warn .and. max(abs(dot_product(k%dir_s, n_plate)), abs(dot_p
   csr%plate_warn = .true.
 endif
 
-! Components perpendicular to the plates are dropped. See the comments on image charges in ddz_calc_csr.
+! The source moves along the centroid orbit projected onto the plane of the plates. See the comments in ddz_calc_csr.
+! The curvature of the projected orbit has a factor of 1 / (1 - (dir_s . n_plate)^2).
 
-Bp_vec = csr%beta * in_plane(k%dir_s)             ! beta vector at source point
+dir_s = in_plane(k%dir_s)
+Bp_vec = csr%beta * dir_s                         ! beta vector at source point
 G_vec = matmul(einfo_s%w_chord, csr_centroid_curvature(k%s_chord_source, einfo_s))
-G_vec = csr%beta**2 * (G_vec - n_plate * dot_product(G_vec, n_plate)) ! Acceleration vector
+G_vec = G_vec - n_plate * dot_product(G_vec, n_plate)
+G_vec = G_vec - dir_s * dot_product(G_vec, dir_s)
+G_vec = csr%beta**2 * G_vec / (1 - dot_product(k%dir_s, n_plate)**2) ! Acceleration vector
 
 k%image_kick_csr = 0
 
