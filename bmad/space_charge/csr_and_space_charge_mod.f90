@@ -29,6 +29,11 @@ type csr_ele_info_struct
   real(rp) theta_chord                         ! Reference angle of chord in z-x plane
   real(rp) L_chord                             ! Chord Length. Negative if bunch moves backwards in element.
   real(rp) dL_s                                ! L_s(of element) - L_chord
+  ! Sums over the elements between this one and the kicked element, both excluded. See csr_kick_ele_setup.
+  real(rp) :: dL_sum = 0                       ! Sum of dL_s + L_chord * (1 - cos(dtheta))
+  real(rp) :: L_cos_sum = 0                    ! Sum of L_chord * cos(dtheta)
+  real(rp) :: L_sin_sum = 0                    ! Sum of L_chord * sin(dtheta)
+  real(rp) :: dtheta_max = 0                   ! Max of |dtheta|
   real(rp) :: y_floor1 = 0                     ! Floor height of the centroid at the exit end. The geometry above is
                                                !   the projection onto the horizontal plane. y_floor1 is only used for the
                                                !   orbit length in the kick weight (csr%actual_track_step).
@@ -563,6 +568,7 @@ end subroutine csr_ele_geometry_calc
 !   csr           -- csr_struct: 
 !     %ix_ele_kick        -- Index of ele.
 !     %actual_track_step  -- Step length along the centroid orbit.
+!     %eleinfo(:)%dL_sum, %L_cos_sum, %L_sin_sum, %dtheta_max  -- Sums over the elements up to ele. See below.
 !-
 
 subroutine csr_kick_ele_setup (ele, csr)
@@ -571,13 +577,41 @@ implicit none
 
 type (ele_struct) ele
 type (csr_struct), target :: csr
-type (csr_ele_info_struct), pointer :: eleinfo
+type (csr_ele_info_struct), pointer :: eleinfo, e_now, e_next
 
-real(rp) L
+real(rp) L, dtheta
+integer i
 
 !
 
 csr%ix_ele_kick = ele%ix_ele
+
+! With the source point in element i, ddz_calc_csr needs the sum over the elements between element i and this
+! element of the orbit length minus the projection of the chord onto the line L from source point to kick point:
+!   Sum: dL_s + L_chord * (1 - cos(theta_L - theta_chord))
+! With dtheta = theta_chord - theta_chord(ele) and d = theta_L - theta_chord(ele) this is
+!   Sum: dL_s + L_chord * (1 - cos(dtheta))  +  (1 - cos(d)) * Sum: L_chord * cos(dtheta)  -  sin(d) * Sum: L_chord * sin(dtheta)
+! The three sums do not depend on the source point. So they are calculated here, once for all source points,
+! and ddz_calc_csr does not need to loop over the elements in between each time it is called.
+! As in ddz_calc_csr, angles are modulo pi (a chord that points backwards is the same line) and match elements are skipped.
+
+eleinfo => csr%eleinfo(ele%ix_ele)
+eleinfo%dL_sum = 0;      eleinfo%L_cos_sum = 0
+eleinfo%L_sin_sum = 0;   eleinfo%dtheta_max = 0
+
+do i = ele%ix_ele - 1, 0, -1
+  e_now => csr%eleinfo(i)
+  e_next => csr%eleinfo(i+1)
+  e_now%dL_sum = e_next%dL_sum;        e_now%L_cos_sum = e_next%L_cos_sum
+  e_now%L_sin_sum = e_next%L_sin_sum;  e_now%dtheta_max = e_next%dtheta_max
+  if (i == ele%ix_ele - 1) cycle       ! e_next is the kicked element
+  if (e_next%ele%key == match$) cycle
+  dtheta = modulo2(e_next%theta_chord - eleinfo%theta_chord, pi/2)
+  e_now%dL_sum    = e_now%dL_sum + e_next%dL_s + 2 * sin(dtheta/2)**2 * e_next%L_chord
+  e_now%L_cos_sum = e_now%L_cos_sum + e_next%L_chord * cos(dtheta)
+  e_now%L_sin_sum = e_now%L_sin_sum + e_next%L_chord * sin(dtheta)
+  if (e_next%L_chord /= 0) e_now%dtheta_max = max(e_now%dtheta_max, abs(dtheta))
+enddo
 ! The kicks are per unit length along the centroid orbit. So the step length is scaled by the ratio of the
 ! centroid orbit length to the element length. The orbit length in the horizontal plane is given by the spline.
 ! The vertical displacement (EG: in a vertical bend or a pitched beam line) is added in quadrature.
@@ -1475,12 +1509,21 @@ else
   theta_L = csr_kick1_ptr%theta_L
   dL = dspline_len(s0, csr_einfo_s_ptr%L_chord, csr_einfo_s_ptr%spline, modulo2(theta_L-csr_einfo_s_ptr%theta_chord, pi/2))
   ! For whole elements and for the kick element part, the quadrature in dspline_len has been done beforehand.
-  do i = csr_kick1_ptr%ix_ele_source+1, csr_csr_ptr%ix_ele_kick-1
-    ce => csr_csr_ptr%eleinfo(i)
-    if (ce%ele%key == match$) cycle  ! Match elements are adjusted to give zero displacement.
-    dL = dL + dspline_len(0.0_rp, ce%L_chord, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2), ce%dL_s)
-  enddo
+  ! The whole elements in between are added using the sums of csr_kick_ele_setup. This needs the angle between L and
+  ! each chord to be within [-pi/2, pi/2] with the same multiple of pi subtracted as in the sums. If not, add one by one.
   ce => csr_csr_ptr%eleinfo(csr_csr_ptr%ix_ele_kick)
+  dtheta_L = modulo2(theta_L - ce%theta_chord, pi/2)
+  if (abs(dtheta_L) + csr_einfo_s_ptr%dtheta_max < pi/2) then
+    dL = dL + csr_einfo_s_ptr%dL_sum + 2 * sin(dtheta_L/2)**2 * csr_einfo_s_ptr%L_cos_sum - &
+                                                                    sin(dtheta_L) * csr_einfo_s_ptr%L_sin_sum
+  else
+    do i = csr_kick1_ptr%ix_ele_source+1, csr_csr_ptr%ix_ele_kick-1
+      ce => csr_csr_ptr%eleinfo(i)
+      if (ce%ele%key == match$) cycle  ! Match elements are adjusted to give zero displacement.
+      dL = dL + dspline_len(0.0_rp, ce%L_chord, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2), ce%dL_s)
+    enddo
+    ce => csr_csr_ptr%eleinfo(csr_csr_ptr%ix_ele_kick)
+  endif
   dL = dL + dspline_len(0.0_rp, s1, ce%spline, modulo2(theta_L-ce%theta_chord, pi/2), csr_csr_ptr%dL_s_kick)
   ! theta_L is a true angle so use the angle, atan(x'), of the spline tangent.
   csr_kick1_ptr%theta_sl = modulo2((atan(spline1(csr_einfo_s_ptr%spline, s0, 1)) + csr_einfo_s_ptr%theta_chord) - theta_L, pi/2)
