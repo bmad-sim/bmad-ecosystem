@@ -9,7 +9,6 @@ implicit none
 ! Fortran 2008
 !integer, parameter, private :: sp = REAL32
 integer, parameter, private :: dp = REAL64
-real(dp), parameter :: osc_fpei = 299792458.0**2*1.00000000055d-7  ! 1/(4 pi eps0) after the 2019 SI changes
 !integer, parameter, private :: qp = REAL128
 
 type mesh3d_struct
@@ -686,11 +685,11 @@ end subroutine interpolate_field_batch
 !
 !-
 subroutine space_charge_3d(mesh3d, offset, at_cathode, calc_bfield, image_efield)
+use physical_constants, only: c_light
 type(mesh3d_struct) :: mesh3d
 real(dp), allocatable, dimension(:,:,:,:), optional :: image_efield   ! electric field grid
 real(dp), optional :: offset(3)
 real(dp) :: offset0(3), beta
-real(dp), parameter :: c_light = 299792458.0
 logical, optional :: at_cathode, calc_bfield
 logical :: bcalc
 
@@ -791,6 +790,7 @@ end subroutine
 !
 !-
 subroutine osc_freespace_solver2(rho, gamma, delta, efield, phi, offset)
+use physical_constants, only: fourpi, eps_0_vac
 
 
 real(dp), intent(in), dimension(:,:,:) :: rho
@@ -809,7 +809,7 @@ real(dp), save :: grn_cache_offset(3) = 0
 integer, save :: grn_cache_nx2 = 0, grn_cache_ny2 = 0, grn_cache_nz2 = 0
 logical, save :: grn_cache_valid(0:3) = .false.
 real(dp) :: factr, offset_eff(3)
-real(dp), parameter :: clight=299792458.0
+real(dp), parameter :: fpei = 1 / (fourpi * eps_0_vac)
 
 integer :: nx, ny, nz, nx2, ny2, nz2
 integer :: icomp, ishift, jshift, kshift
@@ -893,7 +893,7 @@ do icomp=0, 3
   kshift = nz-1
   
   ! Extract field
-  factr = osc_fpei/(nx2*ny2*nz2)
+  factr = fpei/(nx2*ny2*nz2)
   
   if (icomp == 0) then
     phi(:,:,:) = factr * real(cgrn(1+ishift:nx+ishift, 1+jshift:ny+jshift, 1+kshift:nz+kshift), dp)  

@@ -4,7 +4,7 @@ use bmad
 use space_charge_mod
 use beam_utils, only: init_beam_distribution
 use beam_mod, only: track1_bunch
-use open_spacecharge_mod, only: osc_freespace_solver2, osc_get_cgrn_freespace, osc_fpei
+use open_spacecharge_mod, only: osc_freespace_solver2, osc_get_cgrn_freespace
 
 implicit none
 
@@ -173,7 +173,7 @@ do it = 1, 2
         enddo
       enddo
     enddo
-    e_sum = osc_fpei * e_sum
+    e_sum = e_sum / (fourpi * eps_0_vac)
     diff(ic) = maxval(abs(e_fft(:,:,:,ic) - e_sum)) / maxval(abs(e_sum))
   enddo
 
