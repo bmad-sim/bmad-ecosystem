@@ -198,6 +198,7 @@ end subroutine ab_multipole_kicks
 !   coord -- coord_struct: 
 !     %vec(2) -- X kick.
 !     %vec(4) -- Y kick.
+!     %vec(5), %t -- Changed only for n = 0 with ref_orb_offset = True.
 !-
 
 subroutine multipole_kick (knl, tilt, n, ref_species, ele_orientation, coord, pole_type, ref_orb_offset)
@@ -207,7 +208,7 @@ type (coord_struct) coord
 real(rp) knl, tilt, x, y, sin_ang, cos_ang
 real(rp) x_vel, y_vel, charge
 real(rp) x_value, y_value
-real(rp) cval, rp_dummy, t
+real(rp) cval, rp_dummy, t, ds
 real(rp) x_terms(0:n)
 real(rp) y_terms(0:n)
 real(rp), save :: cc(0:n_pole_maxx, 0:n_pole_maxx)
@@ -250,7 +251,9 @@ endif
 if (n == 0 .and. logic_option(.false., ref_orb_offset)) then
   coord%vec(2) = coord%vec(2) + charge * knl * cos_ang * coord%vec(6)
   coord%vec(4) = coord%vec(4) + charge * knl * sin_ang * coord%vec(6)
-  coord%vec(5) = coord%vec(5) - charge * knl * (cos_ang * coord%vec(1) + sin_ang * coord%vec(3))
+  ds = charge * knl * (cos_ang * coord%vec(1) + sin_ang * coord%vec(3))    ! Extra path length
+  coord%vec(5) = coord%vec(5) - ds
+  coord%t = coord%t + ds / (coord%beta * c_light)
   return
 endif
 

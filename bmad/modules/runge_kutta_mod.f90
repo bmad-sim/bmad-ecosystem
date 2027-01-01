@@ -187,6 +187,10 @@ do n_step = 1, n_step_max
   old_s = s_body
   call rk_adaptive_step (ele, param, orbit, s_body, ds, abs(s2_body-s1_body), ds_did, ds_next, err, mat6, make_matrix)
   if (err) return
+  if (orbit%state /= alive$) then  ! Lost but not due to an error. For example, the particle is turning around.
+    err_flag = .false.
+    return
+  endif
 
   ! Check x/y limit apertures
 
@@ -363,7 +367,7 @@ real(rp), parameter :: tiny = 1.0e-30_rp
 
 integer ii
 
-logical err_flag
+logical err_flag, too_steep
 logical, optional :: make_matrix
 character(20), parameter :: r_name = 'rk_adaptive_step'
 
@@ -377,12 +381,25 @@ ds = ds_try
 orb_new = orb
 
 do
-  call rk_step1 (ele, param, orb, dr_ds, s_body, ds, orb_new, r_err, err_flag, .false.)
+  call rk_step1 (ele, param, orb, dr_ds, s_body, ds, orb_new, r_err, err_flag, .false., too_steep)
+
+  ! If the angle of the particle is too steep at some point of the step, the step may simply be too long. In this case,
+  ! take smaller steps down to the minimum step size. If this does not help, the particle is turning around.
+  ! This is not an error so, like in odeint_bmad, there is no error message.
+  if (too_steep) then
+    if (abs(ds) < bmad_com%fatal_ds_adaptive_tracking .or. ele%tracking_method == fixed_step_runge_kutta$) then
+      orb%state = lost_pz$
+      err_flag = .false.
+      return
+    endif
+    ds_temp = ds / 10
+
   ! Can get errors due to step size too large. For example, for a field map that is only slightly larger than
   ! the aperture, a particle that is outside the aperture and outside of the fieldmap will generate an error.
-  ! The solution is to just take a smaller step.
-  if (err_flag) then
-    if (ds < 1d-3) then
+  ! The solution is to just take a smaller step. With fixed steps there is none to take and the particle is lost.
+  ! Note: ds is negative when tracking backwards.
+  elseif (err_flag) then
+    if (abs(ds) < 1d-3 .or. ele%tracking_method == fixed_step_runge_kutta$) then
       ! call rk_step1 to generate an error message.
       call rk_step1 (ele, param, orb, dr_ds, s_body, ds, orb_new, r_err, err_flag, .true.)
       call out_io (s_error$, r_name, 'Problem with field calc. Tracked particle will be marked as dead.')
@@ -390,7 +407,6 @@ do
      return
     endif
     ds_temp = ds / 10
-    if (ele%tracking_method == fixed_step_runge_kutta$) exit  
 
   elseif (ele%tracking_method == fixed_step_runge_kutta$) then
     exit  ! No adaptive step sizing.
@@ -432,6 +448,8 @@ if (logic_option(.false., make_matrix)) then
     call odeint_bmad (end2, ele, param, s_body, s_body+ds, err_flag)
     if (end2%state /= alive$ .or. err_flag) then
       call out_io (s_error$, r_name, 'PARTICLE LOST IN TRACKING (+). MATRIX NOT CALCULATED FOR ELEMENT: ' // ele%name)
+      orb%state = end2%state
+      if (orb%state == alive$) orb%state = lost$
       return
     endif
 
@@ -442,6 +460,8 @@ if (logic_option(.false., make_matrix)) then
     call odeint_bmad (end1, ele, param, s_body, s_body+ds, err_flag)
     if (end1%state /= alive$ .or. err_flag) then
       call out_io (s_error$, r_name, 'PARTICLE LOST IN TRACKING (-). MATRIX NOT CALCULATED FOR ELEMENT: ' // ele%name)
+      orb%state = end1%state
+      if (orb%state == alive$) orb%state = lost$
       return
     endif
 
@@ -490,7 +510,7 @@ end subroutine rk_adaptive_step
 !-------------------------------------------------------------------------
 !-------------------------------------------------------------------------
 !+
-! Subroutine rk_step1 (ele, param, orb, dr_ds1, s_body, ds, orb_new, r_err, err, print_err)
+! Subroutine rk_step1 (ele, param, orb, dr_ds1, s_body, ds, orb_new, r_err, err, print_err, too_steep)
 !
 ! Fifth-order Cash–Karp Runge-Kutta step. Adapted from the routine rkqs from NR. Not meant for general use.
 !
@@ -508,9 +528,10 @@ end subroutine rk_adaptive_step
 !   r_err(11)   -- real(rp): Error estimates.
 !   err         -- logical: Set True if there is an error.
 !   print_err   -- logical, optional: Print message if there is an error? Default is True.
+!   too_steep   -- logical, optional: Set True if the error is due to the angle of the particle being too steep.
 !-
 
-recursive subroutine rk_step1 (ele, param, orb, dr_ds1, s_body, ds, orb_new, r_err, err, print_err)
+recursive subroutine rk_step1 (ele, param, orb, dr_ds1, s_body, ds, orb_new, r_err, err, print_err, too_steep)
 
 implicit none
 
@@ -536,38 +557,38 @@ real(rp), parameter :: a2=0.2_rp, a3=0.3_rp, a4=0.6_rp, &
 
 real(rp) quat(0:3), s1
 logical err
-logical, optional :: print_err
+logical, optional :: print_err, too_steep
 
 !
 
-call kick_vector_calc (ele, param, s_body, orb, dr_ds1, err, print_err)
+call kick_vector_calc (ele, param, s_body, orb, dr_ds1, err, print_err, too_steep)
 if (err) return
 
 !
 
 s1 = s_body + a2*ds
 call transfer_this_orbit (orb, s1, b21*ds*dr_ds1, orb_temp(1), .true.)
-call kick_vector_calc(ele, param, s1, orb_temp(1), dr_ds2, err, print_err)
+call kick_vector_calc(ele, param, s1, orb_temp(1), dr_ds2, err, print_err, too_steep)
 if (err) return
 
 s1 = s_body + a3*ds
 call transfer_this_orbit (orb, s1, ds*(b31*dr_ds1 + b32*dr_ds2), orb_temp(2), .true.)
-call kick_vector_calc(ele, param, s1, orb_temp(2), dr_ds3, err, print_err)
+call kick_vector_calc(ele, param, s1, orb_temp(2), dr_ds3, err, print_err, too_steep)
 if (err) return
 
 s1 = s_body + a4*ds
 call transfer_this_orbit (orb, s1, ds*(b41*dr_ds1 + b42*dr_ds2 + b43*dr_ds3), orb_temp(3), .true.)
-call kick_vector_calc(ele, param, s1, orb_temp(3), dr_ds4, err, print_err)
+call kick_vector_calc(ele, param, s1, orb_temp(3), dr_ds4, err, print_err, too_steep)
 if (err) return
 
 s1 = s_body + a5*ds
 call transfer_this_orbit (orb, s1, ds*(b51*dr_ds1 + b52*dr_ds2 + b53*dr_ds3 + b54*dr_ds4), orb_temp(4), .true.)
-call kick_vector_calc(ele, param, s1, orb_temp(4), dr_ds5, err, print_err)
+call kick_vector_calc(ele, param, s1, orb_temp(4), dr_ds5, err, print_err, too_steep)
 if (err) return
 
 s1 = s_body + a6*ds
 call transfer_this_orbit (orb, s1, ds*(b61*dr_ds1 + b62*dr_ds2 + b63*dr_ds3 + b64*dr_ds4 + b65*dr_ds5), orb_temp(5), .true.)
-call kick_vector_calc(ele, param, s1, orb_temp(5), dr_ds6, err, print_err)
+call kick_vector_calc(ele, param, s1, orb_temp(5), dr_ds6, err, print_err, too_steep)
 if (err) return
 
 call transfer_this_orbit (orb, s1, ds*(c1*dr_ds1 + c3*dr_ds3 + c4*dr_ds4 + c6*dr_ds6), orb_new, .false.)
@@ -612,7 +633,7 @@ end subroutine rk_step1
 !-------------------------------------------------------------------------
 !-------------------------------------------------------------------------
 !+
-! Subroutine kick_vector_calc (ele, param, s_rel, orbit, dr_ds, field, err, print_err)
+! Subroutine kick_vector_calc (ele, param, s_rel, orbit, dr_ds, err, print_err, too_steep)
 !
 ! Subroutine to calculate the dr/ds "kick vector" where
 !     r = [x, p_x, y, p_y, z, p_z, t, spin_x,y,z]
@@ -667,11 +688,12 @@ end subroutine rk_step1
 !
 ! Output:
 !   dr_ds(11)   -- real(rp): Kick vector.
-!   field       -- em_field_struct: Local field.
 !   err         -- Logical: Set True if there is an error.
+!   too_steep   -- logical, optional: Set True if the error is due to the angle of the particle being too steep to
+!                   calculate dr_ds. That is, the longitudinal velocity is close to zero. Otherwise set False.
 !-
 
-recursive subroutine kick_vector_calc (ele, param, s_body, orbit, dr_ds, err, print_err)
+recursive subroutine kick_vector_calc (ele, param, s_body, orbit, dr_ds, err, print_err, too_steep)
 
 implicit none
 
@@ -690,7 +712,7 @@ real(rp) e_tot, dt_ds_ref, p0, beta0, v2, pz_p0, mc2, delta, dh_bend, rel_pc
 integer rel_dir, i
 
 logical :: err, calc_dfield
-logical, optional :: print_err
+logical, optional :: print_err, too_steep
 
 character(*), parameter :: r_name = 'kick_vector_calc'
 
@@ -716,6 +738,7 @@ else
 endif
 
 err = .true.
+if (present(too_steep)) too_steep = .false.
 rel_dir = ele%orientation * orbit%direction
 dt_ds_ref = ele%orientation / (beta0 * c_light)
 p0 = ele%value(p0c$) / c_light
@@ -759,7 +782,11 @@ delta = orbit%vec(6)
 rel_pc = 1.0_rp + delta
 vel(1:2) = [orbit%vec(2), orbit%vec(4)] / rel_pc
 v2 = vel(1)**2 + vel(2)**2
-if (v2 > 0.99999999_rp) return
+if (v2 > 0.99999999_rp) then   ! dr_ds is not set, and em_field_calc has set err to False.
+  err = .true.
+  if (present(too_steep)) too_steep = .true.
+  return
+endif
 vel = orbit%beta * c_light * [vel(1), vel(2), sqrt(1.0_rp - v2) * rel_dir]
 E_force = charge_of(orbit%species) * field%E
 B_force = charge_of(orbit%species) * cross_product(vel, field%B)

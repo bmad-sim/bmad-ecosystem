@@ -1,0 +1,6 @@
+! Two vertical bends.
+
+tilt1 = pi/2
+tilt2 = pi/2
+
+call, file = csr_two_bends.bmad

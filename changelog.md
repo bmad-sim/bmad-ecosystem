@@ -10,6 +10,11 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-01 Fixed: The `1_dim` CSR calculation now ignores the orbit discontinuity of a zero length element like a `gkicker`.
+  Before, this was treated as motion of the beam. Also fixed: The orbit discontinuities of several `match`
+  elements are added together, a `match` element near the beginning of the lattice is handled correctly, and the orbit at
+  a `patch` with `ref_coords = entrance_end` is correct.
+
 - 2026-12-30 Changed: `hdf5_read_beam` now consistently handles a beam file whose reference momentum differs
   from the reference momentum of the lattice element. px, py, and pz are now all normalized using the same
   reference momentum, and the default is to keep the actual particle momentum. The manual was clarified.
@@ -18,10 +23,28 @@ Types of entries:
 - 2026-12-30 Changed: The space charge solvers now use the constants in `physical_constants` instead of
   their own rounded values. Kicks change by a relative 3.2e-8. (#2343)
 
+- 2026-12-30 Added: The `1_dim` CSR calculation now works with vertical bends and with any three dimensional centroid
+  orbit. Before, the orbit was projected onto the horizontal plane, so a vertical bend had no CSR kick and the
+  kick of a tilted bend was too small. No warning was given. Issue #783. For CSR shielding, the chamber plates are
+  now parallel to the plane that best fits the orbit in the region where the radiation is emitted. Thus, in a vertical bend,
+  `beam_chamber_height` is the horizontal gap. A warning is issued if the orbit is not parallel to the plates.
+
+- 2026-12-30 Fixed: The `1_dim` CSR calculation gave a kick in a straight line. Issue #2365. An integral used
+  the approximation 2 * gamma^2 for 1/(1 - beta). The error scales as 1/gamma^4. With a 50 um long bunch at 5 MeV
+  in a 2 m radius bend, the error was as large as the CSR kick. In the same bend at 20 MeV, the error was below 1%.
+
 - 2026-12-28 Fixed: `bmad_standard` tracking through a planar or helical model wiggler or undulator with multipoles
   or kicks applied up to twice the octupole kick (#2346). Such an element is tracked in steps of `ds_step`, and the
   kicks at the boundaries between steps were counted twice. Elements without multipoles and kicks are not affected.
   Regression test `pytao/kicks/test_wiggler_steps.py`.
+
+- 2026-12-28 Fixed: `bmad_standard` tracking through a `multipole` element with `K0L` ignored `k0l_status` (#2349).
+  With `straight_reference` the particle was tracked as with `bends_reference`, so the dipole kick was missing. Also,
+  with `bends_reference` the change of `z` was not put into the time. Regression test `pytao/kicks/test_multipole_k0l.py`.
+
+- 2026-12-28 Fixed: The `tilt` of a `multipole` element was ignored if any of its `KnSL` was nonzero (#2348). This
+  affected `bmad_standard` tracking, the floor geometry with `K0L`, and the MAD and Elegant lattice writers.
+  Regression test `pytao/kicks/test_multipole_tilt.py`.
 
 - 2026-12-25 Changed: The 1D CSR calculation now automatically subdivides `wiggler` and `undulator` elements with
   `field_calc` set to `planar_model` or `helical_model` into segments, each with its own spline fit to the centroid
@@ -35,6 +58,11 @@ Types of entries:
   The element is now kept between the two kickers. Also the length of collimators is now written for Elegant.
   When translating to MAD without a reference orbit, the fringe maps of a `quadrupole` or `sbend` are now calculated
   using a properly initialized zero orbit. Before, the maps were garbage or the program stopped.
+
+- 2026-12-24 Fixed: Translation of `patch` elements to Elegant (issue #1198). A patch was translated to a
+  `malign`, which only adds constants to the particle coordinates and so is not a rotation, plus a `rotate`
+  that was used in the beam line but never defined. A patch is now translated to an `ematrix` that is the
+  linearization of the patch map about the reference orbit. Reference energy changes are included.
 
 - 2026-12-24 Fixed: Translation to Elegant `ematrix` elements (`taylor`, `match`, and elements replaced by a
   matrix model such as `sol_quad`). Second order `taylor` terms were written as `Rij` instead of `Tijk`, so they
