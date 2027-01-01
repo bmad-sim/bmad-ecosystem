@@ -19,7 +19,7 @@ type private_stash_struct
   real(rp) :: eta_y_coef(0:3)   ! Dispersion interpolation coefs.
 end type
 
-private :: private_stash_struct
+private :: private_stash_struct, kinetic_orbit_in_solenoid
 
 contains
 
@@ -457,15 +457,17 @@ bmad_com%radiation_damping_on = .false.
 err_flag = .true.
 
 ! Offsets and fringes at upstream end.
+! The solenoid edge kick is not applied here since tracking through a slice of an element with a solenoid field
+! takes the edge kicks into account at both ends of the slice. See kinetic_orbit_in_solenoid.
 
 orb0 = orb_in
 
 call mat_make_unit(mat0)
 call offset_particle (ele, set$, orb0, set_hvkicks = .false., mat6 = mat0, make_matrix = .true.)
 call init_fringe_info (fringe_info, ele)
-if (fringe_info%has_fringe) then
+if (fringe_info%has_fringe .and. ele%key /= solenoid$ .and. ele%key /= sol_quad$) then
   fringe_info%particle_at = first_track_edge$
-  call apply_element_edge_kick(orb0, fringe_info, ele, ele%branch%param, .false., mat0, .true.)
+  call apply_element_edge_kick(orb0, fringe_info, ele, ele%branch%param, .false., mat0, .true., apply_sol_fringe = .false.)
 endif
 
 ! Integrate through body.
@@ -593,10 +595,12 @@ subroutine calc_rad_at_pt (ele, stash, include_opening_angle, orb0, z_pos, damp_
 type (ele_struct) ele0, ele, runt
 type (rad_int1_struct), optional :: rad_int1
 type (coord_struct) orb0, orbz, orb_save  ! Orbit at start, orbit at z.
+type (coord_struct) orb_kin               ! Orbit at z with kinetic momentum
 type (private_stash_struct) stash
 
 real(rp) z_pos, damp_dmat1(6,6), damp_vec1(6), stoc_var_mat1(6,6), g(3), dg(3,3), g1, g2, g3, dg2_dx, dg2_dy
 real(rp) mb(6,6), mb_inv(6,6), kf, kv, rel_p, v(6), mat_save(6,6), eta_vec(2)
+real(rp) ks, ks_pos, dg2_dpx, dg2_dpy, dg2_dpz, w_kick(6)
 
 integer i, j
 
@@ -623,8 +627,11 @@ endif
 
 mb = mat_symp_conj(runt%mat6)   ! matrix from z_pos back to 0
 
-call g_bending_strength_from_em_field (ele, ele%branch%param, z_pos, orbz, .true., g, dg)
-v = orbz%vec
+! Radiation is emitted along the direction of motion so the kinetic momentum is needed.
+
+call kinetic_orbit_in_solenoid (ele, z_pos, orbz, orb_kin, ks, ks_pos)
+call g_bending_strength_from_em_field (ele, ele%branch%param, z_pos, orb_kin, .true., g, dg)
+v = orb_kin%vec
 rel_p = 1 + v(6)
 g = g * rel_p
 dg = dg * rel_p
@@ -660,6 +667,21 @@ damp_dmat1(:,3) = -kd_coef * (mb(:,2)*dg2_dy*v(2)*rel_p + mb(:,4)*dg2_dy*v(4)*re
 damp_dmat1(:,4) = -kd_coef * (mb(:,4)*g2*rel_p)
 damp_dmat1(:,5) =  0
 damp_dmat1(:,6) = -kd_coef * (mb(:,2)*g2*v(2) + mb(:,4)*g2*v(4) + mb(:,6)*2*g2*rel_p)
+
+! With a solenoid field, the kinetic momentum varies with the transverse position and g varies with the kinetic momentum.
+
+if (ks /= 0) then
+  dg2_dpx =  2 * g(2) * ks / rel_p
+  dg2_dpy = -2 * g(1) * ks / rel_p
+  dg2_dpz = -(dg2_dpx * v(2) + dg2_dpy * v(4)) / rel_p
+  w_kick = mb(:,2)*v(2)*rel_p + mb(:,4)*v(4)*rel_p + mb(:,6)*rel_p**2
+
+  damp_dmat1(:,1) = damp_dmat1(:,1) + kd_coef * (ks_pos/2) * (w_kick * dg2_dpy + mb(:,4)*g2*rel_p)
+  damp_dmat1(:,2) = damp_dmat1(:,2) - kd_coef * w_kick * dg2_dpx
+  damp_dmat1(:,3) = damp_dmat1(:,3) - kd_coef * (ks_pos/2) * (w_kick * dg2_dpx + mb(:,2)*g2*rel_p)
+  damp_dmat1(:,4) = damp_dmat1(:,4) - kd_coef * w_kick * dg2_dpy
+  damp_dmat1(:,6) = damp_dmat1(:,6) - kd_coef * w_kick * dg2_dpz
+endif
 
 ! Damping vec
 
@@ -782,14 +804,16 @@ bmad_com%radiation_fluctuations_on = .false.
 bmad_com%radiation_damping_on = .false.
 
 ! Offsets and fringes at upstream end.
+! The solenoid edge kick is not applied here since tracking through a slice of an element with a solenoid field
+! takes the edge kicks into account at both ends of the slice. See kinetic_orbit_in_solenoid.
 
 orb0 = orb_in
 
 call offset_particle (ele, set$, orb0, set_hvkicks = .false.)
 call init_fringe_info (fringe_info, ele)
-if (fringe_info%has_fringe) then
+if (fringe_info%has_fringe .and. ele%key /= solenoid$ .and. ele%key /= sol_quad$) then
   fringe_info%particle_at = first_track_edge$
-  call apply_element_edge_kick(orb0, fringe_info, ele, ele%branch%param, .false.)
+  call apply_element_edge_kick(orb0, fringe_info, ele, ele%branch%param, .false., apply_sol_fringe = .false.)
 endif
 
 select case (where)
@@ -893,8 +917,9 @@ subroutine calc_g_at_pt (ele, orb0, z_pos, g_vec, g2, g3, save_orb_mat, orb_save
 
 type (ele_struct) ele, runt
 type (coord_struct) orb0, orbz, orb_save  ! Orbit at start, orbit at z.
+type (coord_struct) orb_kin               ! Orbit at z with kinetic momentum
 
-real(rp) g2, g3, f
+real(rp) g2, g3, f, ks, ks_pos
 real(rp) z_pos, g_vec(3), mat_save(6,6)
 
 integer i, j
@@ -912,7 +937,8 @@ if (save_orb_mat) then
   mat_save = runt%mat6
 endif
 
-call g_bending_strength_from_em_field (ele, ele%branch%param, z_pos, orbz, .true., g_vec, dg)
+call kinetic_orbit_in_solenoid (ele, z_pos, orbz, orb_kin, ks, ks_pos)
+call g_bending_strength_from_em_field (ele, ele%branch%param, z_pos, orb_kin, .true., g_vec, dg)
 
 g2 = sum(g_vec * g_vec)
 g3 = sqrt(g2)**3
@@ -949,5 +975,74 @@ int_g3 = int_g3 + dg_mag**3
 end subroutine add_bend_edge_to_ints
 
 end subroutine rad_g_integrals
+
+!---------------------------------------------------------------------------------
+!---------------------------------------------------------------------------------
+!---------------------------------------------------------------------------------
+!+
+! Subroutine kinetic_orbit_in_solenoid (ele, s_body, orbit, orb_kin, ks, ks_pos)
+!
+! Private routine to convert from canonical to kinetic momentum inside a solenoid, sol_quad, or sad_mult element.
+!
+! Tracking through a slice of one of these elements gives the canonical momentum at the end of the slice since the
+! edge kicks are always applied at both ends of a slice (see calc_next_fringe_edge and track_a_sol_quad).
+! The direction of motion is given by the kinetic momentum:
+!   (px + ks * (y - y_c) / 2, py - ks * (x - x_c) / 2)
+! where (x_c, y_c) is the solenoid center.
+!
+! Input:
+!   ele       -- ele_struct: Element the particle is in.
+!   s_body    -- real(rp): Longitudinal position in the element body frame.
+!   orbit     -- coord_struct: Orbit in the element body frame with canonical momentum.
+!
+! Output:
+!   orb_kin   -- coord_struct: Orbit with kinetic momentum.
+!                  Will be equal to orbit if the element is not one of the above types.
+!   ks        -- real(rp): Solenoid strength. Zero if the element is not one of the above types.
+!   ks_pos    -- real(rp): Solenoid strength to use for the variation of the kinetic momentum with position. Equal to ks
+!                  except is zero if the vector potential is not calculated for the element's type of field (EG soft_edge).
+!                  In this case, there are no edge kicks and orbit has the kinetic momentum.
+!-
+
+subroutine kinetic_orbit_in_solenoid (ele, s_body, orbit, orb_kin, ks, ks_pos)
+
+type (ele_struct), target :: ele
+type (ele_struct), pointer :: field_ele
+type (coord_struct) orbit, orb_kin
+type (em_field_struct) field
+
+real(rp) s_body, ks, ks_pos, fac, A(2), sol_center(2)
+
+!
+
+orb_kin = orbit
+ks = 0
+ks_pos = 0
+if (ele%key /= solenoid$ .and. ele%key /= sol_quad$ .and. ele%key /= sad_mult$) return
+
+call em_field_calc (ele, ele%branch%param, s_body, orbit, .true., field, calc_potential = .true.)
+fac = charge_of(orbit%species) * c_light / orbit%p0c
+ks = fac * field%B(3)
+
+! The vector potential used here must be the same as is used for the edge kicks in apply_element_edge_kick.
+
+field_ele => ele
+if (ele%field_calc == refer_to_lords$) field_ele => pointer_to_lord(ele, 1)
+
+if (field_ele%field_calc == bmad_standard$ .or. ele%tracking_method == bmad_standard$) then
+  sol_center = 0
+  ! The sad_mult body frame is centered on the multipoles and not on the solenoid.
+  if (ele%key == sad_mult$) sol_center = -rot_2d ([ele%value(x_offset_mult$), ele%value(y_offset_mult$)], -ele%value(tilt$))
+  A = 0.5_rp * field%B(3) * [-(orbit%vec(3) - sol_center(2)), orbit%vec(1) - sol_center(1)]
+  ks_pos = ks
+else
+  A = field%A(1:2)
+  if (any(A /= 0)) ks_pos = ks
+endif
+
+orb_kin%vec(2) = orbit%vec(2) - fac * A(1)
+orb_kin%vec(4) = orbit%vec(4) - fac * A(2)
+
+end subroutine kinetic_orbit_in_solenoid
 
 end module

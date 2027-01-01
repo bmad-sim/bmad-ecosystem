@@ -1,0 +1,23 @@
+! Used to test radiation damping and excitation in elements with a solenoid field.
+! The sol_quad and the sad_mult are the same magnet and so should give the same results.
+
+no_digested
+parameter[geometry] = open
+parameter[particle] = positron
+beginning[e_tot] = 4e9
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+particle_start[x]  = 1.5e-3
+particle_start[px] = 2e-4
+particle_start[y]  = 1e-3
+particle_start[py] = -3e-4
+particle_start[pz] = 1e-3
+
+sol: solenoid, l = 1.0, ks = 0.5
+sq:  sol_quad, l = 0.5, ks = 0.5, k1 = 1.0, tilt = 0.3, x_offset = 2e-3
+sm:  sad_mult, l = 0.5, ks = 0.5, b1 = 0.5, tilt = 0.3, x_offset = 2e-3
+so:  sad_mult, l = 1.0, ks = 0.5, x_offset_mult = 2e-3, y_offset_mult = -1e-3   ! Same as sol
+
+l0: line = (sol, sq, sm, so)
+use, l0

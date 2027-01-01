@@ -10,6 +10,10 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
+  canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
+  tracking with radiation, and the integrals used for the spin polarization calculation in Tao.
+
 - 2027-01-01 Fixed: The `1_dim` CSR calculation now ignores the orbit discontinuity of a zero length element like a `gkicker`.
   Before, this was treated as motion of the beam. Also fixed: The orbit discontinuities of several `match`
   elements are added together, a `match` element near the beginning of the lattice is handled correctly, and the orbit at

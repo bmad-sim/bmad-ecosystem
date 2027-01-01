@@ -17,6 +17,7 @@ type (normal_modes_struct) mode
 type (rad_int_all_ele_struct), target :: ri_cache, ri_no_cache
 type (rad_int1_struct), pointer :: rie1(:), rie2(:), rie3(:), rie4(:)
 type (ptc_rad_map_struct) rad_map
+type (rad_map_struct) rm
 
 real(rp) vec6(6), emit(3), sigma_mat(6,6), m(6,6), vec0(6)
 
@@ -55,9 +56,31 @@ call radiation_map_setup(ele, err)
 call write_rad_map (ele%rad_map%rm0, trim(ele%name) // '-rm0')
 call write_rad_map (ele%rad_map%rm1, trim(ele%name) // '-rm1')
 
-!
+! Elements with a solenoid field. Each element is started with the same orbit.
 
 bmad_com%radiation_damping_on = .false.
+call bmad_parser('solenoid.bmad', lat)
+
+write (1, *)
+do i = 1, lat%n_ele_track
+  ele => lat%ele(i)
+  if (ele%value(l$) == 0) cycle
+  call init_coord (orb_start, lat%particle_start, ele, upstream_end$)
+  call track1 (orb_start, ele, lat%param, orb_end)
+  call make_mat6 (ele, lat%param, orb_start)
+  call rad1_damp_and_stoc_mats (ele, .false., orb_start, orb_end, rm, 1e-4_rp, 1e-4_rp, err)
+  write (1, '(2a, 6es14.6)') quote(trim(ele%name) // '-sol-damp_vec'), ' VEC_REL 1e-6', rm%xfer_damp_vec
+  do j = 1, 6
+    write (1, '(2a, 6es14.6)') quote(trim(ele%name) // '-sol-damp_dmat:' // int_str(j)), ' VEC_REL 1e-6', rm%damp_dmat(j,:)
+  enddo
+  do j = 1, 6
+    write (1, '(2a, 6es14.6)') quote(trim(ele%name) // '-sol-stoc_mat:' // int_str(j)), ' VEC_REL 1e-6', rm%stoc_mat(j,:)
+  enddo
+  write (1, *)
+enddo
+
+!
+
 call bmad_parser('radiation_test.bmad', lat)
 
 branch => lat%branch(1)
