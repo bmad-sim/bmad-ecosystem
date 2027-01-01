@@ -27,6 +27,10 @@ Types of entries:
   With `straight_reference` the particle was tracked as with `bends_reference`, so the dipole kick was missing. Also,
   with `bends_reference` the change of `z` was not put into the time. Regression test `pytao/kicks/test_multipole_k0l.py`.
 
+- 2026-12-28 Fixed: The `tilt` of a `multipole` element was ignored if any of its `KnSL` was nonzero (#2348). This
+  affected `bmad_standard` tracking, the floor geometry with `K0L`, and the MAD and Elegant lattice writers.
+  Regression test `pytao/kicks/test_multipole_tilt.py`.
+
 - 2026-12-24 Fixed: In translating to MAD-8, MAD-X or Elegant, an element with a finite `hkick` or `vkick` (EG: a
   `quadrupole`) was replaced by two kickers and a unit matrix, so the element's own fields and length were lost.
   The element is now kept between the two kickers. Also the length of collimators is now written for Elegant.
