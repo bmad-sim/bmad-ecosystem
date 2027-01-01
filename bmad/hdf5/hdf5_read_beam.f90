@@ -17,7 +17,7 @@
 !   print_mom_shift_warning   -- logical, optional: Default is True. Oly relavent if ele arg is present.
 !                                 Print warning if element p0c reference momentum
 !                                 is different from what is stored for the particles?
-!   conserve_momentum         -- logical, optional: Default is False. Only relavent if ele arg is present and 
+!   conserve_momentum         -- logical, optional: Default is True. Only relavent if ele arg is present and 
 !                                 ele ref p0c is different from the ref p0c stored in the file.
 !                                 If True and the ref p0c's differ, the output particles will have the same actual momentum 
 !                                 as the particles used to create the beam file but phase space px, py, pz will differ. 
@@ -246,7 +246,7 @@ type(H5O_info_t) :: infobuf
 type(bunch_struct), target :: bunch
 type (coord_struct), pointer :: p
 
-real(rp) charge_factor, f_ev, p0c_initial, p0c_final
+real(rp) charge_factor, f_ev, p0c_initial, p0c_final, p0c_phase
 real(rp), allocatable :: dt(:), t0(:), tot_mom(:), mom_x_off(:), mom_y_off(:), mom_z_off(:)
 real(rp), allocatable :: pos_x_off(:), pos_y_off(:), pos_z_off(:)
 
@@ -537,17 +537,17 @@ do ip = 1, size(bunch%particle)
   case (alive$)
     if (abs(p0c_initial - p0c_final) > 1e-12 * p0c_final .and. &
             logic_option(.true., print_mom_shift_warning) .and. .not. momentum_warning_printed) then
-      if (logic_option(.false., conserve_momentum)) then
-        call out_io (s_warn$, r_name, 'REFERENCE MOMENTUM OF PARTICLE IN BEAM FILE:  \es20.12\ ', &
-                                      'FROM FILE: ' // file_name, &
-                                      'DIFFERENT FROM REFERNECE MOMENTUM IN LATTICE: \es20.12\ ', &
-                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S MOMENTUM (BUT NOT PZ)', &
+      if (logic_option(.true., conserve_momentum)) then
+        call out_io (s_warn$, r_name, 'IN FILE: ' // file_name, &
+                                      'THE REFERENCE MOMENTUM IS:  \es20.12\ AND THIS IS DIFFERENT FROM THE LATTICE REFERENCE MOMENTUM: \es20.12\ ', &
+                                      'THE ACTUAL MOMENTUM = P0*(1 + PZ) WILL BE KEPT THE SAME FOR ALL PARTICLES', &
+                                      'AND THIS WILL CAUSE A SHIFT IN PHASE SPACE PX, PY, AND PZ', &
                                       r_array = [p0c_initial, p0c_final])
       else
-        call out_io (s_warn$, r_name, 'REFERENCE MOMENTUM OF PARTICLE IN BEAM FILE:  \es20.12\ ', &
-                                      'FROM FILE: ' // file_name, &
-                                      'DIFFERENT FROM REFERNECE MOMENTUM IN LATTICE: \es20.12\ ', &
-                                      'THIS WILL CAUSE A SHIFT IN PARTICLE''S PHASE SPACE pz = (P - P0)/P (BUT NOT THE MOMENTUM)', &
+        call out_io (s_warn$, r_name, 'IN FILE: ' // file_name, &
+                                      'THE REFERENCE MOMENTUM IS:  \es20.12\ AND THIS IS DIFFERENT FROM THE LATTICE REFERENCE MOMENTUM: \es20.12\ ', &
+                                      'PHASE SPACE PX, PY, AND PZ WILL BE KEPT THE SAME FOR ALL PARTICLES', &
+                                      'AND THIS WILL CAUSE A SHIFT IN THE ACTUAL MOMENTUM = P0*(1 + PZ), AS WELL AS SHIFTS IN BETA (VELOCITY) AND PHASE SPACE Z', &
                                       r_array = [p0c_initial, p0c_final])
       endif
     endif
@@ -561,25 +561,26 @@ do ip = 1, size(bunch%particle)
 
   p%species = set_species_charge(species, charge_state(ip))
 
-  if (tot_mom(ip) == real_garbage$ .or. p0c_initial == 0) then 
-    p%vec(6) = (sqrt(p%vec(2)**2 + p%vec(4)**2 + p%vec(6)**2) - p0c_final) / p0c_final
-  elseif (logic_option(.false., conserve_momentum)) then
-    p%vec(6) = (tot_mom(ip) + (p0c_initial - p0c_final)) / p0c_final
-  else
-    p%vec(6) = tot_mom(ip) / p0c_initial
-  endif
+  ! The momenta from the file are in eV. px, py, and pz must all be normalized with the same reference momentum:
+  ! The one of the element to keep the momentum or the one of the file to keep phase space px, py, and pz.
 
   if (logic_option(.true., conserve_momentum)) then
-    call convert_pc_to ((1 + p%vec(6)) * p0c_final, p%species, beta = p%beta)
-    p%vec(2) = p%vec(2) / p0c_final
-    p%vec(4) = p%vec(4) / p0c_final
-    p%vec(5) = -p%beta * c_light * dt(ip)
+    p0c_phase = p0c_final
   else
-    call convert_pc_to ((1 + p%vec(6)) * p0c_initial, p%species, beta = p%beta)
-    p%vec(2) = p%vec(2) / p0c_initial
-    p%vec(4) = p%vec(4) / p0c_initial
-    p%vec(5) = -p%beta * c_light * dt(ip)
+    p0c_phase = p0c_initial
   endif
+
+  if (tot_mom(ip) == real_garbage$) then
+    p%vec(6) = (sqrt(p%vec(2)**2 + p%vec(4)**2 + p%vec(6)**2) - p0c_phase) / p0c_phase
+  else
+    p%vec(6) = (tot_mom(ip) + (p0c_initial - p0c_phase)) / p0c_phase
+  endif
+
+  p%vec(2) = p%vec(2) / p0c_phase
+  p%vec(4) = p%vec(4) / p0c_phase
+
+  call convert_pc_to ((1 + p%vec(6)) * p0c_final, p%species, beta = p%beta)
+  p%vec(5) = -p%beta * c_light * dt(ip)
 
   p%p0c = p0c_final
 enddo

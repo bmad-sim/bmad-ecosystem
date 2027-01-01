@@ -85,6 +85,7 @@ contains
 !
 !-
 subroutine csr3d_steady_state_solver(density, gamma, rho, delta, wake, offset, normalize)
+use physical_constants, only: fourpi, eps_0_vac
 
 
 real(dp), intent(in), dimension(:,:,:) :: density
@@ -98,8 +99,7 @@ real(dp), allocatable, dimension(:,:,:) :: density_prime
 complex(dp), allocatable, dimension(:,:,:) :: complex_density_prime, cgrn
 real(dp) :: dx, dy, dz
 real(dp) :: factor, offset0=0
-real(dp), parameter :: clight=299792458.0
-real(dp), parameter :: fpei=299792458.0**2*1.00000000055d-7  ! this is 1/(4 pi eps0) after the 2019 SI changes
+real(dp), parameter :: fpei = 1 / (fourpi * eps_0_vac)
 
 integer :: nx, ny, nz, nx2, ny2, nz2
 integer :: i, icomp, ishift, jshift, kshift

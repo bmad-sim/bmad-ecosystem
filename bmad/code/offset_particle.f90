@@ -77,9 +77,9 @@ type (floor_position_struct) position
 
 real(rp), optional :: s_pos, s_out, mat6(6,6), spin_qrot(0:3), time
 real(rp) rel_p, knl(0:n_pole_maxx), tilt(0:n_pole_maxx), dx, f, B_factor, ds_center
-real(rp) angle, xp, yp, x_off, y_off, z_off, off(3), m_trans(3,3), pz, s_target, s_lab, s_body
+real(rp) angle, off(3), m_trans(3,3), pz, s_target, s_lab, s_body
 real(rp) beta_ref, charge_dir, dz, rel_tracking_charge, rtc, Ex, Ey, kx, ky, length, s_pos0
-real(rp) an(0:n_pole_maxx), bn(0:n_pole_maxx), ws(3,3), L_mis(3), p_vec0(3), p_vec(3), ref_tilt
+real(rp) an(0:n_pole_maxx), bn(0:n_pole_maxx), p_vec0(3), p_vec(3)
 real(rp) L_half, ds
 
 integer, optional :: drift_to_edge
@@ -172,7 +172,6 @@ else
 endif
 
 B_factor = ele%value(p0c$) / (charge_of(ele%ref_species) * c_light)
-is_misaligned = .false.
 do_misalignment = (ele%value(dispatch$) /= no_misalignment$)
 key = ele%key
 if (key == rf_bend$) key = sbend$
@@ -184,66 +183,10 @@ if (set) then
 
   ! Set: Offset and pitch
 
-  if (has_orientation_attributes(ele) .and. do_misalignment) then
-    x_off = ele%value(x_offset_tot$)
-    y_off = ele%value(y_offset_tot$)
-    z_off = ele%value(z_offset_tot$)
-    xp    = ele%value(x_pitch_tot$)
-    yp    = ele%value(y_pitch_tot$)
-    ref_tilt = ele%value(ref_tilt_tot$)
-
-    if (key == sad_mult$) then
-      x_off = x_off + ele%value(x_offset_mult$)
-      y_off = y_off + ele%value(y_offset_mult$)
-    endif
-
-    is_misaligned = (x_off /= 0 .or. y_off /= 0 .or. z_off /= 0 .or. xp /= 0 .or. yp /= 0 .or. &
-                                                            (key == sbend$ .and. ele%value(roll$) /= 0))
-  endif
+  call ele_misalignment_transform (ele, set, orbit%vec(1), orbit%vec(3), ds_center, (drift_to /= no$), &
+                                                             sign_z_vel*orbit%time_dir, position, is_misaligned)
 
   if (is_misaligned) then
-    position%r = [orbit%vec(1), orbit%vec(3), 0.0_rp]
-    call mat_make_unit (position%w)
-
-    if (key == sbend$ .and. (ele%value(g$) /= 0 .or. ref_tilt /= 0 .or. ele%value(roll$) /= 0)) then
-      position = bend_shift(position, ele%value(g$), ele%orientation*ds_center, ref_tilt = ref_tilt)
-
-      call ele_misalignment_L_S_calc(ele, L_mis, ws)
-      ws = transpose(ws)
-      position%r = matmul(ws, position%r - L_mis)
-      position%w = matmul(ws, position%w)
-
-      if (ref_tilt /= 0) then
-        position = bend_shift(position, ele%value(g$), -L_half, ref_tilt = ref_tilt)
-        ws = w_mat_for_tilt(-ref_tilt)
-        position%r = matmul(ws, position%r)
-        position%w = matmul(ws, position%w)
-        position = bend_shift(position, ele%value(g$), L_half)
-      endif        
-
-      if (drift_to /= no$) then
-        position = bend_shift(position, ele%value(g$), -sign_z_vel*orbit%time_dir*L_half)
-        position%r(3) = position%r(3) + (1 - sign_z_vel * orbit%time_dir) * L_half
-      else
-        if (ele%value(g$) == 0) then
-          ds = -ele%orientation*ds_center
-        else
-          ds = ele%value(rho$) * atan2(position%r(3)*ele%value(g$), 1.0_rp + position%r(1)*ele%value(g$))
-        endif
-        position = bend_shift(position, ele%value(g$), ds)
-        position%r(3) = position%r(3) + L_half + ds
-      endif
-
-    ! Else not a bend or a bend with zero bending angle
-
-    else
-      position%r  = position%r - [x_off, y_off, z_off+ele%orientation*ds_center]
-      call floor_angles_to_w_mat (xp, yp, 0.0_rp, w_mat_inv = ws)
-      position%r = matmul(ws, position%r)
-      position%w = matmul(ws, position%w)
-      position%r(3) = position%r(3) + L_half
-    endif
-
     s_body = position%r(3)
 
     pz = rel_p**2 - orbit%vec(2)**2 - orbit%vec(4)**2
@@ -380,69 +323,10 @@ else
 
   ! Unset: Offset and pitch
 
-  if (has_orientation_attributes(ele) .and. do_misalignment) then
-    x_off = ele%value(x_offset_tot$)
-    y_off = ele%value(y_offset_tot$)
-    z_off = ele%value(z_offset_tot$)
-    xp    = ele%value(x_pitch_tot$)
-    yp    = ele%value(y_pitch_tot$)
-    ref_tilt = ele%value(ref_tilt_tot$)
-
-    if (key == sad_mult$) then
-      x_off = x_off + ele%value(x_offset_mult$)
-      y_off = y_off + ele%value(y_offset_mult$)
-    endif
-
-    is_misaligned = (x_off /= 0 .or. y_off /= 0 .or. z_off /= 0 .or. xp /= 0 .or. yp /= 0 .or. &
-                                                             (key == sbend$ .and. ele%value(roll$) /= 0))
-  endif
+  call ele_misalignment_transform (ele, set, orbit%vec(1), orbit%vec(3), ds_center, (drift_to /= no$), &
+                                                             sign_z_vel*orbit%time_dir, position, is_misaligned)
 
   if (is_misaligned) then
-    position%r = [orbit%vec(1), orbit%vec(3), 0.0_rp]
-    call mat_make_unit (position%w)
-
-    if (key == sbend$ .and. (ele%value(g$) /= 0 .or. ref_tilt /= 0 .or. ele%value(roll$) /= 0)) then
-      position = bend_shift(position, ele%value(g$), ds_center)
-
-      if (ref_tilt /= 0) then
-        position = bend_shift(position, ele%value(g$), -L_half)
-        ws = w_mat_for_tilt(ref_tilt)
-        position%r = matmul(ws, position%r)
-        position%w = matmul(ws, position%w)
-        position = bend_shift(position, ele%value(g$), L_half, ref_tilt = ref_tilt)
-      endif
-
-      call ele_misalignment_L_S_calc(ele, L_mis, ws)
-      position%r = matmul(ws, position%r) + L_mis
-      position%w = matmul(ws, position%w)
-
-      ! Coordinates when drifting to the bend ends are the coordinates at the end. 
-      ! Coordinates when not drifting are the coordinates at the longitudinal position of the point.
-
-      if (drift_to /= no$) then
-        position = bend_shift(position, ele%value(g$), sign_z_vel*orbit%time_dir*L_half, ref_tilt = ref_tilt)
-        position%r(3) = position%r(3) + (1 + sign_z_vel * orbit%time_dir) * L_half
-      else
-        if (ele%value(g$) == 0) then
-          ds = -ds_center
-        else
-          ds = ele%value(rho$) * atan2(position%r(3)*ele%value(g$), 1.0_rp + position%r(1)*ele%value(g$))
-        endif
-        position = bend_shift(position, ele%value(g$), ds, ref_tilt = ref_tilt)
-        position%r(3) = position%r(3) + L_half + ds
-      endif
-
-    ! Else not a bend or a bend with zero bending angle
-
-    else
-      position%r(3) = position%r(3) - ds_center
-      call floor_angles_to_w_mat (xp, yp, 0.0_rp, w_mat = ws)
-      position%r = matmul(ws, position%r)
-      position%w = matmul(ws, position%w)
-      position%r  = position%r + [x_off, y_off, z_off+L_half]
-    endif
-
-    if (ele%orientation == -1) position%r(3) = length - position%r(3)
     s_lab = position%r(3)
 
     pz = rel_p**2 - orbit%vec(2)**2 - orbit%vec(4)**2

@@ -1177,6 +1177,16 @@ subroutine ele_misalignment_L_S_calc (ele, L_mis, S_mis)
   real(rp) :: L_mis(3), S_mis(3,3)
 end subroutine ele_misalignment_L_S_calc
 
+subroutine ele_misalignment_transform (ele, set, x, y, ds_center, to_edge, s_dir, position, is_misaligned)
+  import
+  implicit none
+  type (ele_struct) ele
+  type (floor_position_struct) position
+  real(rp) x, y, ds_center
+  integer s_dir
+  logical set, to_edge, is_misaligned
+end subroutine ele_misalignment_transform
+
 function ele_loc (ele) result (loc)
   import
   implicit none

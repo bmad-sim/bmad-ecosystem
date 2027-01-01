@@ -5,5 +5,5 @@
 !-
 
 module bmad_version_mod
-character(*), parameter :: bmad_version_date = "20261217-0"
+character(*), parameter :: bmad_version_date = "20270101-0"
 end module
