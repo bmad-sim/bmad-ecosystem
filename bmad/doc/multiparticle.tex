@@ -410,6 +410,29 @@ the original set of bins. The density is considered to vary linearly between the
 points. For a description of the parameters that affect the CSR calculation see
 Section~\sref{s:sc.com}.
 
+The centroid orbit used in the calculation is a general curve in three dimensions. There is no
+restriction to horizontal bends. With the source particle at retarded point $P'$, the kicked particle
+at point $P$, $\bfL$ the vector from $P'$ to $P$, $L_s$ the path length from $P'$ to $P$, and
+$z$ the distance between the particles at constant time, the kick integral is
+\begin{equation}
+  I_{CSR}(z) = -\frac{2 \, r_c \, m c^2}{L} \left[ \frac{L_s - L}{z} +
+    \frac{\gamma^2 \, \pmb\theta_s \cdot \pmb\theta_k}{1 + \gamma^2 \, |\pmb\theta_s|^2} \right]
+\end{equation}
+where $\pmb\theta_s$ is the angle vector, perpendicular to $\bfL$, from $\bfL$ to the source particle
+velocity and $\pmb\theta_k$ is the angle vector from the kicked particle velocity to $\bfL$. If the
+orbit lies in a plane, this reduces to the equation given in \cite{b:csr2}.
+
+The image charge calculation used for shielding assumes that the orbit is parallel to the chamber
+plates. At each point where the kick is evaluated, the plates are taken to be parallel to the plane that
+is the best fit to the orbit over the region upstream of this point where the radiation that affects the
+bunch is emitted. If the orbit in this region is in a plane, the plates are parallel to this
+plane. Thus, for a vertical bend, \vn{beam_chamber_height} is the horizontal distance between
+plates. If there are bends in different planes, the strongest bend in the region dominates so, for
+example, a weak vertical corrector after a horizontal bend has little effect on the shielding. The image charge
+fields are calculated using the orbit projected onto the plane of the plates. If the orbit has a
+significant component perpendicular to the plates, a warning is issued since the shielding calculation
+will not be accurate.
+
 %-----------------------------------------------------------------   
 \subsection{Slice Space Charge Calculation}
 \label{s:sc.slice}
@@ -478,8 +501,10 @@ combined together and the total kick is then the sum of the ``positive kick'' pa
 ``negative kick'' part. The kick applied to a particle is calculated by first evaluating the kick,
 at the particle's $x$ and $y$, at the neighboring slices and then using linear interpolation.
 
-Note: Match elements (\sref{s:match}) can have orbit shifts which are not well handled by the CSR
-algorithm. For this reason, match elements are ignored in the CSR calculation.
+Note: Match elements (\sref{s:match}), and elements of zero length like a \vn{gkicker}
+(\sref{s:gkicker}), can shift the orbit without the beam moving through the intervening space. For
+this reason, such elements are ignored in the CSR calculation and the upstream orbit is shifted to remove the
+discontinuity.
 
 %-----------------------------------------------------------------   
 \subsection{FFT_3D Space Charge Calculation}

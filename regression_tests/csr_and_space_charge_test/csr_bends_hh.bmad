@@ -1,0 +1,6 @@
+! Two horizontal bends.
+
+tilt1 = 0
+tilt2 = 0
+
+call, file = csr_two_bends.bmad

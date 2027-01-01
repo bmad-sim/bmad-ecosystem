@@ -1,0 +1,16 @@
+! Low energy drift. Used to check that there is no CSR kick when there is no bending.
+! The energy is low since an error in the 1/gamma^2 terms of the CSR kick is largest here.
+
+parameter[geometry] = open
+parameter[particle] = electron
+parameter[e_tot] = 5e6
+bmad_com[csr_and_space_charge_on] = T
+
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+d1: drift, l = 0.1
+
+ln: line = (d1)
+
+use, ln

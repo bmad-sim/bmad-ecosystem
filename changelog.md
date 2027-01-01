@@ -10,6 +10,11 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-01 Fixed: The `1_dim` CSR calculation now ignores the orbit discontinuity of a zero length element like a `gkicker`.
+  Before, this was treated as motion of the beam. Also fixed: The orbit discontinuities of several `match`
+  elements are added together, a `match` element near the beginning of the lattice is handled correctly, and the orbit at
+  a `patch` with `ref_coords = entrance_end` is correct.
+
 - 2026-12-30 Changed: `hdf5_read_beam` now consistently handles a beam file whose reference momentum differs
   from the reference momentum of the lattice element. px, py, and pz are now all normalized using the same
   reference momentum, and the default is to keep the actual particle momentum. The manual was clarified.
@@ -17,6 +22,16 @@ Types of entries:
 
 - 2026-12-30 Changed: The space charge solvers now use the constants in `physical_constants` instead of
   their own rounded values. Kicks change by a relative 3.2e-8. (#2343)
+
+- 2026-12-30 Added: The `1_dim` CSR calculation now works with vertical bends and with any three dimensional centroid
+  orbit. Before, the orbit was projected onto the horizontal plane, so a vertical bend had no CSR kick and the
+  kick of a tilted bend was too small. No warning was given. Issue #783. For CSR shielding, the chamber plates are
+  now parallel to the plane that best fits the orbit in the region where the radiation is emitted. Thus, in a vertical bend,
+  `beam_chamber_height` is the horizontal gap. A warning is issued if the orbit is not parallel to the plates.
+
+- 2026-12-30 Fixed: The `1_dim` CSR calculation gave a kick in a straight line. Issue #2365. An integral used
+  the approximation 2 * gamma^2 for 1/(1 - beta). The error scales as 1/gamma^4. With a 50 um long bunch at 5 MeV
+  in a 2 m radius bend, the error was as large as the CSR kick. In the same bend at 20 MeV, the error was below 1%.
 
 - 2026-12-28 Fixed: `bmad_standard` tracking through a planar or helical model wiggler or undulator with multipoles
   or kicks applied up to twice the octupole kick (#2346). Such an element is tracked in steps of `ds_step`, and the

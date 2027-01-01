@@ -4,7 +4,7 @@ use beam_mod
 
 !
 
-type (lat_struct), target :: lat, lat_p, lat_split, lat_big, lat_flat, lat_pitch
+type (lat_struct), target :: lat, lat_p, lat_split, lat_big, lat_flat, lat_pitch, lat_hh, lat_vv, lat_hv, lat_hv_rot, lat_low, lat_jump
 type (ele_struct), pointer :: ele
 type (bunch_struct), target :: bunch_init, bunch0, bunch, bunch2
 type (coord_struct), allocatable :: centroid(:)
@@ -261,28 +261,106 @@ call csr_kicks (lat_flat, bunch_init, dkick_split, fft_3d$)
 write (1, '(a, es16.8)') '"FFT3D-1-vs-10-Steps-dpz" ABS 1e-8', rms_rel_diff(dkick(6,:), dkick_split(6,:))
 
 !-------------------------------------------------------------
+! 1D CSR with orbits that are not in the horizontal plane.
+! The kicks for two vertical bends must be the same as for two horizontal bends, with and without shielding.
+! With a horizontal bend followed by a vertical bend, the kicks must not depend on the floor orientation of the beam line.
+! The beam has zero transverse size and no energy spread so that the longitudinal motion is independent of the bend plane.
+
+call bmad_parser ('csr_bends_hh.bmad', lat_hh)
+call bmad_parser ('csr_bends_vv.bmad', lat_vv)
+call bmad_parser ('csr_bends_hv.bmad', lat_hv)
+call bmad_parser ('csr_bends_hv_rot.bmad', lat_hv_rot)
+
+branch => lat_hh%branch(0)
+call ran_seed_put(1)
+call init_bunch_distribution (branch%ele(0), branch%param, beam_init, 0, bunch_init)
+do i = 1, size(bunch_init%particle)
+  bunch_init%particle(i)%vec(1:4) = 0
+  bunch_init%particle(i)%vec(6) = 0
+enddo
+
+space_charge_com%n_shield_images = 0
+space_charge_com%ds_track_step = 0.02
+call csr_kicks (lat_hh, bunch_init, dkick)
+call csr_kicks (lat_vv, bunch_init, dkick_split)
+write (1, '(a, es16.8)') '"CSR-Vertical-vs-Horizontal-dpz" ABS 1e-9', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+
+call csr_kicks (lat_hv, bunch_init, dkick)
+call csr_kicks (lat_hv_rot, bunch_init, dkick_split)
+write (1, '(a, es16.8)') '"CSR-HV-Floor-Rotation-dpz" ABS 1e-8', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+write (1, '(a, es16.8)') '"CSR-HV-dpz" ABS 1e-14', dkick(6,10)
+
+space_charge_com%n_shield_images = 4
+space_charge_com%beam_chamber_height = 0.01
+call csr_kicks (lat_hh, bunch_init, dkick)
+call csr_kicks (lat_vv, bunch_init, dkick_split)
+write (1, '(a, es16.8)') '"CSR-Shielded-Vertical-vs-Horizontal-dpz" ABS 1e-8', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+
+call csr_kicks (lat_hv, bunch_init, dkick)
+write (1, '(a, es16.8)') '"CSR-Shielded-HV-dpz" ABS 1e-12', dkick(6,10)
+
+!-------------------------------------------------------------
+! Orbit discontinuities, patches, and shielding with a weak or finely split vertical bend. 
+! See csr_jumps_and_patches.bmad for the branches. This uses the bunch from above.
+
+call bmad_parser ('csr_jumps_and_patches.bmad', lat_jump)
+
+space_charge_com%n_shield_images = 0
+call csr_kicks (lat_jump, bunch_init, dkick, ix_branch = 0)
+call csr_kicks (lat_jump, bunch_init, dkick_split, ix_branch = 1)
+write (1, '(a, es16.8)') '"CSR-Vertical-Orbit-Jump-dpz" ABS 1e-6', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+
+call csr_kicks (lat_jump, bunch_init, dkick, ix_branch = 2)
+call csr_kicks (lat_jump, bunch_init, dkick_split, ix_branch = 3)
+write (1, '(a, es16.8)') '"CSR-Patch-Ref-Coords-dpz" ABS 1e-8', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+
+space_charge_com%n_shield_images = 4
+call csr_kicks (lat_jump, bunch_init, dkick, ix_branch = 4)
+call csr_kicks (lat_jump, bunch_init, dkick_split, ix_branch = 5)
+write (1, '(a, es16.8)') '"CSR-Shielded-Weak-Vertical-Bend-dpz" ABS 1e-5', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+
+call csr_kicks (lat_jump, bunch_init, dkick, ix_branch = 6)
+call csr_kicks (lat_jump, bunch_init, dkick_split, ix_branch = 7)
+write (1, '(a, es16.8)') '"CSR-Shielded-Split-Vertical-vs-Horizontal-dpz" ABS 1e-7', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+
+!-------------------------------------------------------------
+! There is no 1D CSR kick in a straight line.
+
+call bmad_parser ('csr_low_energy_drift.bmad', lat_low)
+branch => lat_low%branch(0)
+call ran_seed_put(1)
+call init_bunch_distribution (branch%ele(0), branch%param, beam_init, 0, bunch_init)
+
+space_charge_com%n_shield_images = 0
+space_charge_com%ds_track_step = 0.02
+call csr_kicks (lat_low, bunch_init, dkick)
+write (1, '(a, es16.8)') '"CSR-Low-Energy-Drift-dpz" ABS 1e-14', maxval(abs(dkick(6,:)))
+
+!-------------------------------------------------------------
 contains
 
-! Change in particle coordinates due to the 1D CSR kicks when tracking a bunch through branch 0 of a lattice.
+! Change in particle coordinates due to the 1D CSR kicks when tracking a bunch through a lattice branch.
+! The default branch is branch 0.
 ! If sc_method is present, the change is due to space charge with space_charge_method = sc_method instead.
 
-subroutine csr_kicks (lat, bunch_init, dkick, sc_method)
+subroutine csr_kicks (lat, bunch_init, dkick, sc_method, ix_branch)
 
 type (lat_struct), target :: lat
 type (bunch_struct) bunch_init, bunch_off, bunch_on
 type (branch_struct), pointer :: branch
 type (coord_struct), allocatable :: centroid(:)
 real(rp), allocatable :: dkick(:,:)
-integer, optional :: sc_method
-integer i, j
+integer, optional :: sc_method, ix_branch
+integer i, j, ib
 logical err
 
 !
 
-branch => lat%branch(0)
-call reallocate_coord(centroid, lat, 0)
+ib = integer_option(0, ix_branch)
+branch => lat%branch(ib)
+call reallocate_coord(centroid, lat, ib)
 call init_coord (centroid(0), lat%particle_start, branch%ele(0), downstream_end$)
-call track_all (lat, centroid, 0)
+call track_all (lat, centroid, ib)
 
 bunch_off = bunch_init
 bunch_on = bunch_init
