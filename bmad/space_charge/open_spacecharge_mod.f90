@@ -938,6 +938,11 @@ end subroutine osc_freespace_solver2
 !   on a grid slightly offset by -dx/2, -dy/2, -dz/2,
 !   and these points are used to evaluate the integral with array addition and subtraction. 
 !
+!   In a direction with no offset and an even number of points, the grid is symmetric about zero and the
+!   Green function is even, or odd for the field component along that direction. The functions are then only
+!   evaluated on the upper half of the grid in that direction, and the lower half is filled in by symmetry.
+!   With no offset this is one octant of the grid.
+!
 !-
 subroutine osc_get_cgrn_freespace(cgrn, delta, gamma, icomp, offset)
 
@@ -949,9 +954,10 @@ real(dp), intent(in), optional :: offset(3)
 ! Local
 real(dp) :: dx,dy,dz
 real(dp) :: u,v,w, umin, vmin, wmin
-real(dp) :: gval, factor
+real(dp) :: gval, factor, sgn(3)
 integer :: imin, imax, jmin, jmax, kmin, kmax
-integer :: i,j,k, isize, jsize, ksize
+integer :: i,j,k, isize, jsize, ksize, n(3), lo(3)
+logical :: symmetric(3)
 
 ! Mesh spacings. dz is stretched in the rest frame.
 dx=delta(1); dy=delta(2); dz=delta(3)*gamma
@@ -976,16 +982,27 @@ if (present(offset)) then
   wmin = wmin + offset(3)*gamma ! Don't forget this!
 endif
 
+! Where the grid is symmetric in a direction, cell i (between points i and i+1) is the mirror image of cell n-i.
+! So only the cells from lo = n/2 on are calculated, which needs the points from lo on. 
+! The points are on the positive side, except the first one, which is where the logarithms in lafun2 and xlafun2 
+! are accurate: On the negative side r+y is a difference of nearly equal numbers if y is large compared to x and z.
+
+n = [isize, jsize, ksize]
+symmetric = (mod(n, 2) == 0)
+if (present(offset)) symmetric = (symmetric .and. offset == 0)
+lo = 1
+where (symmetric) lo = n / 2
+
 !$OMP PARALLEL DO &
 !$OMP DEFAULT(FIRSTPRIVATE), &
 !$OMP SHARED(cgrn)
-do k = 1, ksize
+do k = lo(3), ksize
   w = (k-1)*dz + wmin
 
-  do j=1, jsize
+  do j = lo(2), jsize
     v=(j-1)*dy + vmin
 
-   do i=1, isize
+   do i = lo(1), isize
      u = (i-1)*dx + umin
      
      if(icomp == 0) gval=lafun2(u,v,w)*factor
@@ -1002,15 +1019,50 @@ enddo
 ! Evaluate the indefinite integral over the cube     
 !cgrn = cgrn(1:,1:,1:) - cgrn(:-1,1:,1:) - cgrn(1:,:-1,1:) - cgrn(1:,1:,:-1) - cgrn(:-1,:-1,:-1) + cgrn(:-1,:-1,1:) + cgrn(:-1,1:,:-1)  + cgrn(1:,:-1,:-1)
 !       (x2,y2,z2) -      (x1,y2,z2) -     (x2,y1,z2) -    (x2,y2,z1) -    (x1,y1,z1)   +    (x1,y1,z2)   +    (x1,y2,z1)  +    (x2,y1,z1)
-cgrn(1:isize-1, 1:jsize-1, 1:ksize-1) = &
-    + cgrn(2:isize,   2:jsize,   2:ksize) &
-    - cgrn(1:isize-1, 2:jsize,   2:ksize) &
-    - cgrn(2:isize,   1:jsize-1, 2:ksize) &
-    - cgrn(2:isize,   2:jsize,   1:ksize-1) &
-    - cgrn(1:isize-1, 1:jsize-1, 1:ksize-1) &
-    + cgrn(1:isize-1, 1:jsize-1, 2:ksize) &
-    + cgrn(1:isize-1, 2:jsize,   1:ksize-1)  &
-    + cgrn(2:isize,   1:jsize-1, 1:ksize-1)
+cgrn(lo(1):isize-1, lo(2):jsize-1, lo(3):ksize-1) = &
+    + cgrn(lo(1)+1:isize,   lo(2)+1:jsize,   lo(3)+1:ksize) &
+    - cgrn(lo(1):isize-1,   lo(2)+1:jsize,   lo(3)+1:ksize) &
+    - cgrn(lo(1)+1:isize,   lo(2):jsize-1,   lo(3)+1:ksize) &
+    - cgrn(lo(1)+1:isize,   lo(2)+1:jsize,   lo(3):ksize-1) &
+    - cgrn(lo(1):isize-1,   lo(2):jsize-1,   lo(3):ksize-1) &
+    + cgrn(lo(1):isize-1,   lo(2):jsize-1,   lo(3)+1:ksize) &
+    + cgrn(lo(1):isize-1,   lo(2)+1:jsize,   lo(3):ksize-1)  &
+    + cgrn(lo(1)+1:isize,   lo(2):jsize-1,   lo(3):ksize-1)
+
+! Fill in the cells that were not calculated. The potential is even in all directions, and a field component
+! is odd in its own direction and even in the other two.
+
+sgn = 1
+if (icomp > 0) sgn(icomp) = -1
+
+! First x and then y in each of the planes that were calculated, and then the remaining planes from those.
+
+!$OMP PARALLEL DO PRIVATE(i, j)
+do k = lo(3), ksize - 1
+  do j = lo(2), jsize - 1
+    do i = 1, lo(1) - 1
+      cgrn(i, j, k) = sgn(1) * cgrn(isize-i, j, k)
+    enddo
+  enddo
+
+  do j = 1, lo(2) - 1
+    cgrn(1:isize-1, j, k) = sgn(2) * cgrn(1:isize-1, jsize-j, k)
+  enddo
+enddo
+!$OMP END PARALLEL DO
+
+!$OMP PARALLEL DO
+do k = 1, lo(3) - 1
+  cgrn(1:isize-1, 1:jsize-1, k) = sgn(3) * cgrn(1:isize-1, 1:jsize-1, ksize-k)
+enddo
+!$OMP END PARALLEL DO
+
+! The last plane in each direction is not part of the integrated Green function and does not contribute to 
+! the field on the mesh. Zero it so that the large values left there do not add round-off to the convolution.
+
+cgrn(isize, :, :) = 0
+cgrn(:, jsize, :) = 0
+cgrn(:, :, ksize) = 0
 
 ! The last plane in each direction is not part of the integrated Green function and does not contribute to 
 ! the field on the mesh. Zero it so that the large values left there do not add round-off to the convolution.
