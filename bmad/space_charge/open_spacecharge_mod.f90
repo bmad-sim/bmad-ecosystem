@@ -26,6 +26,14 @@ type mesh3d_struct
   real(dp), allocatable, dimension(:,:,:,:) :: bfield   ! magnetic field grid
 end type
 
+! The mesh bounds that deposit_particles keeps from one call to the next if the mesh growth or shrink factor is not
+! zero (see mesh3d_bounds_calc). They are kept so that the mesh spacing stays the same while the bunch barely changes,
+! which lets the Green functions be used again. So a mesh depends on the bunch that was there before it.
+! Set osc_saved_mesh_valid to False to have the next mesh fitted to its own particles.
+
+real(dp), save :: osc_saved_mesh_min(3) = 0, osc_saved_mesh_max(3) = 0
+logical, save :: osc_saved_mesh_valid = .false.
+
 contains
 
 
@@ -173,11 +181,6 @@ integer :: i, ilo, jlo, klo, ihi, jhi, khi, nlo(3), nhi(3)
 integer :: n,ip,jp,kp, n_particles
 real(dp), allocatable :: rho_priv(:,:,:)
 
-! Saved mesh geometry for lazy resizing. Persists between calls so delta
-! stays constant when the bunch barely changes, enabling Green function caching.
-real(dp), save :: saved_mesh_min(3) = 0, saved_mesh_max(3) = 0
-logical, save :: saved_mesh_valid = .false.
-
 if (present(resize_mesh)) then
     resize = resize_mesh
 else
@@ -201,7 +204,8 @@ if (resize) then
     if (za(n) < min(3)) then; min(3) = za(n); else if (za(n) > max(3)) then; max(3) = za(n); endif
   enddo
 
-  call mesh3d_bounds_calc (min, max, mesh3d, growth_factor, shrink_factor, saved_mesh_min, saved_mesh_max, saved_mesh_valid)
+  call mesh3d_bounds_calc (min, max, mesh3d, growth_factor, shrink_factor, &
+                                                osc_saved_mesh_min, osc_saved_mesh_max, osc_saved_mesh_valid)
 endif
 
 
