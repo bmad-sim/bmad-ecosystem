@@ -14,6 +14,16 @@ Types of entries:
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.
 
+- 2027-01-01 Fixed: Several errors in the radiation matrices used by `emit_6d` and by tracking with radiation. Damping
+  partition numbers, emittances, and the closed orbit with damping will change.
+  + The damping matrix did not include the transport inside the element. In a ring with strong combined function
+    bends, the damping partition numbers were off by up to 6%.
+  + The exit pole face of a bend was evaluated using the orbit at the entrance.
+  + The integration tolerance was applied inversely, so the integration stopped too early. In a CESR lattice with
+    wigglers, the energy loss was 17% too large. Calculations with wigglers will be slower.
+  + The g integrals used for the spin polarization calculation in Tao applied element offsets twice, rotated the result
+    incorrectly in a tilted element, and ignored the `ref_tilt` of a bend.
+
 - 2027-01-01 Fixed: The `1_dim` CSR calculation now ignores the orbit discontinuity of a zero length element like a `gkicker`.
   Before, this was treated as motion of the beam. Also fixed: The orbit discontinuities of several `match`
   elements are added together, a `match` element near the beginning of the lattice is handled correctly, and the orbit at

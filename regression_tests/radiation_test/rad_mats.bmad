@@ -1,0 +1,25 @@
+! Used to test radiation damping and excitation matrices and the g integrals.
+
+no_digested
+parameter[geometry] = open
+parameter[particle] = positron
+beginning[e_tot] = 4e9
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+particle_start[x]  = 1.5e-3
+particle_start[px] = 2e-4
+particle_start[y]  = 1e-3
+particle_start[py] = -3e-4
+particle_start[pz] = 1e-3
+
+qt: quadrupole, l = 0.5, k1 = 1.0, tilt = 0.3, x_offset = 1e-3, y_offset = -2e-3
+bk: sbend, l = 1.0, g = 0.1, k1 = 0.5, e1 = 0.1, e2 = 0.2
+bt: sbend, l = 1.0, g = 0.1, k1 = 0.5, ref_tilt = 0.3, x_offset = 1e-3
+
+! The field is concentrated at the ends so the integration needs many steps.
+se: solenoid, l = 1.4, l_soft_edge = 1.0, r_solenoid = 0.05, ks = 0.5, field_calc = soft_edge,
+          tracking_method = runge_kutta, mat6_calc_method = tracking
+
+l0: line = (qt, bk, bt, se)
+use, l0

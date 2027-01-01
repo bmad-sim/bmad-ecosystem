@@ -55,14 +55,19 @@ call rad1_damp_and_stoc_mats (ele, .true., orb0, orb1, rad_map, &
                                               tol*branch%param%g2_integral, tol*branch%param%g3_integral, err)
 if (err) return
 
+! rad_map%damp_dmat from rad1_damp_and_stoc_mats is the change at the downstream end with respect to the coordinates at
+! the upstream end. Here it must be the change at ref_edge with respect to the coordinates at ref_edge.
+
+m_inv = mat_symp_conj(ele%mat6)
+
 select case (ref_edge)
 case (upstream_end$)
-  m_inv = mat_symp_conj(ele%mat6)
   rad_map%damp_dmat = matmul(m_inv, rad_map%damp_dmat)
   rad_map%xfer_damp_vec = matmul(m_inv, rad_map%xfer_damp_vec)
   rad_map%stoc_mat = matmul(matmul(m_inv, rad_map%stoc_mat), transpose(m_inv))
   rad_map%ref_orb = orb0%vec
 case (downstream_end$)
+  rad_map%damp_dmat = matmul(rad_map%damp_dmat, m_inv)
   rad_map%ref_orb = orb1%vec
 end select
 

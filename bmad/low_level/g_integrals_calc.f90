@@ -44,7 +44,7 @@ do ib = 0, ubound(lat%branch, 1)
     ele => branch%ele(ie)
     select case (ele%key)
     case (sbend$, rf_bend$)
-      g = ele%value(g$)
+      g = abs(ele%value(g$))
       p%g1_integral = p%g1_integral + g    * ele%value(l$) 
       p%g2_integral = p%g2_integral + g**2 * ele%value(l$) 
       p%g3_integral = p%g3_integral + g**3 * ele%value(l$) 
@@ -55,9 +55,9 @@ do ib = 0, ubound(lat%branch, 1)
       do j = 0, int(ele%value(l$) / ds)
         call g_bending_strength_from_em_field (ele, p, j*ds,  orbit, .true., g_vec)
         g = norm2(g_vec)
-        p%g1_integral = p%g2_integral + g    * ele%value(l$) 
-        p%g2_integral = p%g2_integral + g**2 * ele%value(l$) 
-        p%g3_integral = p%g3_integral + g**3 * ele%value(l$) 
+        p%g1_integral = p%g1_integral + g    * ds
+        p%g2_integral = p%g2_integral + g**2 * ds
+        p%g3_integral = p%g3_integral + g**3 * ds
       enddo
     end select
   enddo

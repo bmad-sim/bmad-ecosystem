@@ -429,9 +429,10 @@ type (private_stash_struct) stash
 
 real(rp) damp_dmat1(6,6), stoc_var_mat1(6,6), g2_tol, g3_tol
 real(rp) mat0(6,6), mat1(6,6), ddamp(6,6), dstoc(6,6), damp_dmat_sum(6,6), stoc_var_mat_sum(6,6), mat0_inv(6,6)
-real(rp) del_z, l_ref, rel_tol, eps_damp, eps_stoc, z_pos, d_max, mat_end(6,6), damp_vec1(6), damp_vec_sum(6), ddvec(6)
+real(rp) del_z, l_ref, eps_damp, eps_stoc, z_pos, mat_end(6,6), damp_vec1(6), damp_vec_sum(6), ddvec(6)
 real(rp) kd_coef, kf_coef, radi, length, dum, a, b
 real(rp), parameter :: cd = 2.0_rp / 3.0_rp, cf = 55.0_rp * h_bar_planck * c_light / (24.0_rp * sqrt_3)
+real(rp), parameter :: rel_tol = 1e-5_rp
 
 integer j, j1, i1, i2, n, j_min_test, ll, n_pts
 integer :: j_max = 10
@@ -490,8 +491,11 @@ radi = classical_radius(ele%ref_species)
 kd_coef = cd * radi * stash%gamma0**3
 kf_coef = cf * radi * stash%gamma0**5 / mass_of(ele%ref_species)
 
-eps_damp = kd_coef * g2_tol / length
-eps_stoc = kf_coef * g3_tol / length
+! Maximum errors allowed. An error that is negligible compared to the integral itself is always acceptable. Without this, the
+! integration would never converge if the tolerances are zero which happens if the lattice has no bends or wigglers.
+
+eps_damp = kd_coef * g2_tol * length
+eps_stoc = kf_coef * g3_tol * length
 
 j_min_test = 3
 if (ele%key == wiggler$ .or. ele%key == undulator$) then
@@ -516,7 +520,7 @@ do j = 1, j_max
 
   do n = 1, n_pts
     z_pos = l_ref + (n-1) * del_z
-    save_orb_mat = (j == 1 .and. n == 1)  ! Save if z-position at end of element
+    save_orb_mat = (j == 1 .and. n == n_pts)  ! Save if z-position at end of element
     call calc_rad_at_pt(ele, stash, include_opening_angle, orb0, z_pos, damp_dmat1, damp_vec1, stoc_var_mat1, &
                                                                         save_orb_mat, orb_end, mat_end, err, rad_int1)
     if (err) return
@@ -549,8 +553,9 @@ do j = 1, j_max
     enddo
   enddo
 
-  d_max = max(eps_damp*maxval(abs(ddamp)), eps_damp*maxval(abs(ddvec)), eps_stoc*maxval(abs(dstoc)))
-  if (d_max < 1) exit
+  if (maxval(abs(ddamp)) <= max(eps_damp, rel_tol * maxval(abs(damp_dmat1))) .and. &
+      maxval(abs(ddvec)) <= max(eps_damp, rel_tol * maxval(abs(damp_vec1))) .and. &
+      maxval(abs(dstoc)) <= max(eps_stoc, rel_tol * maxval(abs(stoc_var_mat1)))) exit
 enddo
 
 if (present(rad_int1)) then
@@ -600,7 +605,7 @@ type (private_stash_struct) stash
 
 real(rp) z_pos, damp_dmat1(6,6), damp_vec1(6), stoc_var_mat1(6,6), g(3), dg(3,3), g1, g2, g3, dg2_dx, dg2_dy
 real(rp) mb(6,6), mb_inv(6,6), kf, kv, rel_p, v(6), mat_save(6,6), eta_vec(2)
-real(rp) ks, ks_pos, dg2_dpx, dg2_dpy, dg2_dpz, w_kick(6)
+real(rp) f, ks, ks_pos, dg2_dpx, dg2_dpy, dg2_dpz, w_kick(6)
 
 integer i, j
 
@@ -643,10 +648,12 @@ dg2_dx = 2 * dot_product(g, dg(:,1))
 dg2_dy = 2 * dot_product(g, dg(:,2))
 
 if (ele%key == sbend$ .or. ele%key == rf_bend$) then
-  g1 = g1 * (1 + ele%value(g$) * orb0%vec(1))  ! Variation in path length effect
-  g2 = g2 * (1 + ele%value(g$) * orb0%vec(1))  ! Variation in path length effect
-  g3 = g3 * (1 + ele%value(g$) * orb0%vec(1))  ! Variation in path length effect
-  dg2_dx = dg2_dx * (1 + ele%value(g$) * orb0%vec(1)) + g2*ele%value(g$)
+  f = 1 + ele%value(g$) * v(1)  ! Variation in path length effect
+  dg2_dx = dg2_dx * f + g2 * ele%value(g$)
+  dg2_dy = dg2_dy * f
+  g1 = g1 * f
+  g2 = g2 * f
+  g3 = g3 * f
 endif
 
 ! 
@@ -682,6 +689,10 @@ if (ks /= 0) then
   damp_dmat1(:,4) = damp_dmat1(:,4) - kd_coef * w_kick * dg2_dpy
   damp_dmat1(:,6) = damp_dmat1(:,6) - kd_coef * w_kick * dg2_dpz
 endif
+
+! The above is the variation with respect to the coordinates at z_pos. Convert to be with respect to the coordinates at 0.
+
+damp_dmat1 = matmul(damp_dmat1, runt%mat6)
 
 ! Damping vec
 
@@ -724,10 +735,12 @@ if (e_edge == 0) return
 dg2_dx = -tan(e_edge) * (ele%value(g$) + ele%value(dg$))**2
 rel_p = 1 + orb%vec(6)
 
+! Note: With a mid-plane symmetric field there is no variation that is linear in y.
+
 dm = 0
-dm(2,1:3) = -kd_coef * [dg2_dx * orb%vec(2) * rel_p, 0.0_rp, -dg2_dx * orb%vec(2) * rel_p]
-dm(4,1:3) = -kd_coef * [dg2_dx * orb%vec(4) * rel_p, 0.0_rp, -dg2_dx * orb%vec(4) * rel_p]
-dm(6,1:3) = -kd_coef * [dg2_dx * rel_p**2,           0.0_rp, -dg2_dx * rel_p**2]
+dm(2,1) = -kd_coef * dg2_dx * orb%vec(2) * rel_p
+dm(4,1) = -kd_coef * dg2_dx * orb%vec(4) * rel_p
+dm(6,1) = -kd_coef * dg2_dx * rel_p**2
 
 if (present(mat)) then
   dm = matmul(matmul(mat_symp_conj(mat), dm), mat)
@@ -782,8 +795,9 @@ type (bmad_common_struct) bmad_com_save
 
 real(rp) int_g(2), int_g2, int_g3, g_tol, g2_tol, g3_tol, g_vec(3), g2, g3
 real(rp) g_sum(2), g2_sum, g3_sum, dgx, dgy, dg2, dg3, len_int, s0, s1, dg(3,3)
-real(rp) del_z, l_ref, rel_tol, eps_damp, eps_stoc, z_pos, d_max, mat_end(6,6)
+real(rp) del_z, l_ref, z_pos, mat_end(6,6)
 real(rp) tilt, sin_t, cos_t
+real(rp), parameter :: rel_tol = 1e-5_rp
 
 integer where, j, j1, i1, i2, n, j_min_test, ll, n_pts
 integer :: j_max = 10
@@ -857,7 +871,7 @@ do j = 1, j_max
   g_sum = 0;  g2_sum = 0; g3_sum = 0
   do n = 1, n_pts
     z_pos = s0 + l_ref + (n-1) * del_z
-    save_orb_mat = (j == 1 .and. n == 1)  ! Save if z-position at end of element
+    save_orb_mat = (j == 1 .and. n == n_pts)  ! Save if z-position at end of element
     call calc_g_at_pt(ele, orb0, z_pos, g_vec, g2, g3, save_orb_mat, orb_end, mat_end)
     g_sum  = g_sum  + g_vec(1:2)
     g2_sum = g2_sum + g2
@@ -877,8 +891,11 @@ do j = 1, j_max
   call super_polint(qi(1:j1)%h, qi(1:j1)%int_g(2), 0.0_rp, int_g(2), dgy)
   call super_polint(qi(1:j1)%h, qi(1:j1)%int_g2,   0.0_rp, int_g2,   dg2)
   call super_polint(qi(1:j1)%h, qi(1:j1)%int_g3,   0.0_rp, int_g3,   dg3)
-  d_max = max(g_tol*abs(dgx), g_tol*abs(dgy), g2_tol*abs(dg2), g3_tol*abs(dg3)) / len_int
-  if (d_max < 1) exit
+  ! An error that is negligible compared to the integral itself is always acceptable.
+  ! Note: int_g can be small due to cancellations so use the RMS of g for the scale.
+  if (max(abs(dgx), abs(dgy)) <= max(g_tol * len_int, rel_tol * sqrt(abs(int_g2) * len_int)) .and. &
+      abs(dg2) <= max(g2_tol * len_int, rel_tol * abs(int_g2)) .and. &
+      abs(dg3) <= max(g3_tol * len_int, rel_tol * abs(int_g3))) exit
 enddo
 
 ! Add bend edge if needed
@@ -893,10 +910,10 @@ if (ele%key == sbend$ .or. ele%key == rf_bend$) then
     if (s1 == ele%value(l$)) call add_bend_edge_to_ints(int_g, int_g2, int_g3, ele, ele%value(e1$), orb_end)
   endif
 
-  tilt = ele%value(tilt$) + ele%value(roll$) ! Should be a good approximation.
+  tilt = ele%value(ref_tilt_tot$) + ele%value(roll_tot$) ! Should be a good approximation.
 
 else
-  tilt = ele%value(tilt$)
+  tilt = ele%value(tilt_tot$)
 endif
 
 ! Rotate to laboratory coords
@@ -904,8 +921,7 @@ endif
 if (tilt /= 0) then
   cos_t = cos(tilt)
   sin_t = sin(tilt)
-  int_g(1) = (int_g(1) * cos_t - int_g(2) * sin_t)
-  int_g(2) = (int_g(1) * sin_t + int_g(2) * cos_t)
+  int_g = [int_g(1) * cos_t - int_g(2) * sin_t, int_g(1) * sin_t + int_g(2) * cos_t]
 endif
 
 bmad_com = bmad_com_save
@@ -930,6 +946,8 @@ logical save_orb_mat, err_flag
 ! so g has a factor of 1/(1 + pz) in it that is corrected for.
 
 call create_element_slice (runt, ele, z_pos, 0.0_rp, ele%branch%param, .false., .false., err_flag, pointer_to_next_ele(ele, -1))
+runt%value(dispatch$) = no_misalignment$       ! Misalignments have already been applied to orb0.
+runt%old_value(dispatch$) = no_misalignment$   ! So no bookkeeping is done.
 call track1(orb0, runt, ele%branch%param, orbz)
 call make_mat6(runt, ele%branch%param, orb0, orbz)
 if (save_orb_mat) then
@@ -944,7 +962,7 @@ g2 = sum(g_vec * g_vec)
 g3 = sqrt(g2)**3
 
 if (ele%key == sbend$ .or. ele%key == rf_bend$) then
-  f = (1 + ele%value(g$) * orb0%vec(1))  ! Variation in path length effect
+  f = (1 + ele%value(g$) * orbz%vec(1))  ! Variation in path length effect
   g_vec = g_vec * f
   g2 = g2 * f
   g3 = g3 * f
