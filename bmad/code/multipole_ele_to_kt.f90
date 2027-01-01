@@ -63,7 +63,7 @@ if (ele%key == multipole$) then
   else
     do n = 0, n_pole_maxx
       knl(n)  = sqrt(knl_pole(n)**2 + ksl_pole(n)**2)
-      tilt(n) = tilt_pole(n) - atan2(ksl_pole(n), knl_pole(n)) / (n + 1)
+      tilt(n) = tilt_pole(n) + ele%value(tilt_tot$) - atan2(ksl_pole(n), knl_pole(n)) / (n + 1)
       ! In case the user looks at this, make tilt(n) to be in the range [-pi, pi]/(n+1)
       if (2 * (n + 1) * abs(tilt(n)) > pi) then
         knl(n) = -knl(n)

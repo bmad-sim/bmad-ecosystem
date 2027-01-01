@@ -4,6 +4,7 @@ use bmad
 use space_charge_mod
 use beam_utils, only: init_beam_distribution
 use beam_mod, only: track1_bunch
+use open_spacecharge_mod, only: osc_freespace_solver2, osc_get_cgrn_freespace
 
 implicit none
 
@@ -19,6 +20,12 @@ type (coord_struct), allocatable :: centroid(:)
 real(rp) sigma(2), nk(2), dnk(2,2)
 logical err
 integer i
+
+integer, parameter :: nx = 10, ny = 10, nz = 14
+real(rp) rho(nx,ny,nz), e_fft(nx,ny,nz,3), e_sum(nx,ny,nz), delta(3), offset(3), diff(3)
+complex(rp) cgrn(2*nx,2*ny,2*nz)
+integer j, k, ir, jr, kr, ic, it
+character(40) name
 
 !
 
@@ -131,5 +138,48 @@ write (1, '(a, es20.10)') '"grid:vec(5)" ABS  3e-12', delp%vec(5)
 write (1, '(a, es20.10)') '"grid:vec(6)" ABS  3e-12', delp%vec(6)
 write (1, '(a, es20.10)') '"grid:s"      ABS  1e-10', p%s
 write (1, '(a, es20.10)') '"grid:t"      ABS  1e-17', p%t
+
+! The FFT convolution of the free space solver against the direct sum over the mesh with the same Green function.
+! Normalize each component's error by its peak direct-sum field. The offset case models the image charge.
+
+do k = 1, nz
+  do j = 1, ny
+    do i = 1, nx
+      rho(i,j,k) = 1e-12_rp * (1 + sin(1.3_rp*i + 2.1_rp*j + 0.7_rp*k))
+    enddo
+  enddo
+enddo
+
+delta = [1.0e-4_rp, 1.2e-4_rp, 2.0e-5_rp]
+
+do it = 1, 2
+  offset = 0
+  if (it == 2) offset(3) = 40 * nz * delta(3)
+  call osc_freespace_solver2 (rho, 1.002_rp, delta, efield = e_fft, offset = offset)
+
+  do ic = 1, 3
+    call osc_get_cgrn_freespace (cgrn, delta, 1.002_rp, ic, offset = offset)
+    do k = 1, nz
+      do j = 1, ny
+        do i = 1, nx
+          e_sum(i,j,k) = 0
+          do kr = 1, nz
+            do jr = 1, ny
+              do ir = 1, nx
+                e_sum(i,j,k) = e_sum(i,j,k) + rho(ir,jr,kr) * real(cgrn(i-ir+nx, j-jr+ny, k-kr+nz), rp)
+              enddo
+            enddo
+          enddo
+        enddo
+      enddo
+    enddo
+    e_sum = e_sum / (fourpi * eps_0_vac)
+    diff(ic) = maxval(abs(e_fft(:,:,:,ic) - e_sum)) / maxval(abs(e_sum))
+  enddo
+
+  name = '"fft_vs_sum"'
+  if (it == 2) name = '"fft_vs_sum:offset"'
+  write (1, '(2a, 3es12.2)') trim(name), ' ABS  1e-11', diff
+enddo
 
 end program

@@ -33,6 +33,11 @@ type csr_ele_info_struct
   real(rp) L_chord                             ! Chord Length. Negative if bunch moves backwards in element.
   real(rp) dL_s                                ! L_s(of element) - L_chord
   real(rp) :: theta_end = 0                    ! Max of the centroid end angles with respect to the chord.
+  ! Sums over the elements between this one and the kicked element, both excluded. See csr_kick_ele_setup.
+  real(rp) :: dL_sum = 0                       ! Sum of dL_s + L_chord * (1 - c_s)
+  real(rp) :: L_cos_sum = 0                    ! Sum of L_chord * c_s
+  real(rp) :: L_sin_sum(2) = 0                 ! Sum of L_chord * [c_x, c_y]
+  real(rp) :: dtheta_max = 0                   ! Max angle between the chord and the chord of the kicked element.
   logical :: large_angle = .false.             ! theta_end > csr_spline_theta_max and not yet warned about? See csr_spline_slope.
 end type
 
@@ -165,21 +170,19 @@ type (ele_struct), target :: ele
 type (bunch_track_struct), optional :: bunch_track
 type (branch_struct), pointer :: branch
 type (ele_struct) :: runt
-type (ele_struct), pointer :: ele0, s_ele
+type (ele_struct), pointer :: ele0
 type (csr_struct), target :: csr
 type (csr_ele_info_struct), pointer :: eleinfo
 type (coord_struct), target :: centroid(0:)
-type (floor_position_struct) floor
 
 real(rp), optional :: s_start, s_end
-real(rp) s0_step, vec(6), theta0, theta1, pz, r_chord(3), v0(3), v1(3), L
-real(rp) e_tot, f1, ds_step
+real(rp) s0_step, ds_step
 
 integer i, j, n, ie, ns, nb, n_step, n_live, i_step
 integer :: iu_wake
 
 character(*), parameter :: r_name = 'track1_bunch_csr'
-logical err, err_flag, parallel0, parallel1
+logical err, err_flag
 
 ! Init
 
@@ -238,23 +241,239 @@ endif
 
 ! make sure that ele_len / track_step is an integer.
 
-csr%ds_track_step = ele%value(csr_ds_step$)
-if (csr%ds_track_step == 0) csr%ds_track_step = space_charge_com%ds_track_step
-if (csr%ds_track_step == 0) then
-  call out_io (s_fatal$, r_name, 'NEITHER SPACE_CHARGE_COM%DS_TRACK_STEP NOR CSR_TRACK_STEP FOR THIS ELEMENT ARE SET! ' // ele%name)
-  if (global_com%exit_on_error) call err_exit
-  return
-endif
-
-n_step = max (1, nint(ele%value(l$) / csr%ds_track_step))
-csr%ds_track_step = ele%value(l$) / n_step
+call csr_track_step_calc (ele, n_step, csr%ds_track_step, err_flag)
+if (err_flag) return
 
 ! Calculate beam centroid info at element edges, etc.
 
 n = min(ele%ix_ele+10, branch%n_ele_track)
 allocate (csr%eleinfo(0:n))
 
-do i = 0, n
+call csr_ele_geometry_calc (ele, centroid, csr, 0, n, err_flag)
+if (err_flag) return
+
+! The 1-dim CSR and slice space charge calculations assume that the centroid moves forward through
+! the element where the kick is applied. An element where the centroid takes a backstep (EG an off-center beam
+! in a patch with a pitch) is treated like a zero length element.
+
+if (csr%eleinfo(ele%ix_ele)%L_chord < 0) then
+  call out_io (s_warn$, r_name, 'BEAM CENTROID TAKES A BACKSTEP THROUGH ELEMENT: ' // ele_full_name(ele), &
+                                'NO CSR OR SPACE CHARGE KICKS WILL BE APPLIED IN THIS ELEMENT.')
+  call track1_bunch_hom (bunch, ele)
+  err = .false.
+  return
+endif
+
+!
+
+csr%species = bunch%particle(1)%species
+call csr_kick_ele_setup (ele, csr)
+
+eleinfo => csr%eleinfo(ele%ix_ele)
+
+! The spline of the element tracked through is used for the kick weight and the kick point geometry.
+! Other elements are checked when used by the source point search. See s_source_calc.
+
+if (eleinfo%large_angle) then
+  call csr_large_angle_warn (eleinfo)
+  eleinfo%large_angle = .false.
+endif
+
+call save_a_bunch_step (ele, bunch, bunch_track, s_start)
+
+!----------------------------------------------------------------------------------------
+! Loop over the tracking steps
+! runt is the element that is tracked through at each step.
+
+do i_step = 0, n_step
+
+  ! track through the runt
+
+  if (i_step /= 0) then
+    call element_slice_iterator (ele, branch%param, i_step, n_step, runt, s_start, s_end)
+    call track1_bunch_hom (bunch, runt)
+  endif
+
+  s0_step = i_step * csr%ds_track_step
+  if (present(s_start)) s0_step = s0_step + s_start
+
+  ! Cannot do a realistic calculation if there are less particles than bins
+
+  n_live = count(bunch%particle%state == alive$)
+  if (n_live < space_charge_com%n_bin) then
+    call out_io (s_error$, r_name, 'NUMBER OF LIVE PARTICLES: \i0\ ', &
+                          'LESS THAN NUMBER OF BINS FOR CSR CALC.', &
+                          'AT ELEMENT: ' // trim(ele%name) // '  [# \i0\] ', &
+                          i_array = [n_live, ele%ix_ele ])
+    return
+  endif
+
+  call csr_bin_particles (ele, bunch%particle, csr, err_flag); if (err_flag) return
+
+  ! The energy at the kick point and the position of the kick point on the centroid orbit.
+
+  call csr_kick_point_calc (ele, s0_step, csr)
+
+  ! ns = 0 is the unshielded kick.
+
+  csr%step_factor = 1
+  if (i_step == 0 .or. i_step == n_step) csr%step_factor = 0.5_rp
+
+  if (ele%space_charge_method == slice$ .or. ele%csr_method == one_dim$) then
+    do ns = 0, space_charge_com%n_shield_images
+      ! The factor of -1^ns accounts for the sign of the image currents
+      ! Take into account that at the endpoints we are only putting in a half kick.
+      ! The factor of two is due to there being image currents both above and below.
+
+      csr%kick_factor = (-1)**ns * csr%step_factor
+      if (ns /= 0) csr%kick_factor = 2 * csr%kick_factor
+
+      csr%y_source = ns * space_charge_com%beam_chamber_height
+
+      call csr_bin_kicks (ele, s0_step, csr, err_flag)
+      if (err_flag) return
+    enddo
+  endif
+
+  ! Give particles a kick
+
+  call csr_and_sc_apply_kicks (ele, csr, bunch%particle)
+
+  call save_a_bunch_step (ele, bunch, bunch_track, s0_step)
+
+  ! Record wake to file?
+
+  if (space_charge_com%diagnostic_output_file /= '') then
+    iu_wake = lunget()
+    open (iu_wake, file = space_charge_com%diagnostic_output_file, access = 'append')
+    if (i_step == 0) then
+      write (iu_wake, '(a)') '!------------------------------------------------------------'
+      write (iu_wake, '(a, i6, 2x, a)') '! ', ele%ix_ele, trim(ele%name)
+    endif
+    write (iu_wake, '(a)') '!#-----------------------------'
+    write (iu_wake, '(a, i4, f12.6)') '! Step index:', i_step
+    write (iu_wake, '(a, f12.6)') '! S-position:', s0_step
+    write (iu_wake, '(a)') '!         Z   Charge/Meter    CSR_Kick/m       I_CSR/m      S_Source' 
+    if (allocated(csr%kick1)) then
+      ! Note: csr%kick_factor is not used here since it includes the image charge factor of the last image.
+      ds_step = csr%step_factor * csr%actual_track_step
+      do j = 1, space_charge_com%n_bin
+        ele0 => branch%ele(csr%kick1(j)%ix_ele_source)
+        write (iu_wake, '(f14.10, 4es14.6)') csr%slice(j)%z_center, &
+                    csr%slice(j)%charge/csr%dz_slice, csr%slice(j)%kick_csr/ds_step, &
+                    csr%kick1(j)%I_csr/ds_step, ele0%s_start + csr%kick1(j)%s_chord_source
+      enddo
+    elseif (i_step == 0) then
+      write (iu_wake, '(a)') 'Note: CSR wake not calculated for element: ' // ele%name
+      write (iu_wake, '(a)') '      Check settings of ele%space_charge_method and ele%csr_method.'
+    endif
+    close (iu_wake)
+  endif
+
+enddo
+
+err = .false.
+
+end subroutine track1_bunch_csr
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Subroutine csr_track_step_calc (ele, n_step, ds_track_step, err_flag)
+!
+! Routine to calculate the number of steps and the step length used for tracking through an element
+! with CSR and/or space charge. The step length is such that the element length is an integer 
+! number of steps.
+!
+! Input:
+!   ele           -- ele_struct: Element to track through.
+!
+! Output:
+!   n_step        -- integer: Number of steps.
+!   ds_track_step -- real(rp): Step length along the reference orbit. 
+!   err_flag      -- logical: Set True if neither ele%value(csr_ds_step$) nor 
+!                      space_charge_com%ds_track_step is set. False otherwise.
+!-
+
+subroutine csr_track_step_calc (ele, n_step, ds_track_step, err_flag)
+
+implicit none
+
+type (ele_struct) ele
+real(rp) ds_track_step
+integer n_step
+logical err_flag
+
+character(*), parameter :: r_name = 'csr_track_step_calc'
+
+!
+
+err_flag = .true.
+n_step = 0
+
+ds_track_step = ele%value(csr_ds_step$)
+if (ds_track_step == 0) ds_track_step = space_charge_com%ds_track_step
+if (ds_track_step == 0) then
+  call out_io (s_fatal$, r_name, 'NEITHER SPACE_CHARGE_COM%DS_TRACK_STEP NOR CSR_TRACK_STEP FOR THIS ELEMENT ARE SET! ' // ele%name)
+  if (global_com%exit_on_error) call err_exit
+  return
+endif
+
+n_step = max (1, nint(ele%value(l$) / ds_track_step))
+ds_track_step = ele%value(l$) / n_step
+err_flag = .false.
+
+end subroutine csr_track_step_calc
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Subroutine csr_ele_geometry_calc (ele, centroid, csr, ix_ele0, ix_ele1, err_flag)
+!
+! Routine to calculate the beam centroid geometry (chord, splines, etc.) for a range of elements.
+! The geometry of element i uses the exit end and the shielding plate orientation of element i-1 so, if ix_ele0 > 0,
+! csr%eleinfo(ix_ele0-1) must have been calculated previously.
+!
+! Input:
+!   ele           -- ele_struct: The element being tracked through. Used to locate the lattice branch.
+!   centroid(0:)  -- coord_struct, Approximate beam centroid orbit for the lattice branch.
+!   csr           -- csr_struct: 
+!     %eleinfo(0:)     -- Must be allocated with an upper bound of at least ix_ele1.
+!   ix_ele0       -- integer: Index of first element to calculate the geometry for.
+!   ix_ele1       -- integer: Index of last element to calculate the geometry for.
+!
+! Output:
+!   csr           -- csr_struct: 
+!     %eleinfo(ix_ele0:ix_ele1)  -- Centroid geometry.
+!   err_flag      -- logical: Set True if there is an error. False otherwise.
+!-
+
+subroutine csr_ele_geometry_calc (ele, centroid, csr, ix_ele0, ix_ele1, err_flag)
+
+implicit none
+
+type (ele_struct), target :: ele
+type (coord_struct), target :: centroid(0:)
+type (csr_struct), target :: csr
+type (branch_struct), pointer :: branch
+type (ele_struct), pointer :: s_ele
+type (csr_ele_info_struct), pointer :: eleinfo
+type (floor_position_struct) floor
+
+real(rp) vec(6), theta0, theta1, pz, r_chord(3), v0(3), v1(3)
+integer ix_ele0, ix_ele1, i
+logical err_flag, parallel0, parallel1
+
+character(*), parameter :: r_name = 'csr_ele_geometry_calc'
+
+!
+
+err_flag = .false.
+branch => pointer_to_branch(ele)
+
+do i = ix_ele0, ix_ele1
   eleinfo => csr%eleinfo(i)
   eleinfo%ele => branch%ele(i)  ! Pointer to the P' element
   s_ele => eleinfo%ele
@@ -326,6 +545,7 @@ do i = 0, n
   if (parallel0 .neqv. parallel1) then
     call out_io (s_fatal$, r_name, 'VERY CONFUSED CSR CALCULATION! PLEASE SEEK HELP ' // ele%name)
     if (global_com%exit_on_error) call err_exit
+    err_flag = .true.
     return
   endif
   ! When the centroid takes a backstep, also rotate the chord frame by pi about its y-axis so that the frame s-axis points
@@ -355,142 +575,132 @@ do i = 0, n
   eleinfo%dL_s = dspline_len(0.0_rp, eleinfo%L_chord, eleinfo)
 enddo
 
-! The 1-dim CSR and slice space charge calculations assume that the centroid moves forward through
-! the element where the kick is applied. An element where the centroid takes a backstep (EG an off-center beam
-! in a patch with a pitch) is treated like a zero length element.
+end subroutine csr_ele_geometry_calc
 
-if (csr%eleinfo(ele%ix_ele)%L_chord < 0) then
-  call out_io (s_warn$, r_name, 'BEAM CENTROID TAKES A BACKSTEP THROUGH ELEMENT: ' // ele_full_name(ele), &
-                                'NO CSR OR SPACE CHARGE KICKS WILL BE APPLIED IN THIS ELEMENT.')
-  call track1_bunch_hom (bunch, ele)
-  err = .false.
-  return
-endif
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Subroutine csr_kick_ele_setup (ele, csr)
+!
+! Routine to set the element where the kicks are applied and to calculate the actual tracking step length.
+! The geometry of the element and of all elements before it must have been calculated. See csr_ele_geometry_calc.
+!
+! Input:
+!   ele           -- ele_struct: The element being tracked through.
+!   csr           -- csr_struct: 
+!     %ds_track_step   -- Step length along the reference orbit.
+!     %eleinfo(:)      -- Centroid geometry.
+!
+! Output:
+!   csr           -- csr_struct: 
+!     %ix_ele_kick        -- Index of ele.
+!     %actual_track_step  -- Step length along the centroid orbit.
+!     %eleinfo(:)%dL_sum, %L_cos_sum, %L_sin_sum, %dtheta_max  -- Sums over the elements up to ele. See below.
+!-
+
+subroutine csr_kick_ele_setup (ele, csr)
+
+implicit none
+
+type (ele_struct) ele
+type (csr_struct), target :: csr
+type (csr_ele_info_struct), pointer :: eleinfo, e_now, e_next
+
+real(rp) c(3)
+integer i
 
 !
 
-csr%species = bunch%particle(1)%species
 csr%ix_ele_kick = ele%ix_ele
+
+! With the source point in element i, ddz_calc_csr needs the sum over the elements between element i and this
+! element of the orbit length minus the projection of the chord onto the line L from source point to kick point:
+!   Sum: dL_s + L_chord * (1 - u.c)
+! where c is the unit vector along the chord and u is the unit vector along L. With the components (x, y, s) of c and u
+! taken in the chord frame of this element, this is
+!   Sum: dL_s + L_chord * (1 - c_s)  +  (1 - u_s) * Sum: L_chord * c_s  -  u_x * Sum: L_chord * c_x  -  u_y * Sum: L_chord * c_y
+! The sums do not depend on the source point. So they are calculated here, once for all source points,
+! and ddz_calc_csr does not need to loop over the elements in between each time it is called.
+! (1 - c_s) is evaluated without roundoff problems as (c_x^2 + c_y^2) / (1 + c_s).
+! As in ddz_calc_csr, the sign of c does not matter (a chord that points backwards is the same line) and match elements are skipped.
+
+eleinfo => csr%eleinfo(ele%ix_ele)
+eleinfo%dL_sum = 0;      eleinfo%L_cos_sum = 0
+eleinfo%L_sin_sum = 0;   eleinfo%dtheta_max = 0
+
+do i = ele%ix_ele - 1, 0, -1
+  e_now => csr%eleinfo(i)
+  e_next => csr%eleinfo(i+1)
+  e_now%dL_sum = e_next%dL_sum;        e_now%L_cos_sum = e_next%L_cos_sum
+  e_now%L_sin_sum = e_next%L_sin_sum;  e_now%dtheta_max = e_next%dtheta_max
+  if (i == ele%ix_ele - 1) cycle       ! e_next is the kicked element
+  if (e_next%ele%key == match$) cycle
+  c = matmul(e_next%w_chord(:,3), eleinfo%w_chord)
+  if (c(3) < 0) c = -c
+  e_now%dL_sum    = e_now%dL_sum + e_next%dL_s + e_next%L_chord * (c(1)**2 + c(2)**2) / (1 + c(3))
+  e_now%L_cos_sum = e_now%L_cos_sum + e_next%L_chord * c(3)
+  e_now%L_sin_sum = e_now%L_sin_sum + e_next%L_chord * c(1:2)
+  if (e_next%L_chord /= 0) e_now%dtheta_max = max(e_now%dtheta_max, atan2(norm2(c(1:2)), c(3)))
+enddo
+
 ! The kicks are per unit length along the centroid orbit. So the step length is scaled by the ratio of the
 ! centroid orbit length to the element length.
 
-eleinfo => csr%eleinfo(ele%ix_ele)
-L = eleinfo%L_chord + eleinfo%dL_s
-csr%actual_track_step = csr%ds_track_step * L / ele%value(l$)
+csr%actual_track_step = csr%ds_track_step * (eleinfo%L_chord + eleinfo%dL_s) / ele%value(l$)
 
-! The spline of the element tracked through is used for the kick weight and the kick point geometry.
-! Other elements are checked when used by the source point search. See s_source_calc.
+end subroutine csr_kick_ele_setup
 
-if (eleinfo%large_angle) then
-  call csr_large_angle_warn (eleinfo)
-  eleinfo%large_angle = .false.
-endif
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Subroutine csr_kick_point_calc (ele, s0_step, csr)
+!
+! Routine to calculate the energy at the kick point and the position of the kick point on the centroid orbit.
+!
+! Input:
+!   ele           -- ele_struct: The element being tracked through.
+!   s0_step       -- real(rp): S-position of the kick point relative to the upstream end of the element.
+!   csr           -- csr_struct: 
+!     %eleinfo(:)      -- Centroid geometry.
+!
+! Output:
+!   csr           -- csr_struct: 
+!     %gamma, %gamma2, %beta          -- Energy at the kick point.
+!     %s_kick, %s_chord_kick          -- Position of the kick point.
+!     %dL_s_kick, %floor_k            -- Position of the kick point.
+!     %dir_k                          -- Direction of centroid motion at the kick point.
+!-
 
-call save_a_bunch_step (ele, bunch, bunch_track, s_start)
+subroutine csr_kick_point_calc (ele, s0_step, csr)
 
-!----------------------------------------------------------------------------------------
-! Loop over the tracking steps
-! runt is the element that is tracked through at each step.
+implicit none
 
-do i_step = 0, n_step
+type (ele_struct), target :: ele
+type (csr_struct), target :: csr
+type (branch_struct), pointer :: branch
 
-  ! track through the runt
+real(rp) s0_step, f1, e_tot
 
-  if (i_step /= 0) then
-    call element_slice_iterator (ele, branch%param, i_step, n_step, runt, s_start, s_end)
-    call track1_bunch_hom (bunch, runt)
-  endif
+!
 
-  s0_step = i_step * csr%ds_track_step
-  if (present(s_start)) s0_step = s0_step + s_start
+branch => pointer_to_branch(ele)
 
-  ! Cannot do a realistic calculation if there are less particles than bins
+! Assume a linear energy gain in a cavity
 
-  n_live = count(bunch%particle%state == alive$)
-  if (n_live < space_charge_com%n_bin) then
-    call out_io (s_error$, r_name, 'NUMBER OF LIVE PARTICLES: \i0\ ', &
-                          'LESS THAN NUMBER OF BINS FOR CSR CALC.', &
-                          'AT ELEMENT: ' // trim(ele%name) // '  [# \i0\] ', &
-                          i_array = [n_live, ele%ix_ele ])
-    return
-  endif
+f1 = s0_step / ele%value(l$)
+e_tot = (1 - f1) * branch%ele(ele%ix_ele-1)%value(e_tot$) + f1 * ele%value(e_tot$)
+call convert_total_energy_to (e_tot, branch%param%particle, csr%gamma, beta = csr%beta)
+csr%gamma2 = csr%gamma**2
 
-  ! Assume a linear energy gain in a cavity
+csr%s_kick = s0_step
+csr%s_chord_kick = s_ref_to_s_chord (s0_step, csr%eleinfo(ele%ix_ele))
+csr%dL_s_kick = dspline_len(0.0_rp, csr%s_chord_kick, csr%eleinfo(ele%ix_ele))
+csr%floor_k%r = csr_centroid_r (csr%s_chord_kick, csr%eleinfo(ele%ix_ele))
+csr%dir_k = matmul(csr%eleinfo(ele%ix_ele)%w_chord, csr_centroid_dir(csr%s_chord_kick, csr%eleinfo(ele%ix_ele)))
 
-  f1 = s0_step / ele%value(l$)
-  e_tot = (1 - f1) * branch%ele(ele%ix_ele-1)%value(e_tot$) + f1 * ele%value(e_tot$)
-  call convert_total_energy_to (e_tot, branch%param%particle, csr%gamma, beta = csr%beta)
-  csr%gamma2 = csr%gamma**2
-
-  call csr_bin_particles (ele, bunch%particle, csr, err_flag); if (err_flag) return
-
-  csr%s_kick = s0_step
-  csr%s_chord_kick = s_ref_to_s_chord (s0_step, csr%eleinfo(ele%ix_ele))
-  csr%dL_s_kick = dspline_len(0.0_rp, csr%s_chord_kick, csr%eleinfo(ele%ix_ele))
-  csr%floor_k%r = csr_centroid_r (csr%s_chord_kick, csr%eleinfo(ele%ix_ele))
-  csr%dir_k = matmul(csr%eleinfo(ele%ix_ele)%w_chord, csr_centroid_dir(csr%s_chord_kick, csr%eleinfo(ele%ix_ele)))
-
-  ! ns = 0 is the unshielded kick.
-
-  csr%step_factor = 1
-  if (i_step == 0 .or. i_step == n_step) csr%step_factor = 0.5_rp
-
-  if (ele%space_charge_method == slice$ .or. ele%csr_method == one_dim$) then
-    do ns = 0, space_charge_com%n_shield_images
-      ! The factor of -1^ns accounts for the sign of the image currents
-      ! Take into account that at the endpoints we are only putting in a half kick.
-      ! The factor of two is due to there being image currents both above and below.
-
-      csr%kick_factor = (-1)**ns * csr%step_factor
-      if (ns /= 0) csr%kick_factor = 2 * csr%kick_factor
-
-      csr%y_source = ns * space_charge_com%beam_chamber_height
-
-      call csr_bin_kicks (ele, s0_step, csr, err_flag)
-      if (err_flag) return
-    enddo
-  endif
-
-  ! Give particles a kick
-
-  call csr_and_sc_apply_kicks (ele, csr, bunch%particle)
-
-  call save_a_bunch_step (ele, bunch, bunch_track, s0_step)
-
-  ! Record wake to file?
-
-  if (space_charge_com%diagnostic_output_file /= '') then
-    iu_wake = lunget()
-    open (iu_wake, file = space_charge_com%diagnostic_output_file, access = 'append')
-    if (i_step == 0) then
-      write (iu_wake, '(a)') '!------------------------------------------------------------'
-      write (iu_wake, '(a, i6, 2x, a)') '! ', ele%ix_ele, trim(ele%name)
-    endif
-    write (iu_wake, '(a)') '!#-----------------------------'
-    write (iu_wake, '(a, i4, f12.6)') '! Step index:', i_step
-    write (iu_wake, '(a, f12.6)') '! S-position:', s0_step
-    write (iu_wake, '(a)') '!         Z   Charge/Meter    CSR_Kick/m       I_CSR/m      S_Source' 
-    if (allocated(csr%kick1)) then
-      ! Note: csr%kick_factor is not used here since it includes the image charge factor of the last image.
-      ds_step = csr%step_factor * csr%actual_track_step
-      do j = 1, space_charge_com%n_bin
-        ele0 => branch%ele(csr%kick1(j)%ix_ele_source)
-        write (iu_wake, '(f14.10, 4es14.6)') csr%slice(j)%z_center, &
-                    csr%slice(j)%charge/csr%dz_slice, csr%slice(j)%kick_csr/ds_step, &
-                    csr%kick1(j)%I_csr/ds_step, ele0%s_start + csr%kick1(j)%s_chord_source
-      enddo
-    elseif (i_step == 0) then
-      write (iu_wake, '(a)') 'Note: CSR wake not calculated for element: ' // ele%name
-      write (iu_wake, '(a)') '      Check settings of ele%space_charge_method and ele%csr_method.'
-    endif
-    close (iu_wake)
-  endif
-
-enddo
-
-err = .false.
-
-end subroutine track1_bunch_csr
+end subroutine csr_kick_point_calc
 
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
@@ -530,7 +740,7 @@ type (coord_struct), pointer :: p
 type (csr_struct), target :: csr
 type (csr_bunch_slice_struct), pointer :: slice
 
-real(rp) z_center, z_min, z_max, dz_particle, dz, z_maxval, z_minval, c_tot, n_tot
+real(rp) z_min, dz_particle, z_maxval, z_minval, c_tot, n_tot
 real(rp) zp_center, zp0, zp1, zb0, zb1, charge, overlap_fraction, charge_tot, sig_x_ave, sig_y_ave, f
 integer i, j, n, ix0, ib, ib2, ib_center, n_bin_eff, n_bin, pbs
 
@@ -543,10 +753,7 @@ logical err_flag
 
 character(*), parameter :: r_name = 'csr_bin_particles'
 
-! Init bins...
-! The left edge of csr%slice(1) is at z_min
-! The right edge of csr%slice(n_bin) is at z_max
-! The first and last bins are empty.
+! Init bins. See csr_slice_grid_calc.
 
 err_flag = .false.
 
@@ -564,39 +771,11 @@ endif
 
 z_maxval = maxval(particle(:)%vec(5), mask = (particle(:)%state == alive$))
 z_minval = minval(particle(:)%vec(5), mask = (particle(:)%state == alive$))
-dz = z_maxval - z_minval
-csr%dz_slice = dz / n_bin_eff
-csr%dz_slice = 1.0000001 * csr%dz_slice     ! to prevent round off problems
-z_center = (z_maxval + z_minval) / 2
-z_min = z_center - space_charge_com%n_bin * csr%dz_slice / 2
-z_max = z_center + space_charge_com%n_bin * csr%dz_slice / 2
+call csr_slice_grid_calc (z_minval, z_maxval, csr, err_flag)
+if (err_flag) return
+
+z_min = csr%slice(1)%z0_edge
 dz_particle = space_charge_com%particle_bin_span * csr%dz_slice
-
-if (dz == 0) then
-  call out_io (s_fatal$, r_name, 'LONGITUDINAL WIDTH OF BEAM IS ZERO!')
-  if (global_com%exit_on_error) call err_exit
-  err_flag = .true.
-  return
-endif
-
-! allocate memeory for the bins
-
-if (allocated(csr%slice)) then
-  if (size(csr%slice, 1) < space_charge_com%n_bin) deallocate (csr%slice)
-endif
-
-if (.not. allocated(csr%slice)) &
-    allocate (csr%slice(space_charge_com%n_bin), csr%kick1(-space_charge_com%n_bin:space_charge_com%n_bin))
-
-csr%slice(:) = csr_bunch_slice_struct()  ! Zero everything
-
-! Fill in some z information
-
-do i = 1, space_charge_com%n_bin
-  csr%slice(i)%z0_edge  = z_min + (i - 1) * csr%dz_slice
-  csr%slice(i)%z_center = csr%slice(i)%z0_edge + csr%dz_slice / 2
-  csr%slice(i)%z1_edge  = csr%slice(i)%z0_edge + csr%dz_slice
-enddo
 
 ! Compute the particle distribution center in each bin
 
@@ -653,16 +832,9 @@ enddo
 deallocate(bin_n_particle, bin_charge, bin_x0, bin_y0)
 !$OMP end parallel
 
-do ib = 1, space_charge_com%n_bin
-  if (ib /= 1) csr%slice(ib)%edge_dcharge_density_dz = (csr%slice(ib)%charge - csr%slice(ib-1)%charge) / csr%dz_slice**2
-  if (ib == 1) then
-    csr%slice(ib)%dcharge_density_dz = (csr%slice(ib+1)%charge - csr%slice(ib)%charge) / csr%dz_slice**2
-  elseif (ib == space_charge_com%n_bin) then
-    csr%slice(ib)%dcharge_density_dz = (csr%slice(ib)%charge - csr%slice(ib-1)%charge) / csr%dz_slice**2
-  else
-    csr%slice(ib)%dcharge_density_dz = (csr%slice(ib+1)%charge - csr%slice(ib-1)%charge) / (2 * csr%dz_slice**2)
-  endif
+call csr_slice_density_calc (csr)
 
+do ib = 1, space_charge_com%n_bin
   if (csr%slice(ib)%charge == 0) cycle
   csr%slice(ib)%x0 = csr%slice(ib)%x0 / csr%slice(ib)%charge
   csr%slice(ib)%y0 = csr%slice(ib)%y0 / csr%slice(ib)%charge
@@ -674,6 +846,10 @@ csr%y0_bunch = sum(csr%slice%y0 * csr%slice%charge) / sum(csr%slice%charge)
 ! Compute the particle distribution sigmas in each bin.
 ! Abs(x-x0) is used instead of the usual formula involving (x-x0)^2 to lessen the effect
 ! of non-Gaussian tails.
+! The sigmas are only used with slice space charge.
+
+if (ele%space_charge_method /= slice$) return
+
 
 !$OMP parallel private(bin_sig_x, bin_sig_y, zp_center, zp0, zp1, ix0, j, ib, zb0, zb1, z1_over, z2_over, overlap, charge, p_charge, p_x, p_y)
 allocate(bin_sig_x(n_bin), bin_sig_y(n_bin))
@@ -765,6 +941,125 @@ enddo
 
 
 end subroutine csr_bin_particles
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Subroutine csr_slice_grid_calc (z_minval, z_maxval, csr, err_flag)
+!
+! Routine to set up the longitudinal bins. 
+! The left edge of csr%slice(1) is at the center of the bunch minus n_bin * csr%dz_slice / 2.
+! The first and last bins are empty.
+!
+! Input:
+!   z_minval    -- real(rp): Minimum z of the live particles.
+!   z_maxval    -- real(rp): Maximum z of the live particles.
+!
+! Other:
+!   space_charge_com     -- space_charge_common_struct: Space charge/CSR common block
+!     %n_bin                 -- Number of bins. Must be greater than 3 + %particle_bin_span.
+!     %particle_bin_span     -- Particle length / dz_slice. 
+!
+! Output:
+!   csr         -- csr_struct: The bin structure.
+!     %dz_slice     -- Bin longitudinal length
+!     %slice(1:)    -- Array of bins. Everything is zeroed except the positions %z0_edge, %z_center and %z1_edge.
+!   err_flag    -- logical: Set True if there is an error. False otherwise.
+!-
+
+subroutine csr_slice_grid_calc (z_minval, z_maxval, csr, err_flag)
+
+implicit none
+
+type (csr_struct), target :: csr
+
+real(rp) z_minval, z_maxval, z_center, z_min, dz
+integer i, n_bin_eff
+logical err_flag
+
+character(*), parameter :: r_name = 'csr_slice_grid_calc'
+
+!
+
+err_flag = .false.
+
+n_bin_eff = space_charge_com%n_bin - 2 - (space_charge_com%particle_bin_span + 1)
+
+dz = z_maxval - z_minval
+csr%dz_slice = dz / n_bin_eff
+csr%dz_slice = 1.0000001 * csr%dz_slice     ! to prevent round off problems
+z_center = (z_maxval + z_minval) / 2
+z_min = z_center - space_charge_com%n_bin * csr%dz_slice / 2
+
+if (dz == 0) then
+  call out_io (s_fatal$, r_name, 'LONGITUDINAL WIDTH OF BEAM IS ZERO!')
+  if (global_com%exit_on_error) call err_exit
+  err_flag = .true.
+  return
+endif
+
+! allocate memeory for the bins
+
+if (allocated(csr%slice)) then
+  if (size(csr%slice, 1) < space_charge_com%n_bin) deallocate (csr%slice, csr%kick1)
+endif
+
+if (.not. allocated(csr%slice)) &
+    allocate (csr%slice(space_charge_com%n_bin), csr%kick1(-space_charge_com%n_bin:space_charge_com%n_bin))
+
+csr%slice(:) = csr_bunch_slice_struct()  ! Zero everything
+
+! Fill in some z information
+
+do i = 1, space_charge_com%n_bin
+  csr%slice(i)%z0_edge  = z_min + (i - 1) * csr%dz_slice
+  csr%slice(i)%z_center = csr%slice(i)%z0_edge + csr%dz_slice / 2
+  csr%slice(i)%z1_edge  = csr%slice(i)%z0_edge + csr%dz_slice
+enddo
+
+end subroutine csr_slice_grid_calc
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Subroutine csr_slice_density_calc (csr)
+!
+! Routine to calculate the derivatives of the charge density of the bins.
+!
+! Input:
+!   csr         -- csr_struct: The bin structure.
+!     %slice(:)%charge   -- Charge in the bins.
+!
+! Output:
+!   csr         -- csr_struct: The bin structure.
+!     %slice(:)%dcharge_density_dz       -- Derivative at the bin centers.
+!     %slice(:)%edge_dcharge_density_dz  -- Derivative at the upstream bin edges.
+!-
+
+subroutine csr_slice_density_calc (csr)
+
+implicit none
+
+type (csr_struct), target :: csr
+integer ib
+
+!
+
+do ib = 1, space_charge_com%n_bin
+  if (ib /= 1) csr%slice(ib)%edge_dcharge_density_dz = (csr%slice(ib)%charge - csr%slice(ib-1)%charge) / csr%dz_slice**2
+
+  if (ib == 1) then
+    csr%slice(ib)%dcharge_density_dz = (csr%slice(ib+1)%charge - csr%slice(ib)%charge) / csr%dz_slice**2
+  elseif (ib == space_charge_com%n_bin) then
+    csr%slice(ib)%dcharge_density_dz = (csr%slice(ib)%charge - csr%slice(ib-1)%charge) / csr%dz_slice**2
+  else
+    csr%slice(ib)%dcharge_density_dz = (csr%slice(ib+1)%charge - csr%slice(ib-1)%charge) / (2 * csr%dz_slice**2)
+  endif
+enddo
+
+end subroutine csr_slice_density_calc
 
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
@@ -1178,7 +1473,7 @@ implicit none
 type (csr_ele_info_struct), pointer :: ce, es
 type (csr_kick1_struct), pointer :: k1
 real(rp), intent(in) :: s_chord_source
-real(rp) ddz_this, Lp_vec(3), L_hat(3), L_loc(3), Lp, n_plate(3), t_s(3)
+real(rp) ddz_this, Lp_vec(3), L_hat(3), L_loc(3), Lp, n_plate(3), t_s(3), u(3)
 real(rp) s0, s1, ds, dL, Ls
 
 integer status
@@ -1253,12 +1548,20 @@ else
   else
     dL = dspline_len(s0, es%L_chord, es, matmul(L_hat, es%w_chord))
     ! For whole elements and for the kick element part, the quadrature in dspline_len has been done beforehand.
-    do i = k1%ix_ele_source+1, csr_csr_ptr%ix_ele_kick-1
-      if (csr_csr_ptr%eleinfo(i)%ele%key == match$) cycle  ! Match elements are adjusted to give zero displacement.
-      dL = dL + dspline_len(0.0_rp, csr_csr_ptr%eleinfo(i)%L_chord, csr_csr_ptr%eleinfo(i), &
-                                  matmul(L_hat, csr_csr_ptr%eleinfo(i)%w_chord), csr_csr_ptr%eleinfo(i)%dL_s)
-    enddo
-    dL = dL + dspline_len(0.0_rp, s1, ce, matmul(L_hat, ce%w_chord), csr_csr_ptr%dL_s_kick)
+    ! The whole elements in between are added using the sums of csr_kick_ele_setup. This needs the angle between L and
+    ! each chord to be less than pi/2 with the same signs of the chord directions as in the sums. If not, add one by one.
+    u = matmul(L_hat, ce%w_chord)
+    if (u(3) < 0) u = -u
+    if (atan2(norm2(u(1:2)), u(3)) + es%dtheta_max < pi/2) then
+      dL = dL + es%dL_sum + es%L_cos_sum * (u(1)**2 + u(2)**2) / (1 + u(3)) - dot_product(u(1:2), es%L_sin_sum)
+    else
+      do i = k1%ix_ele_source+1, csr_csr_ptr%ix_ele_kick-1
+        if (csr_csr_ptr%eleinfo(i)%ele%key == match$) cycle  ! Match elements are adjusted to give zero displacement.
+        dL = dL + dspline_len(0.0_rp, csr_csr_ptr%eleinfo(i)%L_chord, csr_csr_ptr%eleinfo(i), &
+                                    matmul(L_hat, csr_csr_ptr%eleinfo(i)%w_chord), csr_csr_ptr%eleinfo(i)%dL_s)
+      enddo
+    endif
+    dL = dL + dspline_len(0.0_rp, s1, ce, u, csr_csr_ptr%dL_s_kick)
   endif
 
   call csr_angle_calc (L_hat, k1%dir_s, csr_csr_ptr%dir_k, k1%ang_sl2, k1%ang_sl_lk)
@@ -2097,37 +2400,19 @@ type (coord_struct), pointer :: p
 
 real(rp) :: dct_ave, factor, pz0, ef, dpz, pz_old
 integer :: i, n, n_interp
-real(rp), allocatable :: x_interp(:), y_interp(:), z_interp(:), E_batch(:,:)
+real(rp), allocatable :: x_interp(:), y_interp(:), z_interp(:), q_interp(:), E_batch(:,:)
 integer, allocatable :: interp_idx(:)
 
 !
-
-if (.not. allocated(csr%position)) allocate(csr%position(size(particle)))
-if (size(csr%position) < size(particle)) then
-  deallocate(csr%position)
-  allocate(csr%position(size(particle)))
-endif
 
 ! Do the calculation with respect to the average of (time - time_ref) so that adding a constant time offset
 ! will not affect the calculation.
 
 dct_ave = sum(particle%vec(5)/particle%beta, particle%state == alive$) / count(particle%state == alive$)
 
-n = 0
-do i = 1, size(particle)
-  p => particle(i)
-  if (p%state /= alive$) cycle
-  n = n + 1
-  csr%position(n)%r = [p%vec(1), p%vec(3), p%vec(5) - dct_ave * p%beta]
-  csr%position(n)%charge = p%charge
-enddo
+! Gather coordinates for alive particles. These are used for both the deposition and the field interpolation.
 
-call deposit_particles (csr%position(1:n)%r(1), csr%position(1:n)%r(2), csr%position(1:n)%r(3), csr%mesh3d, qa=csr%position(1:n)%charge, &
-  mesh_growth_factor=space_charge_com%mesh_growth_factor, mesh_shrink_factor=space_charge_com%mesh_shrink_factor)
-call space_charge_3d(csr%mesh3d)
-
-! Gather coordinates for alive particles
-allocate(x_interp(size(particle)), y_interp(size(particle)), z_interp(size(particle)))
+allocate(x_interp(size(particle)), y_interp(size(particle)), z_interp(size(particle)), q_interp(size(particle)))
 allocate(interp_idx(size(particle)), E_batch(3, size(particle)))
 n_interp = 0
 do i = 1, size(particle)
@@ -2136,8 +2421,13 @@ do i = 1, size(particle)
   x_interp(n_interp) = particle(i)%vec(1)
   y_interp(n_interp) = particle(i)%vec(3)
   z_interp(n_interp) = particle(i)%vec(5) - dct_ave * particle(i)%beta
+  q_interp(n_interp) = particle(i)%charge
   interp_idx(n_interp) = i
 enddo
+
+call deposit_particles (x_interp(1:n_interp), y_interp(1:n_interp), z_interp(1:n_interp), csr%mesh3d, qa=q_interp(1:n_interp), &
+  mesh_growth_factor=space_charge_com%mesh_growth_factor, mesh_shrink_factor=space_charge_com%mesh_shrink_factor)
+call space_charge_3d(csr%mesh3d)
 
 ! Batch interpolation and kick application
 if (n_interp > 0) then
@@ -2161,7 +2451,7 @@ if (n_interp > 0) then
   !$OMP END PARALLEL DO
 endif
 
-deallocate(x_interp, y_interp, z_interp, interp_idx, E_batch)
+deallocate(x_interp, y_interp, z_interp, q_interp, interp_idx, E_batch)
 
 end subroutine apply_fft_3d_kicks
 
@@ -2500,16 +2790,8 @@ csr%mesh3d%nhi = space_charge_com%csr3d_mesh_size
 particle => bunch%particle
 ! make sure that ele_len / track_step is an integer.
 
-csr%ds_track_step = ele%value(csr_ds_step$)
-if (csr%ds_track_step == 0) csr%ds_track_step = space_charge_com%ds_track_step
-if (csr%ds_track_step == 0) then
-  call out_io (s_fatal$, r_name, 'NEITHER SPACE_CHARGE_COM%DS_TRACK_STEP NOR CSR_TRACK_STEP FOR THIS ELEMENT ARE SET! ' // ele%name)
-  if (global_com%exit_on_error) call err_exit
-  return
-endif
-
-n_step = max (1, nint(ele%value(l$) / csr%ds_track_step))
-csr%ds_track_step = ele%value(l$) / n_step
+call csr_track_step_calc (ele, n_step, csr%ds_track_step, err_flag)
+if (err_flag) return
 csr%species = bunch%particle(1)%species
 
 if (.not. allocated(csr%position)) allocate(csr%position(size(particle)))
