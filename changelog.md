@@ -23,6 +23,10 @@ Types of entries:
   kicks at the boundaries between steps were counted twice. Elements without multipoles and kicks are not affected.
   Regression test `pytao/kicks/test_wiggler_steps.py`.
 
+- 2026-12-28 Fixed: `bmad_standard` tracking through a `multipole` element with `K0L` ignored `k0l_status` (#2349).
+  With `straight_reference` the particle was tracked as with `bends_reference`, so the dipole kick was missing. Also,
+  with `bends_reference` the change of `z` was not put into the time. Regression test `pytao/kicks/test_multipole_k0l.py`.
+
 - 2026-12-28 Fixed: The `tilt` of a `multipole` element was ignored if any of its `KnSL` was nonzero (#2348). This
   affected `bmad_standard` tracking, the floor geometry with `K0L`, and the MAD and Elegant lattice writers.
   Regression test `pytao/kicks/test_multipole_tilt.py`.
