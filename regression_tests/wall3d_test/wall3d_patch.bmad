@@ -1,0 +1,19 @@
+! Three identical patches with wall sections to either side of each one. 
+
+no_digested
+parameter[e_tot] = 1e9
+parameter[geometry] = open
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+s1: marker, wall = {section = {s = 0, v(1) = {0.04, 0.03}}}
+s2: marker, wall = {section = {s = 0, v(1) = {0.06, 0.05}}}
+d: drift, l = 0.2
+d0: drift, l = 0.5
+
+p1: patch, x_offset = 0.01, x_pitch = 0.1
+p2: p1
+p3: p1
+
+lat: line = (d0, s1, d, p1, d, s2, d0, s1, d, p2, d, s2, d0, s1, d, p3, d, s2, d0)
+use, lat

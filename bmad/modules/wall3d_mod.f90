@@ -1650,6 +1650,7 @@ do iw = 1, size(branch%wall3d)
       if (branch%ele(j)%key /= patch$) cycle
       ix_patch = j
       patch => branch%ele(j)
+      exit
     enddo
     if (.not. associated(patch)) exit
 

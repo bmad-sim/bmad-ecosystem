@@ -14,3 +14,15 @@
 "Section 13" ABS 0    7    36.000
 "Section 14" ABS 0    9    39.000
 "N_section" ABS 0  2
+"Patch-Section1" STR       0.500     "F"
+"Patch-Section2" STR       0.901     "T"
+"Patch-Section3" STR       1.401     "F"
+"Patch-Section4" STR       1.802     "T"
+"Patch-Section5" STR       2.302     "F"
+"Patch-Section6" STR       2.703     "T"
+"Patch-Before-P1" ABS 1E-10   -0.0175498141   -0.0025012985    0.9987539174   -0.0498433141
+"Patch-After-P1" ABS 1E-10   -0.0235658481    0.0013235420    0.9987462235   -0.0500422759
+"Patch-Before-P2" ABS 1E-10   -0.0175498141   -0.0025012985    0.9987539174   -0.0498433141
+"Patch-After-P2" ABS 1E-10   -0.0235658481    0.0013235420    0.9987462235   -0.0500422759
+"Patch-Before-P3" ABS 1E-10   -0.0175498141   -0.0025012985    0.9987539174   -0.0498433141
+"Patch-After-P3" ABS 1E-10   -0.0235658481    0.0013235420    0.9987462235   -0.0500422759
