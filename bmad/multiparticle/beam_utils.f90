@@ -72,7 +72,7 @@ wake_ele => pointer_to_wake_ele(ele, ds_wake)
 wake_here = .false.
 if (associated(wake_ele)) then
   if (bmad_com%sr_wakes_on .and. (size(wake_ele%wake%sr%long) /= 0 .or. size(wake_ele%wake%sr%trans) /= 0 .or. &
-                                  size(wake_ele%wake%sr%z_long%w) /= 0)) wake_here = .true.
+                                  size(wake_ele%wake%sr%z_long%w) /= 0 .or. wake_ele%wake%sr%z_taylor%dz /= 0)) wake_here = .true.
   if (bmad_com%lr_wakes_on .and. size(wake_ele%wake%lr%mode) /= 0) wake_here = .true.
   if (associated(track1_wake_hook_ptr) .and. (bmad_com%sr_wakes_on .or. bmad_com%lr_wakes_on)) wake_here = .true.
 endif
@@ -133,7 +133,7 @@ endif
 
 ! Wakefields
 ! The z-ordering of the particles (bunch%ix_z) is only needed by the mode wakes and possibly a wake hook.
-! The sr z_long wake does not need it. For large bunches the sort is most of the cost of the z_long wake.
+! The sr z_long and z_taylor wakes do not need it. For large bunches the sort is most of the cost of these wakes.
 
 if (associated(track1_wake_hook_ptr) .or. &
         (bmad_com%sr_wakes_on .and. (size(wake_ele%wake%sr%long) /= 0 .or. size(wake_ele%wake%sr%trans) /= 0)) .or. &
