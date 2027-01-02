@@ -10,6 +10,10 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-01 Fixed: With `space_charge_method = fft_3d`, the energy at the exit of an element was used for all of the space charge
+  kicks in the element. In an accelerating cavity the transverse kicks were too weak. The energy is now that of the bunch at
+  each kick. Issue #2383.
+
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.

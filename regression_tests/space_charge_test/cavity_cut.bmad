@@ -1,0 +1,8 @@
+! The cavity of cavity.bmad cut into five super slaves.
+
+call, file = cavity.bmad
+
+m1: marker, superimpose, ref = cav, offset = -0.3
+m2: marker, superimpose, ref = cav, offset = -0.1
+m3: marker, superimpose, ref = cav, offset = 0.1
+m4: marker, superimpose, ref = cav, offset = 0.3
