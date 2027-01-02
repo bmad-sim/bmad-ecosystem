@@ -7,6 +7,12 @@ beginning[alpha_b] = 0.29530240044
 parameter[particle] = electron
 parameter[absolute_time_tracking]=true
 
+! With a field map, round-off can affect the step sizes that are used and, with the default tolerances, this
+! changes pz at the 1e-7 level. So use tight tolerances so that the results do not depend upon the compiler.
+
+bmad_com[rel_tol_adaptive_tracking] = 1e-11
+bmad_com[abs_tol_adaptive_tracking] = 1e-13
+
 PARAMETER[geometry] = open
 PARAMETER[E_TOT] = 1.5E6
 

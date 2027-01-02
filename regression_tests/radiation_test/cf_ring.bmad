@@ -1,0 +1,15 @@
+! Ring with combined function bends, pole face angles, and coupling.
+! The emittances and damping partition numbers should be close to those from radiation_integrals.
+
+no_digested
+parameter[e_tot] = 3e9
+parameter[particle] = electron
+
+b: sbend, l = 1.0, angle = twopi/40, k1 = -0.34, e1 = 0.02, e2 = 0.05
+qf: quadrupole, l = 0.3, k1 = 1.2
+sq: quadrupole, l = 0.1, k1 = 0.15, tilt = pi/4
+d: drift, l = 0.5
+
+cell: line = (qf, d, b, d)
+ring: line = (7*cell, sq, 33*cell)
+use, ring
