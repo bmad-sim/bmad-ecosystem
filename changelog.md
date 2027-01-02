@@ -10,6 +10,8 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-02 Fixed: With `bmad_standard` tracking through an `lcavity`, the reference energy and the Twiss parameters at an element superimposed on the cavity depended upon where the element was with respect to the RF kicks. The RF steps are now laid out separately in each super slave. With this, the reference energy at a super slave boundary is independent of `n_rf_steps`. The number of steps in a cavity with superimposed elements can be larger than `n_rf_steps` (#2337).
+- 2027-01-02 Fixed: With `bmad_standard` tracking in the reverse direction through the super slaves of an `lcavity`, edge kicks could be missed (#2337).
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.

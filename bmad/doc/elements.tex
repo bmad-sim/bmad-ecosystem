@@ -3368,7 +3368,8 @@ The \vn{n_rf_steps} parameter sets the number of drifts used in the kick-drift-k
 a fixed step Runge-Kutta \vn{tracking_method}, the step size is determined by the setting of
 \vn{num_steps} or \vn{ds_step}. The reason why there are two different parameters to choose a step
 size is due to the fact that, in general, the number of drifts needed for an accurate result
-is much smaller than the number Runge-Kutta steps.
+is much smaller than the number Runge-Kutta steps. If there are elements superimposed on the cavity,
+the number of drifts can be larger than \vn{n_rf_steps} since each \vn{super_slave} has its own set of drifts.
 
 When short-range wakefields are being simulated, with \vn{bmad_com%sr_wakes_on = True}
 (\sref{s:bmad.ptc.com}), the \vn{e_loss} attribute can be used to modify the gradient in order to

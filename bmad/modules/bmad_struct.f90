@@ -1336,17 +1336,20 @@ type rf_stair_step_struct
 end type
 
 ! Element RF parameter struct.
-! rf_ele_struct%steps(0:N+1) is and array of steps from zero to N+1 where N = ele%value(n_rf_steps$).
+! rf_ele_struct%steps(0:N+1) is an array of steps from zero to N+1 where N = ele%value(n_rf_steps$) if there are no
+! super_slaves. N should always be calculated using N = ubound(rf%steps, 1) - 1 since it may be larger with super_slaves.
 ! A single step is a drift followed by an energy kick.
 ! The last (N+1)th step is a "phantom" with no kick.
 ! The active region where there is field has length = ele%value(n_cell$) * wavelength/2
 ! The "end kicks" are the kicks at the ends of the active region
 ! The end kicks are half of the interior kicks.
+! If there are super_slaves, the steps are laid out separately in each super_slave. At a boundary between super_slaves there
+! are two half kicks with a step of zero length in between. See lcavity_rf_step_setup for more details.
 ! Note: ele%rf is not allocated for slice and super slaves.
 
 type rf_ele_struct
   type (rf_stair_step_struct), allocatable :: steps(:)      ! Energy stair step array indexed from zero.
-  real(rp) :: ds_step = 0                                   ! length of a stair step.
+  real(rp) :: ds_step = 0                                   ! L_active / n_rf_steps. Maximum length of a stair step.
 end type
 
 ! Distribution of outgoing particles for a given thickness.

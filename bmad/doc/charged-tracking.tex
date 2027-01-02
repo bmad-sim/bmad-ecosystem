@@ -1180,6 +1180,16 @@ is:
 See \Eq{dergl} for a description of the parameters in the equation. Here $\kappa$ is 0.5 for the end
 kick points and is unity for interior kick points.
 
+If there are elements superimposed on the cavity (\sref{c:super}), the cavity is split into
+\vn{super_slave} elements and the sections are laid out separately in each \vn{super_slave}. The
+number of sections in a \vn{super_slave} is the smallest number such that no section is longer than
+$L/N_s$. The total number of sections can therefore be larger than $N_s$. As with the ends of the
+cavity, there is a half kick on each side of the boundary between two \vn{super_slaves}. With this, the
+reference energy at the boundary is independent of $N_s$, and the error in the Twiss parameters at the
+boundary scales as $1/N_s^2$ as it does at the ends of the cavity. The voltage of a kick and the
+pondermotive kick (see below) are proportional to the average of the lengths of the sections on either
+side of the kick point. For the cavities of a \vn{multipass_lord}, the sections are the same in all passes.
+
 The reference energy in each section is adjusted to match the energy of the reference particle
 (which has $\phi_t = 0$ by definition).  The reference RF phase $\phi_\REF(n)$ at a $n$\Th kick
 point is obtained from the reference RF phase $\phi_\REF(0)$ at the beginning of the element with a

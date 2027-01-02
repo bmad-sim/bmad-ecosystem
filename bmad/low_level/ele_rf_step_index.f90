@@ -3,11 +3,15 @@
 !
 ! Routine to return the step index in the ele%rf%steps(:) array at a particular s-position or referece energy.
 !
-! E_ref is used in the computation instead of s_rel since s_rel is ambiguous if
-! s_rel corresponds to a slice boundary.
+! There is an RF kick at the end of a step so, at a kick point, the step index is ambiguous if only s_rel is used.
+! E_ref is used to resolve this. If E_ref is not used:
+!   * A point at a super_slave boundary, where there are two kicks, is taken to be in the zero length step in between.
+!   * A point at the first kick is taken to be before the kick.
+!   * A point at any other kick is taken to be after the kick.
+! s_rel is generally calculated by subtracting two s-positions so a tolerance is used for the comparison.
 !
 ! Input:
-!   E_ref         -- real(rp): Reference energy of step. If negative, ignore and use s_rel.
+!   E_ref         -- real(rp): Reference energy of step. If negative, only use s_rel.
 !   s_rel         -- real(rp): S-position relative to the beginning of the element
 !   ele           -- real(rp): RF cavity.
 !
@@ -22,8 +26,8 @@ use bmad_routine_interface, dummy => ele_rf_step_index
 implicit none
 
 type (ele_struct) :: ele
-real(rp) E_ref, dE, dE_rel, s_rel, r_rel
-integer ix_step, n_step
+real(rp) E_ref, s_rel, s_tol, dE, dE_min
+integer ix_step, n_step, i, i0, i1
 character(*), parameter :: r_name = 'ele_rf_step_index'
 
 !
@@ -35,48 +39,60 @@ if (.not. associated(ele%rf)) then
   return
 endif
 
-n_step = ubound(ele%rf%steps, 1) - 1  ! Number of slices
-dE = ele%value(E_tot$) - ele%value(E_tot_start$)
+n_step = ubound(ele%rf%steps, 1) - 1  ! Step #(n_step) has the last kick.
 
-! dE == 0 case. Must use s_rel in this case.
+s_tol = min(bmad_com%significant_length, 0.1_rp * abs(ele%value(l$)))
+if (ele%rf%ds_step > 0) s_tol = min(s_tol, 0.1_rp * ele%rf%ds_step)
 
-if (dE == 0 .or. E_ref < 0) then
-  if (ele%rf%ds_step == 0) then   ! That is, L_active = 0
-    if (s_rel < ele%value(l$)) then
-      ix_step = 0
+! Find the step using s_rel.
+
+if (s_rel <= ele%rf%steps(0)%s + s_tol) then
+  ix_step = 0
+
+elseif (s_rel >= ele%rf%steps(n_step)%s - s_tol) then
+  ix_step = n_step + 1
+
+else
+  ! Binary search: The kick of step i0 is before s_rel and the kick of step i1 is after s_rel.
+  i0 = 0
+  i1 = n_step
+  do
+    if (i1 == i0 + 1) exit
+    i = (i0 + i1) / 2
+    if (s_rel >= ele%rf%steps(i)%s - s_tol) then
+      i0 = i
     else
-      ix_step = n_step + 1
+      i1 = i
     endif
-  else
-    r_rel = (s_rel - 0.5_rp * (ele%value(l$) - ele%value(l_active$))) / ele%rf%ds_step
-    if (r_rel <= 0) then
-      ix_step = 0
-    elseif (r_rel > n_step) then
-      ix_step = n_step + 1
-    else
-      ix_step = int(r_rel) + 1
-    endif
-  endif
+  enddo
 
-  return
+  ix_step = i1
+  ! At a super_slave boundary?
+  if (ele%rf%steps(i0)%s == ele%rf%steps(i0)%s0 .and. abs(s_rel - ele%rf%steps(i0)%s) <= s_tol) ix_step = i0
 endif
 
-! dE /= 0 case.
-! Remember: The zeroth and Nth steps have half the energy change as the steps in between.
+if (E_ref < 0) return
 
-ix_step = nint(2.0_rp * n_step * (E_ref - ele%value(E_tot_start$)) / dE)
-if (ix_step == 2*n_step) then
-  ix_step = n_step + 1
-elseif (ix_step > 0) then
-  ix_step = (ix_step + 1) / 2
+! Use the reference energy to choose between the steps on either side of a kick.
+! If L_active is zero, all of the kicks are at the same place and there is only before and after the kicks.
+
+i0 = ix_step
+
+if (ele%rf%ds_step == 0) then
+  if (abs(E_ref - ele%rf%steps(0)%E_tot0) < abs(E_ref - ele%rf%steps(n_step+1)%E_tot0)) ix_step = 0
+  if (abs(E_ref - ele%rf%steps(0)%E_tot0) > abs(E_ref - ele%rf%steps(n_step+1)%E_tot0)) ix_step = n_step + 1
+
+else
+  dE_min = abs(E_ref - ele%rf%steps(i0)%E_tot0)
+  do i = max(0, i0-1), min(n_step+1, i0+1)
+    dE = abs(E_ref - ele%rf%steps(i)%E_tot0)
+    if (dE >= dE_min) cycle
+    dE_min = dE
+    ix_step = i
+  enddo
 endif
 
 ! Sanity check
-
-if (ix_step < 0 .or. ix_step > n_step+1) then
-  call out_io(s_error$, r_name, 'RF STEP INDEX BOOKKEEPING FAILURE. PLEASE REPORT THIS!  FOR ELEMENT ' // ele_full_name(ele))
-  return
-endif
 
 if (abs(E_ref - ele%rf%steps(ix_step)%E_tot0) > 1.0e-10 * (ele%value(E_tot$) + ele%value(E_tot_start$))) then
   call out_io(s_error$, r_name, 'RF STEP ENERGY BOOKKEEPING FAILURE. PLEASE REPORT THIS!  FOR ELEMENT ' // ele_full_name(ele))

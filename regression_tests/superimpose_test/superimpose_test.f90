@@ -83,4 +83,92 @@ do i = 1, branch%n_ele_track
   write (1, '(a, i0, a, 99es16.8)') '"Lcav-', i, '" REL 1E-8', ele%s, ele%ref_time, ele%value(p0c$)
 enddo
 
+!--------------------------
+! Lcavity with superimposed elements and bmad_standard tracking.
+
+call bmad_parser ('lcavity_superimpose.bmad', lat)
+call lcavity_slave_test (4)
+call lcavity_slave_test (9)
+
+close (1)
+
+!--------------------------------------------------------------------------
+contains
+
+subroutine lcavity_slave_test (n_rf_steps)
+
+type (ele_struct), pointer :: lord, slave
+type (coord_struct) orb0, orb_lord, orb_slave
+real(rp) mat_lord(6,6), mat_slave(6,6), x, dE_ref, dE_max, d_vec(2), d_mat(2)
+integer n_rf_steps, ie, is, ix, idir
+character(40) name
+
+!
+
+do ie = lat%n_ele_track+1, lat%n_ele_max
+  lord => lat%ele(ie)
+  if (lord%key /= lcavity$ .or. lord%slave_status == multipass_slave$) cycle
+  lord%value(n_rf_steps$) = n_rf_steps
+  call set_flags_for_changed_attribute (lord, lord%value(n_rf_steps$))
+enddo
+
+call lattice_bookkeeper (lat)
+call lat_make_mat6 (lat, -1)
+call twiss_propagate_all (lat)
+
+do ie = 1, lat%n_ele_track
+  ele => lat%ele(ie)
+  if (ele%key /= marker$) cycle
+  write (1, '(3a, i0, a, f16.3, 2f16.8)') '"', trim(ele%name), '-N', n_rf_steps, '" REL 1E-7', ele%value(e_tot$), ele%a%beta, ele%a%alpha
+enddo
+
+do ie = lat%n_ele_track+1, lat%n_ele_max
+  lord => lat%ele(ie)
+  if (lord%key /= lcavity$ .or. lord%lord_status /= super_lord$) cycle
+  name = trim(lord%name) // '-N' // int_str(n_rf_steps)
+
+  ! The reference energy varies linearly in the active region.
+  ! In a multipass_slave the reference energy depends upon the phase slippage so the variation is not exactly linear.
+
+  dE_ref = lord%value(E_tot$) - lord%value(E_tot_start$)
+  dE_max = 0
+  do is = 1, lord%n_slave
+    slave => pointer_to_slave(lord, is)
+    x = (slave%s - lord%s_start - 0.5_rp * (lord%value(l$) - lord%value(l_active$))) / lord%value(l_active$)
+    x = min(1.0_rp, max(0.0_rp, x))
+    dE_max = max(dE_max, abs(slave%value(E_tot$) - lord%value(E_tot_start$) - x * dE_ref))
+  enddo
+
+  if (lord%slave_status /= multipass_slave$) write (1, '(3a, f16.4)') '"', trim(name), ':dE-Linear"   ABS 1E-3', dE_max
+
+  ! Tracking through the lord is the same as tracking through the slaves.
+
+  do idir = 1, -1, -2
+    ix = (3 - idir) / 2
+    call init_coord (orb0, [1e-3_rp, 2e-4_rp, -1e-3_rp, 1e-4_rp, 1e-3_rp, 1e-3_rp], lord, &
+                                                   merge(upstream_end$, downstream_end$, idir == 1), direction = idir)
+    orb_lord = orb0
+    call mat_make_unit (mat_lord)
+    call track1_bmad (orb_lord, lord, lat%param, mat6 = mat_lord, make_matrix = .true.)
+
+    orb_slave = orb0
+    call mat_make_unit (mat_slave)
+    do is = merge(1, lord%n_slave, idir == 1), merge(lord%n_slave, 1, idir == 1), idir
+      slave => pointer_to_slave(lord, is)
+      orb_slave%location = merge(upstream_end$, downstream_end$, idir == 1)
+      orb_slave%s = merge(slave%s_start, slave%s, idir == 1)
+      call track1_bmad (orb_slave, slave, lat%param, mat6 = mat_slave, make_matrix = .true.)
+    enddo
+
+    d_vec(ix) = maxval(abs(orb_slave%vec - orb_lord%vec))
+    d_mat(ix) = maxval(abs(mat_slave - mat_lord))
+  enddo
+
+  write (1, '(3a, i4)') '"', trim(name), ':N-Kicks"     ABS 0', ubound(lord%rf%steps, 1)
+  write (1, '(3a, 2f16.12)') '"', trim(name), ':Lord-Slave-Orbit"  ABS 1E-11', d_vec
+  write (1, '(3a, 2f16.12)') '"', trim(name), ':Lord-Slave-Mat"    ABS 1E-10', d_mat
+enddo
+
+end subroutine lcavity_slave_test
+
 end program
