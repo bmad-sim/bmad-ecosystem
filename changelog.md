@@ -10,6 +10,7 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-02 Fixed: Vacuum chamber walls with patches: Only the wall region around the last patch in a lattice branch was marked as having a patch. The geometry of the wall around all other patches was not calculated correctly (#2363).
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.

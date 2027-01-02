@@ -69,4 +69,27 @@ enddo
 
 write (1, '(a, i0)') '"N_section" ABS 0  ', size(lat%branch(2)%wall3d(1)%section) 
 
+! Three identical patches. All three must be marked and the wall radius must be the same around all three.
+
+call bmad_parser ('wall3d_patch.bmad', lat)
+wall => lat%branch(0)%wall3d(1)
+
+do i = 1, size(wall%section)
+  write (1, '(a, i0, a, f10.3, 5x, a)') '"Patch-Section', i, '" STR  ', wall%section(i)%s, &
+                                          '"' // logic_str(wall%section(i)%patch_in_region) // '"'
+enddo
+
+do i = 1, lat%n_ele_track
+  ele => lat%ele(i)
+  if (ele%key /= patch$) cycle
+  r0 = [0.01_rp, 0.0_rp, 0.02_rp, 0.0_rp, 0.15_rp, 1.0_rp]
+  d_radius = wall3d_d_radius(r0, lat%ele(i-1), 1, perp)
+  write (1, '(3a, 4f16.10)') '"Patch-Before-', trim(ele%name), '" ABS 1E-10', d_radius, perp
+  r0(5) = 0.05_rp
+  d_radius = wall3d_d_radius(r0, lat%ele(i+1), 1, perp)
+  write (1, '(3a, 4f16.10)') '"Patch-After-', trim(ele%name), '" ABS 1E-10', d_radius, perp
+enddo
+
+close (1)
+
 end program
