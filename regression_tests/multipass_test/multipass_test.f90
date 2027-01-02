@@ -9,8 +9,15 @@ type (lat_struct), target :: lat, lat2
 type (ele_struct), pointer :: ele, ele0, ele2, lord, ele3, ele4
 type (ele_pointer_struct), allocatable :: eles(:)
 type (rf_stair_step_struct), pointer :: step
+type (coord_struct) start_orb, end_orb
 
 integer ii, ie, is, n_loc
+
+logical err
+
+character(8) :: mis_ele(4) = [character(8):: 'B', 'Q', 'G', 'SM']
+character(16) :: mis_attrib(4) = [character(16):: 'Y_OFFSET', 'X_OFFSET', 'X_OFFSET', 'X_OFFSET_MULT']
+character(8) :: mis_track(4) = [character(8):: 'B', 'Q', 'QG', 'SM']
 
 !
 
@@ -113,6 +120,42 @@ write (1, '(a, 3f12.6)') '"P-6MI" ABS 0', ele%value(z_offset$), ele%value(x_pitc
 ele => lat%branch(1)%ele(7)
 write (1, '(a, 3f12.6)') '"P-7FR" ABS 0', ele%floor%r
 write (1, '(a, 3f12.6)') '"P-7FA" ABS 0', ele%floor%theta, ele%floor%phi, ele%floor%psi
+
+! Misalignments that are set after parsing. A multipass element must track the same as the
+! equivalent element that is not multipass. Also has_misalign of the slaves must follow the misalignment.
+
+call bmad_parser ('misalign.bmad', lat)
+
+do is = 1, 2
+  do ii = 1, size(mis_ele)
+    do ie = 1, 2
+      call lat_ele_locator (trim(mis_ele(ii)) // int_str(ie), lat, eles, n_loc)
+      call set_ele_real_attribute (eles(1)%ele, mis_attrib(ii), (2 - is) * 1e-3_rp, err)
+    enddo
+  enddo
+  call lattice_bookkeeper (lat)
+
+  do ii = 1, size(mis_track)
+    call lat_ele_locator (trim(mis_track(ii)) // '1', lat, eles, n_loc)
+    ele => eles(1)%ele
+    call lat_ele_locator (trim(mis_track(ii)) // '2', lat, eles, n_loc)
+    ele2 => pointer_to_slave(eles(1)%ele, 1)
+    ele3 => pointer_to_slave(eles(1)%ele, 2)
+
+    write (1, '(5a, 2l1, a)') '"Misalign-', trim(mis_track(ii)), '-', int_str(is), '-state" STR "', &
+                  ele2%bookkeeping_state%has_misalign, ele3%bookkeeping_state%has_misalign, '"'
+
+    if (mis_track(ii) == 'SM') cycle   ! x_offset_mult only shifts the multipoles and sm1 does not have any.
+
+    call init_coord (start_orb, lat%particle_start, ele, upstream_end$)
+    call track1 (start_orb, ele, lat%param, end_orb)
+    write (1, '(5a, 4es16.8)') '"Misalign-', trim(mis_track(ii)), '-', int_str(is), '-single" ABS 1E-12', end_orb%vec(1:4)
+
+    call init_coord (start_orb, lat%particle_start, ele3, upstream_end$)
+    call track1 (start_orb, ele3, lat%param, end_orb)
+    write (1, '(5a, 4es16.8)') '"Misalign-', trim(mis_track(ii)), '-', int_str(is), '-multi"  ABS 1E-12', end_orb%vec(1:4)
+  enddo
+enddo
 
 ! And close
 
