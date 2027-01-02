@@ -34,12 +34,13 @@ type (material_struct), pointer :: material
 
 real(rp), optional :: mat6(6,6)
 real(rp) xx0, sigma, rnd(2), I_excite, mass_material, dE_dx_tot, E0, E1, p2, elec_area_density
-real(rp) pc_old, pc_new, chi2_c, chi2_alpha, nu, f, ln_chi_alpha_sum, zza, zza_sum, norm_sum
+real(rp) pc_old, pc_new, beta_old, chi2_c, chi2_alpha, nu, f, ln_chi_alpha_sum, zza, zza_sum, norm_sum
 real(rp) atomic_mass, omega, arg, area_density
 
 integer i, j, ns, n_step, z_material, z_particle
 
 logical, optional :: make_matrix
+logical err
 
 character(*), parameter :: r_name = 'track_a_foil'
 
@@ -129,15 +130,27 @@ do ns = 1, n_step
 
   E0 = orbit%p0c * (1.0_rp + orbit%vec(6)) / orbit%beta
   E1 = E0 + dE_dx_tot / n_step
-  call convert_total_energy_to(E1, orbit%species, beta = orbit%beta, pc = pc_new)
+  beta_old = orbit%beta
+  call convert_total_energy_to(E1, orbit%species, beta = orbit%beta, pc = pc_new, err_flag = err, print_err = .false.)
+  if (err) then   ! Particle has been stopped by the foil.
+    orbit%state = lost_pz$
+    return
+  endif
+
   orbit%vec(2) = orbit%vec(2) * pc_new / pc_old   ! To keep the angle x' = constant
   orbit%vec(4) = orbit%vec(4) * pc_new / pc_old   ! To keep the angle y' = constant
+  orbit%vec(5) = orbit%vec(5) * orbit%beta / beta_old   ! Since the time t is constant
   orbit%vec(6) = (pc_new - orbit%p0c) / orbit%p0c
 enddo
 
-! Charge
+! Charge.
+! The momentum is held constant so beta will vary since the mass is dependent upon the charge state.
 
 orbit%species = set_species_charge(orbit%species, z_particle)
+
+beta_old = orbit%beta
+call convert_pc_to(orbit%p0c * (1.0_rp + orbit%vec(6)), orbit%species, beta = orbit%beta)
+orbit%vec(5) = orbit%vec(5) * orbit%beta / beta_old
 
 !
 

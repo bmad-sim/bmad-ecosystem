@@ -421,9 +421,9 @@ do ib = 0, ubound(lat%branch, 1)
             end select
 
             if (lord%value(p0c$) > 0) then
-              call convert_pc_to(lord%value(p0c$), branch%param%particle, lord%value(e_tot$))
+              call convert_pc_to(lord%value(p0c$), lord%ref_species, lord%value(e_tot$))
             elseif (lord%value(e_tot$) > 0) then
-              call convert_total_energy_to(lord%value(e_tot$), branch%param%particle, pc = lord%value(p0c$))
+              call convert_total_energy_to(lord%value(e_tot$), lord%ref_species, pc = lord%value(p0c$))
             else
               ! Marker element, for example, may not set either p0c or e_tot.
               cycle
@@ -636,11 +636,11 @@ case (lcavity$, nonconst_ref_energy$)
   else
     phi = twopi * (lord%value(phi0$) + lord%value(phi0_multipass$))
     e_tot = ele%value(e_tot_start$) + lord%value(voltage$) * cos(phi) * this_voltage_fraction(ele, lord)
-    call convert_total_energy_to (e_tot, param%particle, pc = ele%value(p0c$), err_flag = err_flag, print_err = .false.)
+    call convert_total_energy_to (e_tot, ele%ref_species, pc = ele%value(p0c$), err_flag = err_flag, print_err = .false.)
     if (err_flag) then
       call out_io (s_error$, r_name, 'REFERENCE ENERGY BELOW REST MASS AT EXIT END OF LCAVITY: ' // ele_full_name(ele))
       ! Unstable_factor is formulated to be usable for optimization when the lattice is not stable.
-      param%unstable_factor = ele%ix_ele - e_tot / mass_of(param%particle)
+      param%unstable_factor = ele%ix_ele - e_tot / mass_of(ele%ref_species)
       return
     endif
     ele%value(e_tot$) = e_tot
@@ -683,7 +683,7 @@ case (lcavity$, nonconst_ref_energy$)
 
 case (custom$, hybrid$)
   ele%value(E_tot$) = E_tot_start + ele%value(delta_e_ref$)   ! Delta_ref_time is an independent attrib here.
-  call convert_total_energy_to (ele%value(E_tot$), param%particle, pc = ele%value(p0c$), err_flag = err_flag)
+  call convert_total_energy_to (ele%value(E_tot$), ele%ref_species, pc = ele%value(p0c$), err_flag = err_flag)
   if (err_flag) goto 9000
 
   ele%ref_time = ref_time_start + ele%value(delta_ref_time$)
@@ -691,7 +691,7 @@ case (custom$, hybrid$)
 
 case (taylor$)
   ele%value(E_tot$) = E_tot_start + ele%value(delta_e_ref$)
-  call convert_total_energy_to (ele%value(E_tot$), param%particle, pc = ele%value(p0c$), err_flag = err_flag)
+  call convert_total_energy_to (ele%value(E_tot$), ele%ref_species, pc = ele%value(p0c$), err_flag = err_flag)
   if (err_flag) goto 9000
 
   ! Delta_ref_time is an independent attrib if L = 0.
@@ -738,16 +738,16 @@ case (patch$)
     else
       ele%value(E_tot$) = e_tot_start - ele%value(e_tot_offset$)
     endif
-    call convert_total_energy_to (ele%value(E_tot$), param%particle, pc = ele%value(p0c$), err_flag = err_flag)
+    call convert_total_energy_to (ele%value(E_tot$), ele%ref_species, pc = ele%value(p0c$), err_flag = err_flag)
     if (err_flag) goto 9000
 
   elseif (ele%value(E_tot_set$) /= 0) then
     ele%value(E_tot$) = ele%value(E_tot_set$)
-    call convert_total_energy_to (ele%value(E_tot_set$), param%particle, pc = ele%value(p0c$))
+    call convert_total_energy_to (ele%value(E_tot_set$), ele%ref_species, pc = ele%value(p0c$))
 
   elseif (ele%value(p0c_set$) /= 0) then
     ele%value(p0c$) = ele%value(p0c_set$)
-    call convert_pc_to (ele%value(p0c$), param%particle, E_tot = ele%value(E_tot$))
+    call convert_pc_to (ele%value(p0c$), ele%ref_species, E_tot = ele%value(E_tot$))
 
   else
     ele%value(E_tot$) = E_tot_start
@@ -776,6 +776,10 @@ case default
   changed = significant_difference(ele%value(p0c$), p0c_start, rel_tol = small_rel_change$)
   ele%value(E_tot$) = E_tot_start  
   ele%value(p0c$) = p0c_start
+  ! A foil can change the charge state and hence the mass. The reference momentum is held constant so E_tot must vary.
+  if (ele%key == foil$ .and. ele%ref_species /= ele0%ref_species) then
+    call convert_pc_to (ele%value(p0c$), ele%ref_species, E_tot = ele%value(E_tot$))
+  endif
   ! Need to call attribute_bookkeeper since num_steps is not set until the energy is set.
   if (changed) call attribute_bookkeeper(ele, .true.) 
   

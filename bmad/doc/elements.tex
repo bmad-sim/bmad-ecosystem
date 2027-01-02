@@ -2453,6 +2453,11 @@ Particles going through the \vn{foil} are stripped to have a final charge given 
 \vn{final_charge}.  The default is to fully strip the particle except if the particle has no
 electrons to strip, there will be no change in charge state.
 
+The mass of an ion varies with the charge state. When the charge state changes, the momentum is held
+constant and the velocity is calculated using the new mass. This is true for the tracked particles and for
+the reference particle. Thus the reference momentum \vn{p0c} is not changed by a \vn{foil} but the
+reference energy \vn{e_tot} will change if the charge state changes.
+
 The foil has a rectangular shape and particles will only be considered to have hit the foil if:
 \begin{example}
   x1_edge < x_particle < x2_edge  and

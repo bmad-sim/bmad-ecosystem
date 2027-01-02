@@ -397,8 +397,9 @@ multipass elements (\sref{c:multipass}), \vn{e_tot} and \vn{p0c} are dependent a
 except for multipass elements, any setting of \vn{e_tot} and \vn{p0c} in the lattice input file is
 an error. The value of \vn{e_tot} and \vn{p0c} for an element is calculated by \bmad to be the same
 as the previous element except for \vn{e_gun}, \vn{lcavity}, \vn{converter}, and \vn{patch}
-elements. To set the \vn{e_tot} or \vn{p0c} at the start of the lattice use the \vn{beginning} or
-\vn{parameter} statements.  See~\sref{s:param}. Since the reference energy changes from the start to
+elements. Also \vn{e_tot}, but not \vn{p0c}, will change at a \vn{foil} element that changes the
+charge state, and hence the mass, of the reference particle. To set the \vn{e_tot} or \vn{p0c} at the
+start of the lattice use the \vn{beginning} or \vn{parameter} statements.  See~\sref{s:param}. Since the reference energy changes from the start to
 the end of an \vn{lcavity}, \vn{converter} or \vn{em_field} element, these elements have the
 dependent attributes
 \index{em_field}\index{lcavity}
