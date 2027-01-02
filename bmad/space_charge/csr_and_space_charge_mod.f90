@@ -183,7 +183,7 @@ type (csr_ele_info_struct), pointer :: eleinfo
 type (coord_struct), target :: centroid(0:)
 
 real(rp), optional :: s_start, s_end
-real(rp) s0_step, ds_step, pc_ave
+real(rp) s0_step, ds_step
 
 integer i, j, n, ie, ns, nb, n_step, n_live, i_step
 integer :: iu_wake
@@ -316,13 +316,6 @@ do i_step = 0, n_step
   ! The energy at the kick point and the position of the kick point on the centroid orbit.
 
   call csr_kick_point_calc (ele, s0_step, csr)
-
-  ! The mesh calculation is done in the rest frame of the bunch at the kick point.
-
-  if (ele%space_charge_method == fft_3d$) then
-    pc_ave = sum((1 + bunch%particle%vec(6)) * bunch%particle%p0c, bunch%particle%state == alive$) / n_live
-    call convert_pc_to (pc_ave, csr%species, gamma = csr%mesh3d%gamma)
-  endif
 
   ! ns = 0 is the unshielded kick.
 
@@ -2660,7 +2653,7 @@ type (csr_struct), target :: csr
 type (coord_struct), target :: particle(:)
 type (coord_struct), pointer :: p
 
-real(rp) :: dct_ave, factor, pz0, ef, dpz, pz_old
+real(rp) :: dct_ave, factor, pz0, ef, dpz, pz_old, pc_sum
 integer :: i, n, n_interp
 real(rp), allocatable :: x_interp(:), y_interp(:), z_interp(:), q_interp(:), E_batch(:,:)
 integer, allocatable :: interp_idx(:)
@@ -2677,6 +2670,7 @@ dct_ave = sum(particle%vec(5)/particle%beta, particle%state == alive$) / count(p
 allocate(x_interp(size(particle)), y_interp(size(particle)), z_interp(size(particle)), q_interp(size(particle)))
 allocate(interp_idx(size(particle)), E_batch(3, size(particle)))
 n_interp = 0
+pc_sum = 0
 do i = 1, size(particle)
   if (particle(i)%state /= alive$) cycle
   n_interp = n_interp + 1
@@ -2685,7 +2679,12 @@ do i = 1, size(particle)
   z_interp(n_interp) = particle(i)%vec(5) - dct_ave * particle(i)%beta
   q_interp(n_interp) = particle(i)%charge
   interp_idx(n_interp) = i
+  pc_sum = pc_sum + (1 + particle(i)%vec(6)) * particle(i)%p0c
 enddo
+
+! The mesh calculation is done in the rest frame of the bunch. Use the present energy: In a cavity it changes from kick to kick.
+
+csr%mesh3d%gamma = sc_mesh_gamma (pc_sum / n_interp, csr%species)
 
 call deposit_particles (x_interp(1:n_interp), y_interp(1:n_interp), z_interp(1:n_interp), csr%mesh3d, qa=q_interp(1:n_interp), &
   mesh_growth_factor=space_charge_com%mesh_growth_factor, mesh_shrink_factor=space_charge_com%mesh_shrink_factor)
@@ -2716,6 +2715,39 @@ endif
 deallocate(x_interp, y_interp, z_interp, q_interp, interp_idx, E_batch)
 
 end subroutine apply_fft_3d_kicks
+
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!----------------------------------------------------------------------------
+!+
+! Function sc_mesh_gamma (pc, species) result (gamma)
+!
+! Routine to return the gamma for the 3D mesh space charge calculation.
+!
+! The gamma is rounded to a relative precision of 2^-21 (5e-7). The Green function, which is kept from one kick to the
+! next, can then be used again when the energy has only changed a little, as in a drift.
+!
+! Input:
+!   pc            -- real(rp): Mean momentum of the bunch.
+!   species       -- integer: Particle species.
+!
+! Output:
+!   gamma         -- real(rp): Relativistic gamma factor.
+!-
+
+function sc_mesh_gamma (pc, species) result (gamma)
+
+implicit none
+
+real(rp) pc, gamma
+integer species
+
+!
+
+call convert_pc_to (pc, species, gamma = gamma)
+gamma = scale(anint(scale(fraction(gamma), 21)), exponent(gamma) - 21)
+
+end function sc_mesh_gamma
 
 !----------------------------------------------------------------------------
 !----------------------------------------------------------------------------
