@@ -127,7 +127,7 @@ type (coord_struct) :: orb_here
 type (sr3d_coord_struct) :: photon
 type (twiss_struct), pointer :: t
 
-real(rp) emit_a, emit_b, sig_pz, gx, gy, g_tot, gamma, v2, ep, r(3), vec(4), v_mat(4,4)
+real(rp) emit_a, emit_b, sig_pz, gx, gy, g_tot, gamma, v2, ep, r(3), pz, vec(4), v_mat(4,4)
 real(rp) e_init_min, e_init_max, vert_angle_min, vert_angle_max, n_photon_eff
 
 integer photon_direction
@@ -139,25 +139,31 @@ call convert_total_energy_to (ele_here%value(E_tot$), ele_here%branch%param%part
 call bend_photon_init (gx, gy, gamma, photon%orb, e_init_min, e_init_max, -1.0_rp, vert_angle_min, vert_angle_max, vert_angle_symmetric, ep)
 n_photon_eff = 1 / ep
 
-! Offset due to finite beam size
+! Offset due to finite beam size.
+! The energy deviation pz is that of the particle so it is the same for both modes.
 
 call ran_gauss(r)
+pz = sig_pz * r(3)
 t => ele_here%a
-vec(1:2) = (/ sqrt(t%beta*emit_a) * r(1)                    + t%eta  * sig_pz * r(3), &
-              sqrt(emit_a/t%beta) * (r(2) + t%alpha * r(1)) + t%etap * sig_pz * r(3) /)
+vec(1:2) = (/ sqrt(t%beta*emit_a) * r(1)                    + t%eta  * pz, &
+              sqrt(emit_a/t%beta) * (r(2) - t%alpha * r(1)) + t%etap * pz /)
 
-call ran_gauss(r)
+call ran_gauss(r(1:2))
 t => ele_here%b
-vec(3:4) = (/ sqrt(t%beta*emit_b) * r(1)                    + t%eta  * sig_pz * r(3), &
-              sqrt(emit_b/t%beta) * (r(2) + t%alpha * r(1)) + t%etap * sig_pz * r(3) /)
+vec(3:4) = (/ sqrt(t%beta*emit_b) * r(1)                    + t%eta  * pz, &
+              sqrt(emit_b/t%beta) * (r(2) - t%alpha * r(1)) + t%etap * pz /)
 
 call make_v_mats (ele_here, v_mat)
 
-photon%orb%vec(1:4) = photon%orb%vec(1:4) + matmul(v_mat, vec)
+! Add in the offset due to non-zero orbit.
 
-! Offset due to non-zero orbit.
+vec = matmul(v_mat, vec) + orb_here%vec(1:4)
 
-photon%orb%vec(1:4) = photon%orb%vec(1:4) + orb_here%vec(1:4)
+! With photon_direction = -1, photon%orb%vec(6) is negative. The transverse velocity due to the particle motion must then
+! also be reversed to have the photon direction parallel to the particle trajectory.
+
+vec(2:4:2) = photon_direction * vec(2:4:2)
+photon%orb%vec(1:4) = photon%orb%vec(1:4) + vec
 
 ! Longitudinal position
 

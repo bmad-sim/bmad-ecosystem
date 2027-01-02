@@ -18,9 +18,13 @@ type (walls_struct), target :: walls
 type (wall_struct), pointer :: wall
 type (photon_reflect_surface_struct) surface
 type (diffuse_param_struct) d_param
+type (ele_struct) ele0
+type (coord_struct) orb0
+type (sr3d_coord_struct) start
 
-real(rp) vel, graze_angle_in, energy, theta_out, phi_out
-integer i, ios, num_ignored, n_photon
+real(rp) vel, graze_angle_in, energy, theta_out, phi_out, n_eff, x, y, xp, yp, ave(8)
+integer i, ios, num_ignored, n_photon, dir
+integer, parameter :: n_emit = 10000
 
 logical is_inside, err, absorbed
 
@@ -140,8 +144,67 @@ call sr3d_track_photon (photon, lat, wall_hit, err, .true.)
 write (1, '(a, 3f20.16)') '"Branch-Photon"    ABS   1.0E-14', wall_hit(1)%before_reflect%vec(2:6:2)
 write (1, '(a, i0)')      '"Ix_Branch"        ABS   0      ', photon%now%ix_branch
 
+! Photon emission test. Moments of the starting coordinates of the photons.
+! Expected without statistical fluctuations. Here x' = dx/ds, and y' = dy/ds and both photon directions are the same:
+!   Beam: <x^2> = beta_a * emit_a = 2e-8, <x x'> = -alpha_a * emit_a = -1.5e-8, 
+!         <y^2> = beta_b * emit_b = 1e-8, <y y'> = -alpha_b * emit_b = 0.5e-8
+!   Orbit: <x'> = 1e-3, <y'> = -2e-3
+!   Energy spread: <x^2> = <y^2> = <x y> = (eta * sig_pz)^2 = 1e-6
+! The minimum photon energy is needed since very low energy photons can have a very large vertical angle.
+
+ele0 = lat%ele(1)
+ele0%value(e_tot$) = 5e9_rp
+ele0%a%beta = 2;  ele0%a%alpha =  1.5_rp;  ele0%a%eta = 1;  ele0%a%etap = 0
+ele0%b%beta = 5;  ele0%b%alpha = -2.5_rp;  ele0%b%eta = 1;  ele0%b%etap = 0
+ele0%c_mat = 0
+ele0%gamma_c = 1
+
+do dir = 1, -1, -2
+  call init_coord (orb0, lat%particle_start, ele0, downstream_end$)
+  orb0%vec = 0
+
+  call ran_seed_put (1234)
+  ave = 0
+  do i = 1, n_emit
+    call sr3d_emit_photon (ele0, orb0, 0.1_rp, 0.0_rp, 1e-8_rp, 2e-9_rp, 0.0_rp, dir, 1e4_rp, -1.0_rp, -2.0_rp, 2.0_rp, .false., start, n_eff)
+    call add_to_ave(start%orb)
+  enddo
+  write (1, '(a, i0, a, 4es18.10)') '"Emit-Beam:', dir, '" REL 1e-8', ave(3:6) / n_emit
+
+  orb0%vec(2) = 1e-3_rp;  orb0%vec(4) = -2e-3_rp
+  ave = 0
+  do i = 1, n_emit
+    call sr3d_emit_photon (ele0, orb0, 0.1_rp, 0.0_rp, 0.0_rp, 0.0_rp, 0.0_rp, dir, 1e4_rp, -1.0_rp, -2.0_rp, 2.0_rp, .false., start, n_eff)
+    call add_to_ave(start%orb)
+  enddo
+  write (1, '(a, i0, a, 4es18.10)') '"Emit-Orbit:', dir, '" REL 1e-8', ave(1:2) / n_emit
+
+  orb0%vec = 0
+  ave = 0
+  do i = 1, n_emit
+    call sr3d_emit_photon (ele0, orb0, 0.1_rp, 0.0_rp, 0.0_rp, 0.0_rp, 1e-3_rp, dir, 1e4_rp, -1.0_rp, -2.0_rp, 2.0_rp, .false., start, n_eff)
+    call add_to_ave(start%orb)
+  enddo
+  write (1, '(a, i0, a, 4es18.10)') '"Emit-Pz:', dir, '" REL 1e-8', ave([3, 5, 7]) / n_emit
+enddo
+
 !
 
 close (1)
+
+!--------------------------------------------------------------------
+contains
+
+subroutine add_to_ave (orb)
+
+type (coord_struct) orb
+
+!
+
+x = orb%vec(1);  xp = orb%vec(2) / orb%vec(6)
+y = orb%vec(3);  yp = orb%vec(4) / orb%vec(6)
+ave(1:7) = ave(1:7) + [xp, yp, x*x, x*xp, y*y, y*yp, x*y]
+
+end subroutine add_to_ave
 
 end program

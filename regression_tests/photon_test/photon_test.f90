@@ -17,7 +17,7 @@ type (vst) :: start(6) = [vst([0.0_rp, 0.0_rp]), vst([0.2_rp, 0.1_rp]), vst([0.4
                           vst([0.0_rp, 0.3_rp]), vst([0.0_rp, 0.5_rp]), vst([0.2_rp, 0.5_rp])]
 type (photon_reflect_table_struct), pointer :: rt
 
-real(rp) E_rel, prob, vec(6)
+real(rp) E_rel, prob, vec(6), r_vert(12), vert_angle(12)
 integer i, ix_pt, iy_pt, ix_sec
 
 !
@@ -111,6 +111,15 @@ do i = 0, 5
   E_rel = bend_photon_e_rel_init(i / 5.0_rp)
   write (1, '(a, i0, a, f16.10)') '"E_rel_', i, '" ABS 0', E_rel 
 enddo
+
+! Vertical angle vs integrated probability. The angle must increase smoothly and must be zero at a probability of 0.5.
+
+r_vert = [0.01_rp, 0.4_rp, 0.44_rp, 0.4501_rp, 0.48_rp, 0.499_rp, 0.501_rp, 0.52_rp, 0.5499_rp, 0.56_rp, 0.6_rp, 0.99_rp]
+do i = 1, size(r_vert)
+  vert_angle(i) = 1d4 * bend_photon_vert_angle_init(1.0_rp, 1d4, r_vert(i))
+enddo
+write (1, '(a, 6f14.8)') '"Vert_angle1"  ABS 1E-6', vert_angle(1:6)
+write (1, '(a, 6f14.8)') '"Vert_angle2"  ABS 1E-6', vert_angle(7:12)
 
 call ran_engine ('quasi')
 call bend_photon_init (0.10_rp, 0.02_rp, 1d4, orbit, 1.0d3, 1.1d3)
