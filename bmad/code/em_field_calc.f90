@@ -407,7 +407,8 @@ case (bmad_standard$)
 
     s_active_offset = (ele%value(l$) - ele%value(l_active$)) / 2  ! Relative to entrance end of the cavity
     s_eff = s_body - s_active_offset
-    if (s_eff < 0 .or. s_eff > ele%value(l_active$)) then
+    ! Note: With l_active = 0 there is no active region and the field is zero everywhere.
+    if (s_eff < 0 .or. s_eff > ele%value(l_active$) .or. ele%value(l_active$) == 0) then
       dfield_computed = .true.
       goto 8000  ! Zero field outside
     endif

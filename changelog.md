@@ -10,6 +10,11 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-02 Fixed: Bmad hung when parsing a lattice that had an `lcavity` or `rfcavity` with zero active length (`l_active`)
+  and with `tracking_method` set to `time_runge_kutta`, or to any Runge-Kutta method or `symp_lie_ptc` with a non-zero
+  voltage. The field at the center of the cavity was NaN. The field is now zero. `l_active` is zero if `n_cell = 0` or if
+  the length of the cavity is less than half the RF wavelength.
+
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.

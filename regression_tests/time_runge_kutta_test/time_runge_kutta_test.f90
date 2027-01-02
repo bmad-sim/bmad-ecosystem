@@ -2,6 +2,10 @@
 ! Program time_runge_kutta_test
 !
 ! This program is part of the Bmad regression testing suite.
+!
+! Tests:
+!   1) Compare time_runge_kutta tracking with runge_kutta tracking.
+!   2) Tracking and autoscaling of RF cavities with zero active length.
 !-
 
 program time_runge_kutta_test
@@ -16,7 +20,11 @@ type (ele_struct), pointer :: ele
 type (coord_struct) start_orb, end_orb1, end_orb2, end_orb3, end_orb4, orb
 type (track_struct) :: track
 type (em_field_struct) :: field
-integer :: i
+real(rp) dt_drift
+integer :: i, j
+integer, parameter :: method(2) = [time_runge_kutta$, runge_kutta$]
+logical field_ok, err
+character(60) name
 
 namelist / params / start_orb 
 
@@ -59,6 +67,40 @@ write (1, '(a, es20.10)') '"runge_kutta:vec(6)" ABS  1E-10', end_orb2%vec(6)
 write (1, '(a, es20.10)') '"runge_kutta:s"      ABS  1E-10', end_orb2%s
 write (1, '(a, es20.10)') '"runge_kutta:t"      ABS  1E-10', end_orb2%t
 
+! RF cavities with zero active length. The field must be zero everywhere including at the center.
+! If the field is NaN, tracking and autoscaling can hang so, in this case, do not track.
+
+write (1, *)
+call bmad_parser ('zero_active.bmad', lat)
+
+ele => lat%ele(3)   ! Drift
+call init_coord (start_orb, [1e-3_rp, 2e-3_rp, -1e-3_rp, 1e-3_rp, 1e-2_rp, 3e-3_rp], ele, upstream_end$)
+call track1 (start_orb, ele, lat%param, end_orb1)
+dt_drift = end_orb1%t - start_orb%t
+
+do i = 1, 5
+  if (i == 3) cycle
+  ele => lat%ele(i)
+  call em_field_calc (ele, lat%param, ele%value(l$)/2, start_orb, .true., field, .true., rf_time = 0.0_rp)
+  field_ok = (all(field%e == 0) .and. all(field%b == 0) .and. all(field%de == 0) .and. all(field%db == 0))
+  write (1, '(3a, l1, a)') '"Zero_Active:', trim(ele%name), ':Field_Is_Zero" STR  "', field_ok, '"'
+  if (.not. field_ok) cycle
+
+  do j = 1, 2
+    ele%tracking_method = method(j)
+    name = '"Zero_Active:' // trim(ele%name) // ':' // trim(tracking_method_name(method(j)))
+
+    if (ele%value(voltage$) == 0) then   ! Must track like a drift.
+      call init_coord (start_orb, start_orb%vec, ele, upstream_end$)
+      call track1 (start_orb, ele, lat%param, end_orb2)
+      write (1, '(2a, 6es12.2)') trim(name), ':Drift_Diff"    ABS  1E-12', end_orb2%vec - end_orb1%vec
+      write (1, '(2a, es12.2)')  trim(name), ':Drift_Diff_t"  ABS  1E-18', end_orb2%t - start_orb%t - dt_drift
+    else   ! Scaling is not possible with zero field. Must return with the amplitude not modified.
+      call autoscale_phase_and_amp (ele, lat%param, err, call_bookkeeper = .false.)
+      write (1, '(2a, es12.4)') trim(name), ':Autoscale"     ABS  1E-10', ele%value(field_autoscale$)
+    endif
+  enddo
+enddo
 
 stop
 

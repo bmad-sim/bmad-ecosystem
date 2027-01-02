@@ -1,0 +1,19 @@
+! RF cavities with zero active length.
+! The tracking_method is set in the test program since, if there is a problem with the field, the reference time
+! calculation done when the lattice is parsed could hang.
+
+parameter[particle] = electron
+parameter[p0c] = 1e8
+parameter[geometry] = open
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+lc: lcavity, l = 0.2, rf_frequency = 1e9, n_cell = 0
+rf: rfcavity, l = 0.2, rf_frequency = 1e9, n_cell = 0
+dr: drift, l = 0.2
+
+lc_v: lcavity, l = 0.2, rf_frequency = 1e9, n_cell = 0, voltage = 1e5
+rf_v: rfcavity, l = 0.2, rf_frequency = 1e9, n_cell = 0, voltage = 1e5
+
+ln: line = (lc, rf, dr, rf_v, lc_v)
+use, ln
