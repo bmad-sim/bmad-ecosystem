@@ -13,7 +13,7 @@ type (beam_init_struct) beam_init
 type (branch_struct), pointer :: branch
 
 real(rp) dvec_csr(6), dvec_shield(6), dvec_sc(6)
-real(rp), allocatable :: dkick(:,:), dkick_split(:,:)
+real(rp), allocatable :: dkick(:,:), dkick_split(:,:), dkick_std(:,:), dkick_auto(:,:)
 
 integer i, ix_split, iu, ios, n_warn, n_pair
 
@@ -335,6 +335,60 @@ space_charge_com%n_shield_images = 0
 space_charge_com%ds_track_step = 0.02
 call csr_kicks (lat_low, bunch_init, dkick)
 write (1, '(a, es16.8)') '"CSR-Low-Energy-Drift-dpz" ABS 1e-14', maxval(abs(dkick(6,:)))
+
+!-------------------------------------------------------------
+! Branch 2: Planar model wiggler with 1D CSR. The CSR calculation subdivides the wiggler into chord segments
+! so that the centroid spline follows the wiggling orbit.
+! "Wiggler-CSR" uses the default bmad_standard tracking, where the wiggler is like a drift in the horizontal plane.
+! In this case the centroid orbit within the wiggler is found with runge_kutta tracking.
+
+space_charge_com%ds_track_step = 0.01
+space_charge_com%n_shield_images = 4
+space_charge_com%beam_chamber_height = 0.01
+
+branch => lat%branch(2)
+call ran_seed_put(1)
+beam_init%n_particle = 1000
+beam_init%a_norm_emit = 1.0e-6
+beam_init%b_norm_emit = 1.0e-6
+beam_init%dPz_dz = 0.0
+beam_init%bunch_charge = 77.0e-12
+beam_init%sig_pz = 0e-9
+beam_init%sig_z = 0.000899377
+call init_bunch_distribution (branch%ele(0), branch%param, beam_init, 0, bunch_init)
+
+call csr_kicks (lat, bunch_init, dkick_std, ix_branch = 2)
+write (1, '(a, 6es16.8)') '"Wiggler-CSR"     VEC_REL 1e-6', dkick_std(:,10)
+
+! Same wiggler with runge_kutta tracking: Subdivided by the CSR calculation versus split by hand into the same
+! 50 pieces. The pieces of the hand split wiggler are short enough to not be subdivided so this is the calculation
+! that a user had to set up before the CSR calculation did the subdivision. The two agree to about a part in 10^9.
+! The pz kick is used for the comparison since the CSR kick is a pz kick.
+
+space_charge_com%n_shield_images = 0
+branch%ele(1)%tracking_method = runge_kutta$
+call csr_kicks (lat, bunch_init, dkick_auto, ix_branch = 2)
+
+lat_split = lat
+do i = 1, 49
+  call split_lat (lat_split, i * 0.01_rp, 2, ix_split, split_done)
+enddo
+call lattice_bookkeeper (lat_split)
+call csr_kicks (lat_split, bunch_init, dkick_split, ix_branch = 2)
+
+write (1, '(a, 6es16.8)') '"Wiggler-CSR-RK"  VEC_REL 1e-6', dkick_auto(:,10)
+write (1, '(a, i0)')      '"Wiggler-Split-N-Ele" ABS 0 ', lat_split%branch(2)%n_ele_track
+write (1, '(a, es16.8)')  '"Wiggler-CSR-Auto-vs-Split-dpz" ABS 1e-5', &
+                                    maxval(abs(dkick_auto(6,:) - dkick_split(6,:))) / maxval(abs(dkick_split(6,:)))
+
+! Same comparison with shielding. The small chamber height gives image charge sources ahead of the kick point.
+
+space_charge_com%n_shield_images = 4
+space_charge_com%beam_chamber_height = 0.003
+call csr_kicks (lat, bunch_init, dkick_auto, ix_branch = 2)
+call csr_kicks (lat_split, bunch_init, dkick_split, ix_branch = 2)
+write (1, '(a, es16.8)')  '"Wiggler-Shield-Auto-vs-Split-dpz" ABS 1e-5', &
+                                    maxval(abs(dkick_auto(6,:) - dkick_split(6,:))) / maxval(abs(dkick_split(6,:)))
 
 !-------------------------------------------------------------
 contains

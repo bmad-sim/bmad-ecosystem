@@ -24,3 +24,8 @@
 "CSR-Shielded-Weak-Vertical-Bend-dpz" ABS 1e-5  3.46077041E-04
 "CSR-Shielded-Split-Vertical-vs-Horizontal-dpz" ABS 1e-7  4.90465665E-13
 "CSR-Low-Energy-Drift-dpz" ABS 1e-14  0.00000000E+00
+"Wiggler-CSR"     VEC_REL 1e-6  6.33197379E-12  0.00000000E+00 -4.44092246E-08  1.62357431E-07 -1.48831021E-09 -1.37976569E-05
+"Wiggler-CSR-RK"  VEC_REL 1e-6  1.18993038E-08 -1.07828607E-11  3.01053339E-09  3.67578638E-10 -5.51424027E-09 -1.08410975E-05
+"Wiggler-Split-N-Ele" ABS 0 51
+"Wiggler-CSR-Auto-vs-Split-dpz" ABS 1e-5  1.01108624E-09
+"Wiggler-Shield-Auto-vs-Split-dpz" ABS 1e-5  6.25007745E-08
