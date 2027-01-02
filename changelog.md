@@ -10,6 +10,8 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-02 Fixed: Photon emission from bends: The 10% of the photons nearest to the bend plane were given a vertical angle of around 0.9/gamma with the wrong sign instead of an angle near zero (#2361).
+- 2027-01-02 Fixed: synrad3d initial photon coordinates: The sign of the alpha Twiss term was wrong, the energy deviation used for the a and b modes was not the same, and with photon_direction = -1 the slope of the particle trajectory was reversed (#2362).
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.

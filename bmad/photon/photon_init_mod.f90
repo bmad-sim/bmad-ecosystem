@@ -611,6 +611,7 @@ do i = 1, n_width
 enddo
 
 prob_pt(0) = 0
+inv_prob_pt(0) = 1
 do i = 1, 9
   ai = real(i, rp)
   prob_pt(i)    =               ai*1.0e-1_rp
