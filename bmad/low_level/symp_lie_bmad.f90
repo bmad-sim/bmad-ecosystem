@@ -51,8 +51,8 @@ type (fringe_field_info_struct) fringe_info
 
 real(rp), optional :: mat6(6,6)
 real(rp), parameter :: z0 = 0, z1 = 1
-real(rp) rel_E, rel_E2, rel_E3, ds, ds2, s_pos, m6(6,6), kmat6(6,6)
-real(rp) g_x, g_y, b1, k1_norm, k1_skew, x_q, y_q, ks_tot_2, ks, dks_ds, z_patch, length, time_dir
+real(rp) ds, ds2, s_pos, m6(6,6), kmat6(6,6), dct_ref_ds
+real(rp) g_x, g_y, b1, k1_norm, k1_skew, x_q, y_q, ks_tot_2, ks, dks_ds, length, time_dir
 real(rp) gamma_0, fact_d, fact_f, this_ran, g2, g3, ddAz__dx_dy
 real(rp) dpx, dpy, mc2, z_offset, orient_dir, rel_tracking_charge, charge_dir
 real(rp), parameter :: rad_fluct_const = 55 * classical_radius_factor * h_bar_planck * c_light / (24 * sqrt_3)
@@ -74,6 +74,8 @@ character(*), parameter :: r_name = 'symp_lie_bmad'
 
 Axs => Ax_saved   ! To get around ifort bug. Needed for debugger.
 Ays => Ay_saved   ! To get around ifort bug. Needed for debugger.
+Ax_saved = 0
+Ay_saved = 0
 
 calculate_mat6 = logic_option(.false., make_matrix)
 
@@ -88,9 +90,6 @@ else
 endif
 
 do_offset = logic_option (.true., offset_ele)
-rel_E = (1 + orbit%vec(6))
-rel_E2 = rel_E**2
-rel_E3 = rel_E**3
 
 if (calculate_mat6) then
   call mat_make_unit(mat6)
@@ -109,6 +108,9 @@ length = time_dir * ele%value(l$)
 n_step = max(nint(ele%value(num_steps$)), 1)
 ds = length / n_step
 ds2 = 0.5_rp * ds
+
+dct_ref_ds = 0  ! c_light * (Change in reference time) per unit length.
+if (ele%value(l$) /= 0) dct_ref_ds = c_light * ele%value(delta_ref_time$) / ele%value(l$)
 
 ! element offset 
 
@@ -263,6 +265,13 @@ Case (wiggler$, undulator$)
     call radiation_kick(orbit)
     if (bmad_com%spin_tracking_on) call wig_spin(orbit, s_pos, ds2)
     call radiation_kick(orbit)
+    if (orbit%state /= alive$) then
+      if (allocated_map) then
+        deallocate (ct_map%ptr)
+        deallocate (ct_map)
+      endif
+      return
+    endif
 
     ! Kick = Az
     
@@ -359,9 +368,12 @@ case (solenoid$, quadrupole$, sol_quad$)
     if (ix_mag_max > -1)  call ab_multipole_kicks (an,      bn,      ix_mag_max,  ele, orbit, magnetic$, 0.5_rp*time_dir/n_step, mat6, calculate_mat6)
     if (ix_elec_max > -1) call ab_multipole_kicks (an_elec, bn_elec, ix_elec_max, ele, orbit, electric$, ds2,   mat6, calculate_mat6)
     call bsq_kick (ds2, calculate_mat6)
+    Ax_saved = -orbit%vec(3) * ks_tot_2    ! The radiation kick needs the kinetic momentum.
+    Ay_saved =  orbit%vec(1) * ks_tot_2
     call radiation_kick(orbit)
     if (bmad_com%spin_tracking_on) call wig_spin(orbit, s_pos, ds2)
     call radiation_kick(orbit)
+    if (orbit%state /= alive$) return
     call bsq_kick (ds2, calculate_mat6)
     if (ix_elec_max > -1) call ab_multipole_kicks (an_elec, bn_elec, ix_elec_max, ele, orbit, electric$, ds2,   mat6, calculate_mat6)
     if (ix_mag_max > -1)  call ab_multipole_kicks (an,      bn,      ix_mag_max,  ele, orbit, magnetic$, 0.5_rp*time_dir/n_step, mat6, calculate_mat6)
@@ -393,16 +405,10 @@ end select
 
 if (do_offset) call offset_particle (ele, unset$, orbit, set_hvkicks = .false., set_spin = .true., mat6 = mat6, make_matrix = calculate_mat6)
 
-! Correct z-position for wigglers, etc. 
+! The change in z due to the change in the reference time has been included in drift_x.
 
-z_patch = orbit%time_dir * (ele%value(delta_ref_time$) * c_light * orbit%beta - ele%value(l$))
-orbit%vec(5) = orbit%vec(5) + z_patch
-orbit%t = start_orb%t + start_orb%direction*start_orb%time_dir*ele%value(delta_ref_time$) + (start_orb%vec(5) - orbit%vec(5)) / (orbit%beta * c_light)
-
-if (calculate_mat6) then
-  mat6(5,6) = mat6(5,6) + ele%value(delta_ref_time$) * c_light * &
-                (mass_of(param%particle)/ele%value(p0c$))**2 * (orbit%beta / (1 + orbit%vec(6)))**3
-endif
+orbit%t = start_orb%t + start_orb%direction*start_orb%time_dir*ele%value(delta_ref_time$) + &
+                  (start_orb%vec(5) / start_orb%beta - orbit%vec(5) / orbit%beta) / c_light
 
 ! calc vec0
 
@@ -524,19 +530,29 @@ end subroutine save_this_track_pt
 !----------------------------------------------------------------------------
 ! contains
 
+! The change in z here includes the longitudinal motion of the particle with respect to the reference particle.
+! This must be done at each step since beta changes if there is radiation or if there are electric multipoles.
+! Note: rel_E changes for the same reasons.
+
 subroutine drift_x (orbit, ds2, do_mat6)
 
 type (coord_struct) orbit
-real(rp) ds2
+real(rp) ds2, rel_E, rel_E2, rel_E3, dbeta_dpz
 logical do_mat6
 
+rel_E = 1 + orbit%vec(6)
+rel_E2 = rel_E**2
+rel_E3 = rel_E**3
+
 orbit%vec(1) = orbit%vec(1) + ds2 * orbit%vec(2) / rel_E
-orbit%vec(5) = orbit%vec(5) - ds2 * orbit%vec(2)**2 / (2*rel_E2)
+orbit%vec(5) = orbit%vec(5) - ds2 * orbit%vec(2)**2 / (2*rel_E2) + ds2 * (dct_ref_ds * orbit%beta - 1)
 orbit%s = orbit%s + ds2 * orbit%direction*orbit%time_dir
 
 if (do_mat6) then
   mat6(1,1:6) = mat6(1,1:6) + (ds2 / rel_E)               * mat6(2,1:6) - (ds2*orbit%vec(2)/rel_E2)    * mat6(6,1:6) 
-  mat6(5,1:6) = mat6(5,1:6) - (ds2*orbit%vec(2)/rel_E2) * mat6(2,1:6) + (ds2*orbit%vec(2)**2/rel_E3) * mat6(6,1:6)
+  dbeta_dpz = (mass_of(param%particle)/ele%value(p0c$))**2 * (orbit%beta / rel_E)**3
+  mat6(5,1:6) = mat6(5,1:6) - (ds2*orbit%vec(2)/rel_E2) * mat6(2,1:6) + &
+                                (ds2*orbit%vec(2)**2/rel_E3 + ds2*dct_ref_ds*dbeta_dpz) * mat6(6,1:6)
 endif
 
 end subroutine drift_x 
@@ -548,8 +564,12 @@ end subroutine drift_x
 subroutine drift_y (orbit, ds2, do_mat6)
 
 type (coord_struct) orbit
-real(rp) ds2
+real(rp) ds2, rel_E, rel_E2, rel_E3
 logical do_mat6
+
+rel_E = 1 + orbit%vec(6)
+rel_E2 = rel_E**2
+rel_E3 = rel_E**3
 
 orbit%vec(3) = orbit%vec(3) + ds2 * orbit%vec(4) / rel_E
 orbit%vec(5) = orbit%vec(5) - ds2 * orbit%vec(4)**2 / (2*rel_E2)
@@ -1476,7 +1496,7 @@ end function ddAz_dy_dy
 subroutine radiation_kick(orbit)
 
 type (coord_struct) orbit
-real(rp) rel_p, dE_p
+real(rp) rel_p, dE_p, pz_old
 
 ! Test if kick should be applied
 
@@ -1497,7 +1517,9 @@ dE_p = bmad_com%synch_rad_scale * rel_p * (fact_d * g2 + fact_f * sqrt(g3) * thi
 
 orbit%vec(2) = orbit%vec(2) - (orbit%vec(2) - Ax_saved) * dE_p
 orbit%vec(4) = orbit%vec(4) - (orbit%vec(4) - Ay_saved) * dE_p
+pz_old = orbit%vec(6)
 orbit%vec(6) = orbit%vec(6) - dE_p * rel_p
+call update_beta_after_pz_kick (orbit, pz_old)
 
 end subroutine radiation_kick
 

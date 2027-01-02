@@ -72,7 +72,7 @@ integer :: edge
 
 real(rp) int_gx, int_gy, this_ran, mc2, int_g2, int_g3, ran6(6)
 real(rp) gamma_0, dE_p, fact_d, fact_f, p_spin, spin_norm(3), norm, rel_p, c_radius
-real(rp) damp_mat(6,6), stoc_mat(6,6), ref_orb(6), rr
+real(rp) damp_mat(6,6), stoc_mat(6,6), ref_orb(6), rr, dvec(6), pz_old
 real(rp), parameter :: rad_fluct_const = 55.0_rp * h_bar_planck * c_light / (24.0_rp * sqrt_3)
 real(rp), parameter :: spin_const = 5.0_rp * sqrt_3 * h_bar_planck * c_light / 16.0_rp
 real(rp), parameter :: damp_const = 2.0_rp / 3.0_rp
@@ -108,23 +108,35 @@ else
   rad_map = ele%rad_map%rm1
 endif
 
+dvec = 0
+
 if (bmad_com%radiation_damping_on) then
   rr = orbit%time_dir * bmad_com%synch_rad_scale 
-  orbit%vec = orbit%vec + rr * matmul(rad_map%damp_dmat, orbit%vec - rad_map%ref_orb)
-  if (.not. bmad_com%radiation_zero_average) orbit%vec = orbit%vec + rr * rad_map%xfer_damp_vec
+  dvec = rr * matmul(rad_map%damp_dmat, orbit%vec - rad_map%ref_orb)
+  if (.not. bmad_com%radiation_zero_average) dvec = dvec + rr * rad_map%xfer_damp_vec
 endif
 
 if (bmad_com%radiation_fluctuations_on) then
   call ran_gauss (ran6)
-  orbit%vec = orbit%vec + bmad_com%synch_rad_scale * matmul(rad_map%stoc_mat, ran6)
+  dvec = dvec + bmad_com%synch_rad_scale * matmul(rad_map%stoc_mat, ran6)
 endif
 
-!
+! The emission of a photon is at constant time so, with a change in beta, z = beta * c * (t_ref - t) is scaled by
+! beta_new / beta_old. dvec(5) is due to the change in path length from the emission points to the edge of the 
+! element so here it is the particle time that changes.
 
-if (orbit%vec(6) < -1.0_rp) then
+pz_old = orbit%vec(6)
+orbit%vec(1:4) = orbit%vec(1:4) + dvec(1:4)
+orbit%vec(6) = orbit%vec(6) + dvec(6)
+call update_beta_after_pz_kick (orbit, pz_old)
+
+if (orbit%state /= alive$) then
   call out_io (s_warn$, r_name, 'Particle is kaput due to radiation loss!')
-  orbit%state = lost_pz$
+  return
 endif
+
+orbit%vec(5) = orbit%vec(5) + dvec(5)
+orbit%t = orbit%t - dvec(5) / (orbit%beta * c_light)
 
 ! Sokolov-Ternov Spin flip
 ! The equation is not correct

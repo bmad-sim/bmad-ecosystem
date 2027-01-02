@@ -107,7 +107,8 @@ if (orbit%state /= alive$) return
 
 if (ele%bookkeeping_state%has_misalign) call offset_particle (ele, unset$, orbit, set_hvkicks = .false., mat6 = mat6, make_matrix = make_matrix)
 
-orbit%t = start_orb%t + orbit%direction*orbit%time_dir*ele%value(delta_ref_time$) + (start_orb%vec(5) - orbit%vec(5)) / (orbit%beta * c_light)
+orbit%t = start_orb%t + orbit%direction*orbit%time_dir*ele%value(delta_ref_time$) + &
+                  (start_orb%vec(5) / start_orb%beta - orbit%vec(5) / orbit%beta) / c_light
 
 !
 
