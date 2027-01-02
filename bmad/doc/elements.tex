@@ -3094,6 +3094,11 @@ control slave elements that actually exist in the finished. In any case, a slave
 \vn{group} element references must be defined (but not necessarily be used in the finished lattice)
 in the lattice file. This rule is enforced in order to catch spelling mistakes.
 
+Names in the slave list may contain wild card characters and may be of the form \vn{class::name}
+(\sref{s:ele.match}). If such a name matches to a super lord or a multipass lord as well as to slaves of
+the lord, the \vn{group} element will only control the lord. For example, if the element \vn{q1} is a
+multipass lord, \vn{q*} will match to \vn{q1} but not to its slaves \vn{q1\B{}1}, \vn{q1\B{}2}, etc.
+
 If the arithmetical expression used for an \vn{group} contains an element attribute, care must be
 taken if that element attribute is changed. This is discussed in \sref{s:arith} and
 \sref{s:go.syntax}.
@@ -4126,6 +4131,11 @@ elements that are not, the \vn{group} element as implemented in the finished lat
 control slave elements that actually exist in the finished. In any case, a slave element that a
 \vn{group} element references must be defined (but not necessarily be used in the finished lattice)
 in the lattice file. This rule is enforced in order to catch spelling mistakes.
+
+Names in the slave list may contain wild card characters and may be of the form \vn{class::name}
+(\sref{s:ele.match}). If such a name matches to a super lord or a multipass lord as well as to slaves of
+the lord, the \vn{overlay} element will only control the lord. For example, if the element \vn{q1} is a
+multipass lord, \vn{q*} will match to \vn{q1} but not to its slaves \vn{q1\B{}1}, \vn{q1\B{}2}, etc.
 
 If the arithmetical expression used for an \vn{overlay} contains an element attribute, care must be
 taken if that element attribute is changed. This is discussed in \sref{s:arith} and

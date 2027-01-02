@@ -9,8 +9,10 @@ type (lat_struct), target :: lat, lat2
 type (ele_struct), pointer :: ele, ele0, ele2, lord, ele3, ele4
 type (ele_pointer_struct), allocatable :: eles(:)
 type (rf_stair_step_struct), pointer :: step
+type (control_struct), pointer :: ctl
 
 integer ii, ie, is, n_loc
+logical err, err2, exit_on_error
 
 !
 
@@ -113,6 +115,30 @@ write (1, '(a, 3f12.6)') '"P-6MI" ABS 0', ele%value(z_offset$), ele%value(x_pitc
 ele => lat%branch(1)%ele(7)
 write (1, '(a, 3f12.6)') '"P-7FR" ABS 0', ele%floor%r
 write (1, '(a, 3f12.6)') '"P-7FA" ABS 0', ele%floor%theta, ele%floor%phi, ele%floor%psi
+
+! Wild cards in the slave lists of controllers
+
+call bmad_parser ('wild_card_slaves.bmad', lat)
+
+do ie = lat%n_ele_track+1, lat%n_ele_max
+  lord => lat%ele(ie)
+  if (lord%key /= group$ .and. lord%key /= overlay$) cycle
+  do is = 1, lord%n_slave
+    ele => pointer_to_slave(lord, is, ctl)
+    write (1, '(3a, i0, a, i0, 4a)') '"Wild-', trim(lord%name), '-', ie, '-', is, '" STR  "', trim(ele%name), ' ', trim(ctl%attribute) // '"'
+  enddo
+enddo
+
+! Refused group
+
+exit_on_error = global_com%exit_on_error
+global_com%exit_on_error = .false.
+call bmad_parser ('refused_group.bmad', lat, err_flag = err)
+global_com%exit_on_error = exit_on_error
+call lat_sanity_check (lat, err2)
+call lat_ele_locator('Q1', lat, eles, n_loc)
+write (1, '(a, 2(1x, a))') '"Refused-group" STR ', quote(logic_str(err)), quote(logic_str(err2))
+write (1, '(a, i3)') '"Refused-group-n_lord" ABS 0', eles(1)%ele%n_lord
 
 ! And close
 
