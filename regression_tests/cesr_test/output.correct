@@ -1,123 +1,123 @@
-"Closed Orb 6T Start"  ABS 1e-12    3.507331E-05   -2.429085E-03   -1.042064E-06   -8.465581E-06    1.875163E-02   -8.182753E-06
-"Closed Orb 6T Del"    ABS 2e-12  6.7598E-14  8.1526E-14 -2.6345E-15  6.6834E-14  5.0787E-13 -1.4139E-14
-"Closed Orb 6 Start"  ABS 1e-12    3.507398E-05   -2.429067E-03   -1.042887E-06   -8.466331E-06    1.875416E-02   -7.623048E-06
-"Closed Orb 6 Del"    ABS 1e-12  5.9183E-16 -8.7994E-16 -2.6813E-14  5.3258E-15 -7.0867E-14 -4.9944E-16
+"Closed Orb 6T Start"  ABS 1e-12    3.507281E-05   -2.429085E-03   -1.042064E-06   -8.465532E-06    1.869747E-02   -8.182738E-06
+"Closed Orb 6T Del"    ABS 2e-12  6.5723E-14  8.0513E-14 -2.5656E-15  6.5831E-14 -2.5393E-13 -1.8371E-14
+"Closed Orb 6 Start"  ABS 1e-12    3.507348E-05   -2.429067E-03   -1.042887E-06   -8.466282E-06    1.870001E-02   -7.623035E-06
+"Closed Orb 6 Del"    ABS 1e-12  7.8971E-16 -4.3368E-16 -2.6806E-14  5.1350E-15 -1.7697E-13 -1.0660E-15
 "Closed Orb 5 Start"  ABS 1e-12    3.313354E-05   -2.391135E-03   -1.045796E-06   -8.297216E-06    0.000000E+00   -7.461828E-06
-"Closed Orb 5 Del"    ABS 1e-12 -3.0369E-16  5.3937E-15 -3.8015E-18  1.5544E-16  2.1009E-13  1.6941E-21
+"Closed Orb 5 Del"    ABS 1e-12 -6.8953E-16  5.5099E-15 -1.6598E-18  2.3214E-16  2.1453E-13 -3.3881E-21
 "Closed Orb 4 Start"  ABS 1e-12    3.313354E-05   -2.391135E-03   -1.045796E-06   -8.297216E-06    0.000000E+00   -7.461828E-06
-"Closed Orb 4 Del"    ABS 1e-12  3.9297E-16 -6.0065E-16  1.1100E-18 -6.3578E-18  2.0727E-13  3.3881E-21
+"Closed Orb 4 Del"    ABS 1e-12 -1.7498E-16  6.1539E-16  3.0768E-19  5.8039E-18  2.0999E-13  1.6941E-21
 "First Descrip"      STR  "First"
 "Second Descrip"     STR  "Second"
-"W-func" REL 1e-5 -1.65562030E+02  5.96151907E+02  9.11403737E-01  1.97972221E+01
-"Cache Diff: I1-no_wig"      ABS   1e-8    50     1.017970041E-06
-"Cache Diff: I2-no_wig"      ABS   1e-8   871     3.916376488E-06
-"Cache Diff: I3-no_wig"      ABS   1e-8    10     9.028398821E-07
-"Cache Diff: I4a-no_wig"     ABS   1e-8   871     3.771657083E-05
-"Cache Diff: I4b-no_wig"     ABS   1e-8   871     9.843877729E-05
-"Cache Diff: I5a-no_wig"     ABS   1e-8   832     4.717330920E-08
-"Cache Diff: I5b-no_wig"     ABS   1e-8   871     1.394000537E-06
-"Dif:Orb(1)"                 ABS   1.0E-07    -2.10626126457593E-14
-"Dif:Orb(2)"                 ABS   1.0E-07     4.59136201280685E-13
-"Dif:Orb(3)"                 ABS   1.0E-07     1.39064514027495E-15
-"Dif:Orb(4)"                 ABS   1.0E-07    -1.03609612209232E-14
-"Dif:Orb(5)"                 ABS   1.0E-07     4.46390147068598E-12
-"Dif:Orb(6)"                 ABS   1.0E-07    -9.91302690500910E-13
-"Dif:Beta_X"                 ABS   1.0E-07    -2.15879484533055E-06
-"Dif:Beta_Y"                 ABS   1.0E-07     3.55917071856449E-09
-"Dif:Alpha_X"                ABS   1.0E-07     1.08277533034211E-05
-"Dif:Alpha_Y"                ABS   1.0E-07     1.43933690551282E-07
-"Dif:Eta_X "                 ABS   1.0E-07     4.26609703378655E-06
-"Dif:Eta_Y "                 ABS   1.0E-07     3.58083779750280E-09
-"Dif:Etap_X"                 ABS   1.0E-06    -3.03463295523443E-05
-"Dif:Etap_Y"                 ABS   1.0E-06     2.25624543358097E-06
-"Dif:Etap_X"                 ABS   1.0E-06    -3.03465612256915E-05
-"Dif:Etap_Y"                 ABS   1.0E-06     2.25686197560435E-06
-"Lat1:Beta_a"                ABS   1.0E-06     5.75532176090143E+00
-"Lat1:Alpha_a"               ABS   1.0E-06     6.18867220950938E-01
-"Lat1:Eta_a"                 ABS   1.0E-06     3.81111673099383E-01
-"Lat1:Etap_a"                ABS   1.0E-06    -1.50991986063151E-01
-"Lat1:Deta_a_Ds"             ABS   1.0E-06    -1.49498133425353E-01
-"Lat1:Eta_x"                 ABS   1.0E-06     3.81105460388767E-01
-"Lat1:Etap_x"                ABS   1.0E-06    -1.50990916981529E-01
-"Lat1:Deta_x_Ds"             ABS   1.0E-06    -1.49506184105738E-01
-"Lat1:Phi_a"                 ABS   1.0E-06     6.67129989371648E+00
-"Lat1:Beta_b"                ABS   1.0E-06     3.00654741184342E+01
-"Lat1:Alpha_y"               ABS   1.0E-06    -1.70260980244622E+00
-"Lat1:Eta_b"                 ABS   1.0E-06    -2.70221336133523E-02
-"Lat1:Etap_b"                ABS   1.0E-06    -1.86125873803265E-03
-"Lat1:Deta_b_Ds"             ABS   1.0E-06    -1.85460546523066E-03
-"Lat1:Eta_y"                 ABS   1.0E-06    -2.26184685989011E-02
-"Lat1:Etap_y"                ABS   1.0E-06    -1.53830163400487E-03
-"Lat1:Deta_y_Ds"             ABS   1.0E-06    -1.53509653692166E-03
-"Lat1:Phi_y"                 ABS   1.0E-06     5.94002884981594E+00
-"Lat1:Orb X"                 ABS   1.0E-10     3.25269336548077E-03
-"Lat1:Orb P_X"               ABS   1.0E-10    -1.48499531256039E-03
-"Lat1:Orb Y"                 ABS   1.0E-10    -4.99866303485873E-05
-"Lat1:Orb P_Y"               ABS   1.0E-10    -3.20781307229767E-06
-"Lat1:Orb Z"                 ABS   1.0E-10     1.76698867109381E-02
-"Lat1:Orb P_Z"               ABS   1.0E-10     5.98175817052136E-05
-"Lat1:Chrom_x"               ABS   1.0E-05    -1.17670472674192E+00
-"Lat1:Chrom_y"               ABS   1.0E-05    -9.42209604426480E-01
-"Lat1:Synch_int(1)"          ABS   1.0E-06     8.84196432775327E+00
-"Lat1:Synch_int(2)"          ABS   1.0E-06     1.04424806665319E-01
-"Lat1:Synch_int(3)"          ABS   1.0E-06     2.30420593349148E-03
-"Lat1:Sige_e"                ABS   1.0E-10     6.75241475427224E-04
-"Lat1:Sig_z"                 ABS   1.0E-08     1.85916838123127E-02
-"Lat1:E_loss"                ABS   1.0E-01     1.15047836329520E+06
-"Lat1:A%Emittance"           ABS   1.0E-12     2.02229650271713E-07
-"Lat1:B%Emittance"           ABS   1.0E-14     1.79594630534092E-11
-"Lat1:Z%Emittance"           ABS   1.0E-11     1.25538760081024E-05
-"Lat1:A%Synch_int(4)"        ABS   1.0E-07    -1.35091858537931E-03
-"Lat1:A%Synch_int(5)"        ABS   1.0E-07     5.21080929948032E-04
-"Lat1:B%Synch_int(4)"        ABS   1.0E-07    -4.13890261161171E-05
-"Lat1:B%Synch_int(5)"        ABS   1.0E-11     4.56146232723414E-08
-"Lat1:Z%Synch_int(4)"        ABS   1.0E-08    -1.39230761149543E-03
+"W-func" REL 1e-5 -1.65562041E+02  5.96151915E+02  9.11400562E-01  1.97972156E+01
+"Cache Diff: I1-no_wig"      ABS   1e-8    50     1.017969373E-06
+"Cache Diff: I2-no_wig"      ABS   1e-8   871     3.916375564E-06
+"Cache Diff: I3-no_wig"      ABS   1e-8    10     9.028401927E-07
+"Cache Diff: I4a-no_wig"     ABS   1e-8   871     3.771685999E-05
+"Cache Diff: I4b-no_wig"     ABS   1e-8   871     9.843877979E-05
+"Cache Diff: I5a-no_wig"     ABS   1e-8   832     4.717394572E-08
+"Cache Diff: I5b-no_wig"     ABS   1e-8   871     1.394000006E-06
+"Dif:Orb(1)"                 ABS   1.0E-07    -2.09940233058224E-14
+"Dif:Orb(2)"                 ABS   1.0E-07     4.46801016323883E-13
+"Dif:Orb(3)"                 ABS   1.0E-07     1.35565209164151E-15
+"Dif:Orb(4)"                 ABS   1.0E-07    -1.01323639691182E-14
+"Dif:Orb(5)"                 ABS   1.0E-07     4.77860806480379E-12
+"Dif:Orb(6)"                 ABS   1.0E-07    -9.64027425765055E-13
+"Dif:Beta_X"                 ABS   1.0E-07    -2.15233415701288E-06
+"Dif:Beta_Y"                 ABS   1.0E-07     3.54552411041542E-09
+"Dif:Alpha_X"                ABS   1.0E-07     1.07962306794742E-05
+"Dif:Alpha_Y"                ABS   1.0E-07     1.43412597405218E-07
+"Dif:Eta_X "                 ABS   1.0E-07     4.26820824991339E-06
+"Dif:Eta_Y "                 ABS   1.0E-07     3.65851026340111E-09
+"Dif:Etap_X"                 ABS   1.0E-06    -3.00380567168912E-05
+"Dif:Etap_Y"                 ABS   1.0E-06     2.24786677069291E-06
+"Dif:Etap_X"                 ABS   1.0E-06    -3.00382860287732E-05
+"Dif:Etap_Y"                 ABS   1.0E-06     2.24848150016553E-06
+"Lat1:Beta_a"                ABS   1.0E-06     5.75532202216005E+00
+"Lat1:Alpha_a"               ABS   1.0E-06     6.18867020999648E-01
+"Lat1:Eta_a"                 ABS   1.0E-06     3.81111838757403E-01
+"Lat1:Etap_a"                ABS   1.0E-06    -1.50992075416057E-01
+"Lat1:Deta_a_Ds"             ABS   1.0E-06    -1.49498222813158E-01
+"Lat1:Eta_x"                 ABS   1.0E-06     3.81105626034009E-01
+"Lat1:Etap_x"                ABS   1.0E-06    -1.50991006332472E-01
+"Lat1:Deta_x_Ds"             ABS   1.0E-06    -1.49506273489054E-01
+"Lat1:Phi_a"                 ABS   1.0E-06     6.67129975860442E+00
+"Lat1:Beta_b"                ABS   1.0E-06     3.00654726404384E+01
+"Lat1:Alpha_y"               ABS   1.0E-06    -1.70260972937953E+00
+"Lat1:Eta_b"                 ABS   1.0E-06    -2.70221409857237E-02
+"Lat1:Etap_b"                ABS   1.0E-06    -1.86125927899930E-03
+"Lat1:Deta_b_Ds"             ABS   1.0E-06    -1.85460600472684E-03
+"Lat1:Eta_y"                 ABS   1.0E-06    -2.26184730974557E-02
+"Lat1:Etap_y"                ABS   1.0E-06    -1.53830191927061E-03
+"Lat1:Deta_y_Ds"             ABS   1.0E-06    -1.53509682094056E-03
+"Lat1:Phi_y"                 ABS   1.0E-06     5.94002873526290E+00
+"Lat1:Orb X"                 ABS   1.0E-10     3.25269351568594E-03
+"Lat1:Orb P_X"               ABS   1.0E-10    -1.48499528040884E-03
+"Lat1:Orb Y"                 ABS   1.0E-10    -4.99866463244866E-05
+"Lat1:Orb P_Y"               ABS   1.0E-10    -3.20781432029538E-06
+"Lat1:Orb Z"                 ABS   1.0E-10     1.76157330284202E-02
+"Lat1:Orb P_Z"               ABS   1.0E-10     5.98175269709907E-05
+"Lat1:Chrom_x"               ABS   1.0E-05    -1.17670477661314E+00
+"Lat1:Chrom_y"               ABS   1.0E-05    -9.42209127927640E-01
+"Lat1:Synch_int(1)"          ABS   1.0E-06     8.84196433336276E+00
+"Lat1:Synch_int(2)"          ABS   1.0E-06     1.04424806676079E-01
+"Lat1:Synch_int(3)"          ABS   1.0E-06     2.30420593365917E-03
+"Lat1:Sige_e"                ABS   1.0E-10     6.75241503004336E-04
+"Lat1:Sig_z"                 ABS   1.0E-08     1.85906598454672E-02
+"Lat1:E_loss"                ABS   1.0E-01     1.15047836341374E+06
+"Lat1:A%Emittance"           ABS   1.0E-12     2.02229695768931E-07
+"Lat1:B%Emittance"           ABS   1.0E-14     1.79594627777010E-11
+"Lat1:Z%Emittance"           ABS   1.0E-11     1.25531850958956E-05
+"Lat1:A%Synch_int(4)"        ABS   1.0E-07    -1.35093551867227E-03
+"Lat1:A%Synch_int(5)"        ABS   1.0E-07     5.21081130650949E-04
+"Lat1:B%Synch_int(4)"        ABS   1.0E-07    -4.13890445094770E-05
+"Lat1:B%Synch_int(5)"        ABS   1.0E-11     4.56146225691694E-08
+"Lat1:Z%Synch_int(4)"        ABS   1.0E-08    -1.39232456318175E-03
 
-"Cache Diff: I1-wig"         ABS   1e-8    26     3.048445062E-05
+"Cache Diff: I1-wig"         ABS   1e-8    26     3.048445061E-05
 "Cache Diff: I2-wig"         ABS   1e-8   915     1.570641343E-06
 "Cache Diff: I3-wig"         ABS   1e-8   917     1.739116348E-07
-"Cache Diff: I4a-wig"        ABS   1e-8   917     3.330201964E-05
-"Cache Diff: I4b-wig"        ABS   1e-8   917     9.264553934E-05
-"Cache Diff: I5a-wig"        ABS   1e-8   917     9.508407170E-10
-"Cache Diff: I5b-wig"        ABS   1e-8   918     1.239796306E-08
-"Lat2:Beta_a"                ABS   1.0E-05     1.63240297144900E+01
-"Lat2:Alpha_a"               ABS   1.0E-05    -1.51814597942807E+00
-"Lat2:Eta_a"                 ABS   1.0E-05     2.25476048291658E+00
-"Lat2:Etap_a"                ABS   1.0E-05     1.86184873556651E-01
-"Lat2:Deta_a_Ds"             ABS   1.0E-05     1.85633093752955E-01
-"Lat2:Eta_x"                 ABS   1.0E-05     2.25471936135135E+00
-"Lat2:Etap_x"                ABS   1.0E-05     1.86166791029917E-01
-"Lat2:Deta_x_Ds"             ABS   1.0E-05     1.85614820943342E-01
-"Lat2:Phi_a"                 ABS   1.0E-05     5.68616465226168E+00
-"Lat2:Beta_b"                ABS   1.0E-05     2.65339877654240E+01
-"Lat2:Alpha_b"               ABS   1.0E-05     1.51996018187463E+00
-"Lat2:Eta_b"                 ABS   1.0E-05    -1.00703335938565E-02
-"Lat2:Etap_b"                ABS   1.0E-05    -6.62216472069073E-04
-"Lat2:Deta_b_Ds"             ABS   1.0E-05    -6.58770694291948E-04
-"Lat2:Eta_y"                 ABS   1.0E-05    -2.03157155331005E-02
-"Lat2:Etap_y"                ABS   1.0E-05     1.95248266989903E-03
-"Lat2:Deta_y_Ds"             ABS   1.0E-05     1.94683550768429E-03
-"Lat2:Phi_b"                 ABS   1.0E-05     4.76544552129336E+00
-"Lat2:Orb X"                 ABS   1.0E-07     1.18475082831366E-02
-"Lat2:Orb P_X"               ABS   1.0E-07     5.51970086575116E-04
-"Lat2:Orb Y"                 ABS   1.0E-07    -2.61773511235672E-05
-"Lat2:Orb P_Y"               ABS   1.0E-07     5.64716221473383E-06
-"Lat2:Orb Z"                 ABS   1.0E-07    -1.49804726083151E-03
-"Lat2:Orb P_Z"               ABS   1.0E-07    -1.25318232458646E-06
-"Lat2:Chrom_x"               ABS   1.0E-04     6.41470227062513E+00
-"Lat2:Chrom_y"               ABS   1.0E-04     5.70387263193695E+00
-"Lat2:Synch_int(1)"          ABS   1.0E-06     8.65990627658579E+00
-"Lat2:Synch_int(2)"          ABS   1.0E-06     9.97073775092137E-01
-"Lat2:Synch_int(3)"          ABS   1.0E-06     2.62667336892376E-01
-"Lat2:Sige_e"                ABS   1.0E-10     8.41187712792923E-04
-"Lat2:Sig_z"                 ABS   1.0E-08     2.27392916581945E-02
-"Lat2:E_loss"                ABS   1.0E-01     1.77236522094375E+05
-"Lat2:A%Emittance"           ABS   1.0E-12     1.23759028622671E-07
-"Lat2:B%Emittance"           ABS   1.0E-14     9.39471403328366E-11
-"Lat2:Z%Emittance"           ABS   1.0E-11     1.91280127404878E-05
-"Lat2:A%Synch_int(4)"        ABS   1.0E-07    -5.92020238732939E-02
-"Lat2:A%Synch_int(5)"        ABS   1.0E-07     2.50699220370490E-02
-"Lat2:B%Synch_int(4)"        ABS   1.0E-07     6.80568417555403E-04
-"Lat2:B%Synch_int(5)"        ABS   1.0E-11     1.78842398237397E-05
-"Lat2:Z%Synch_int(4)"        ABS   1.0E-08    -5.85214554557385E-02
+"Cache Diff: I4a-wig"        ABS   1e-8   917     3.330201948E-05
+"Cache Diff: I4b-wig"        ABS   1e-8   917     9.264553925E-05
+"Cache Diff: I5a-wig"        ABS   1e-8   917     9.508407148E-10
+"Cache Diff: I5b-wig"        ABS   1e-8   918     1.239796304E-08
+"Lat2:Beta_a"                ABS   1.0E-05     1.63240297326934E+01
+"Lat2:Alpha_a"               ABS   1.0E-05    -1.51814598092739E+00
+"Lat2:Eta_a"                 ABS   1.0E-05     2.25476048291631E+00
+"Lat2:Etap_a"                ABS   1.0E-05     1.86184873512469E-01
+"Lat2:Deta_a_Ds"             ABS   1.0E-05     1.85633093709643E-01
+"Lat2:Eta_x"                 ABS   1.0E-05     2.25471936135087E+00
+"Lat2:Etap_x"                ABS   1.0E-05     1.86166790985728E-01
+"Lat2:Deta_x_Ds"             ABS   1.0E-05     1.85614820899992E-01
+"Lat2:Phi_a"                 ABS   1.0E-05     5.68616465278788E+00
+"Lat2:Beta_b"                ABS   1.0E-05     2.65339877717417E+01
+"Lat2:Alpha_b"               ABS   1.0E-05     1.51996018192636E+00
+"Lat2:Eta_b"                 ABS   1.0E-05    -1.00703335794353E-02
+"Lat2:Etap_b"                ABS   1.0E-05    -6.62216472400336E-04
+"Lat2:Deta_b_Ds"             ABS   1.0E-05    -6.58770694638680E-04
+"Lat2:Eta_y"                 ABS   1.0E-05    -2.03157155273509E-02
+"Lat2:Etap_y"                ABS   1.0E-05     1.95248267016089E-03
+"Lat2:Deta_y_Ds"             ABS   1.0E-05     1.94683550794675E-03
+"Lat2:Phi_b"                 ABS   1.0E-05     4.76544552149856E+00
+"Lat2:Orb X"                 ABS   1.0E-07     1.18475082729224E-02
+"Lat2:Orb P_X"               ABS   1.0E-07     5.51970085736521E-04
+"Lat2:Orb Y"                 ABS   1.0E-07    -2.61773511171773E-05
+"Lat2:Orb P_Y"               ABS   1.0E-07     5.64716221414549E-06
+"Lat2:Orb Z"                 ABS   1.0E-07    -1.49804725917134E-03
+"Lat2:Orb P_Z"               ABS   1.0E-07    -1.25318249488357E-06
+"Lat2:Chrom_x"               ABS   1.0E-04     6.41470227047414E+00
+"Lat2:Chrom_y"               ABS   1.0E-04     5.70387263188366E+00
+"Lat2:Synch_int(1)"          ABS   1.0E-06     8.65990627658486E+00
+"Lat2:Synch_int(2)"          ABS   1.0E-06     9.97073775092086E-01
+"Lat2:Synch_int(3)"          ABS   1.0E-06     2.62667336892525E-01
+"Lat2:Sige_e"                ABS   1.0E-10     8.41187712808622E-04
+"Lat2:Sig_z"                 ABS   1.0E-08     2.27392916586177E-02
+"Lat2:E_loss"                ABS   1.0E-01     1.77236522094366E+05
+"Lat2:A%Emittance"           ABS   1.0E-12     1.23759028551253E-07
+"Lat2:B%Emittance"           ABS   1.0E-14     9.39471404775657E-11
+"Lat2:Z%Emittance"           ABS   1.0E-11     1.91280127412008E-05
+"Lat2:A%Synch_int(4)"        ABS   1.0E-07    -5.92020239482566E-02
+"Lat2:A%Synch_int(5)"        ABS   1.0E-07     2.50699220243597E-02
+"Lat2:B%Synch_int(4)"        ABS   1.0E-07     6.80568421462652E-04
+"Lat2:B%Synch_int(5)"        ABS   1.0E-11     1.78842398513367E-05
+"Lat2:Z%Synch_int(4)"        ABS   1.0E-08    -5.85214555267940E-02
 "Lat2:Lat"      STR  "T"

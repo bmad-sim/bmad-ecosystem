@@ -55,9 +55,22 @@ call radiation_map_setup(ele, err)
 call write_rad_map (ele%rad_map%rm0, trim(ele%name) // '-rm0')
 call write_rad_map (ele%rad_map%rm1, trim(ele%name) // '-rm1')
 
-!
+! Radiation matrices and g integrals for individual elements.
 
 bmad_com%radiation_damping_on = .false.
+call write_ele_rad_mats('solenoid.bmad')
+call write_ele_rad_mats('rad_mats.bmad')
+
+! Ring where the damping partition numbers are far from the nominal values.
+
+call bmad_parser('cf_ring.bmad', lat)
+call emit_6d(lat%ele(0), .true., mode, sigma_mat)
+write (1, *)
+write (1, '(a, 3es14.6)') '"cf_ring-6d-emit" REL 1e-5', mode%a%emittance, mode%b%emittance
+write (1, '(a, 3es14.6)') '"cf_ring-6d-j_damp" REL 1e-5', mode%a%j_damp, mode%b%j_damp
+
+!
+
 call bmad_parser('radiation_test.bmad', lat)
 
 branch => lat%branch(1)
@@ -116,6 +129,53 @@ close(1)
 
 !---------------------------
 contains
+
+! All elements are started with the same orbit.
+! With zero tolerances the accuracy of the integrations is set by the internal relative tolerance.
+
+subroutine write_ele_rad_mats(lat_file)
+
+type (rad_map_struct) :: rm
+real(rp) int_g(2), int_g2, int_g3
+integer i, j
+character(*) lat_file
+
+!
+
+call bmad_parser(lat_file, lat)
+
+do i = 1, lat%n_ele_track
+  ele => lat%ele(i)
+  if (ele%value(l$) == 0) cycle
+  call init_coord (orb_start, lat%particle_start, ele, upstream_end$)
+  call track1 (orb_start, ele, lat%param, orb_end)
+  call make_mat6 (ele, lat%param, orb_start)
+
+  call rad1_damp_and_stoc_mats (ele, .false., orb_start, orb_end, rm, 0.0_rp, 0.0_rp, err)
+  write (1, *)
+  write (1, '(2a, 6es14.6)') quote(trim(ele%name) // '-ele-damp_vec'), ' VEC_REL 1e-5', rm%xfer_damp_vec
+  do j = 1, 6
+    write (1, '(2a, 6es14.6)') quote(trim(ele%name) // '-ele-damp_dmat:' // int_str(j)), ' VEC_REL 1e-5', rm%damp_dmat(j,:)
+  enddo
+  do j = 1, 6
+    write (1, '(2a, 6es14.6)') quote(trim(ele%name) // '-ele-stoc_mat:' // int_str(j)), ' VEC_REL 1e-5', rm%stoc_mat(j,:)
+  enddo
+
+  call rad_g_integrals (ele, all$, orb_start, orb_end, int_g, int_g2, int_g3, 0.0_rp, 0.0_rp, 0.0_rp)
+  write (1, '(2a, 2es14.6)') quote(trim(ele%name) // '-ele-int_g'), ' VEC_REL 1e-5', int_g
+  write (1, '(2a, 2es14.6)') quote(trim(ele%name) // '-ele-int_g23'), ' REL 1e-5', int_g2, int_g3
+
+  ! Maps used for tracking. rm0 is with respect to the upstream end and rm1 is with respect to the downstream end.
+
+  call radiation_map_setup (ele, err, orb_start)
+  write (1, '(2a, 6es14.6)') quote(trim(ele%name) // '-ele-rm0-damp_dmat:6'), ' VEC_REL 1e-5', ele%rad_map%rm0%damp_dmat(6,:)
+  write (1, '(2a, 6es14.6)') quote(trim(ele%name) // '-ele-rm1-damp_dmat:6'), ' VEC_REL 1e-5', ele%rad_map%rm1%damp_dmat(6,:)
+enddo
+
+end subroutine write_ele_rad_mats
+
+!---------------------------
+! contains
 
 subroutine write_rad_map(rm, str)
 
