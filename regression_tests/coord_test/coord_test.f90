@@ -10,14 +10,14 @@ use bmad
 
 implicit none
 
-type (lat_struct), target :: lat
+type (lat_struct), target :: lat, lat2
 type (ele_struct), pointer :: ele
 type (coord_struct) orbit, orb0
 type (branch_struct), pointer :: branch
 
 real(rp) s_out, s_pos, diff_sum(8)
 
-integer ie, nargs
+integer ib, ie, nargs
 logical debug_mode
 character(200) :: lat_file = 'coord_test.bmad'
 
@@ -115,6 +115,21 @@ orbit%t = 1e-9_rp
 call init_coord(orbit, orbit, ele, upstream_end$)
 write (1, '(a, 2es20.12)') '"t-set" REL 1E-10', orbit%t, orbit%vec(6)
 
+! Check that z, beta, and t are consistent at the exit end of elements where the velocity changes.
+
+call bmad_parser ('z_time.bmad', lat2)
+call ran_seed_put (1234)
+bmad_com%spin_tracking_on = .false.
+bmad_com%synch_rad_scale = 1e8     ! So that the effect of the radiation is visible.
+
+do ib = 0, ubound(lat2%branch, 1)
+  branch => lat2%branch(ib)
+  bmad_com%radiation_damping_on = (branch%name == 'RADIATION')
+  do ie = 1, branch%n_ele_track-1
+    call z_time_test (branch%ele(ie))
+  enddo
+enddo
+
 !
 
 close(1)
@@ -163,6 +178,33 @@ diff_sum(7) = diff_sum(7) + abs(orb1%t-orb2%t)
 
 
 end subroutine offset_track_drift
+
+!-----------------------------------------------------------------------------
+! contains
+
+! By definition: z = beta * c * (t_ref - t) where beta is the particle velocity at the given momentum.
+! The output is how well this is obeyed. The z and pz of a converter are not shown since these are random.
+
+subroutine z_time_test (ele)
+
+type (ele_struct) ele
+type (coord_struct) orb0, orb1
+
+real(rp) beta, dct
+
+!
+
+call init_coord (orb0, lat2%particle_start%vec, ele, upstream_end$)
+call track1 (orb0, ele, ele%branch%param, orb1)
+
+call convert_pc_to (orb1%p0c * (1 + orb1%vec(6)), orb1%species, beta = beta)
+dct = c_light * (orb1%t - ele%ref_time) + orb1%vec(5) / orb1%beta
+
+write (1, '(a, t30, a, 2es12.3)') quote(trim(ele%name) // '-z-time'), 'ABS 1e-13', dct, orb1%beta - beta
+if (ele%key == converter$) return
+write (1, '(a, t30, a, 2es20.12)') quote(trim(ele%name) // '-z-pz'), 'REL 1e-10', orb1%vec(5:6)
+
+end subroutine z_time_test
 
 !-----------------------------------------------------------------------------
 ! contains

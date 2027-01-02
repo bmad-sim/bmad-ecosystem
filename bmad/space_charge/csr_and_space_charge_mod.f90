@@ -3016,7 +3016,7 @@ type (coord_struct), pointer :: particle(:)
 real(rp), optional :: s_start, s_end
 real(rp) s0_step
 real(rp) e_tot, ds_step
-real(rp) Evec(3), factor, pz0
+real(rp) Evec(3), factor, pz0, pz_old
 integer i, j, n, ie, ns, nb, n_step, n_live, i_step
 
 character(*), parameter :: r_name = 'track1_bunch_csr3d'
@@ -3116,12 +3116,13 @@ do i_step = 0, n_step
 
     factor = csr%kick_factor / (p%p0c  * p%beta) 
 
+    pz_old = p%vec(6)
     pz0 = sqrt( (1.0_rp + p%vec(6))**2 - p%vec(2)**2 - p%vec(4)**2 ) ! * p0 
     p%vec(2) = p%vec(2) + Evec(1)*factor
     p%vec(4) = p%vec(4) + Evec(2)*factor
     p%vec(6) = sqrt(p%vec(2)**2 + p%vec(4)**2 + (Evec(3)*factor + pz0)**2) -1.0_rp
-    ! Set beta
-    call convert_pc_to (p%p0c * (1 + p%vec(6)), p%species, beta = p%beta)
+    ! The kick is at constant time so z must be changed along with beta.
+    call update_beta_after_pz_kick (p, pz_old)
   enddo
 
   call save_a_bunch_step (ele, bunch, bunch_track, s0_step)

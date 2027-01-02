@@ -248,7 +248,7 @@ orbit%vec(1) = orbit%vec(1) + out1%r * cos(azimuth_angle)
 orbit%vec(2) = orbit%vec(2) + (out1%dxds * cos(azimuth_angle) - out1%dyds * sin(azimuth_angle)) * ps
 orbit%vec(3) = orbit%vec(3) + out1%r * sin(azimuth_angle)
 orbit%vec(4) = orbit%vec(4) + (out1%dxds * sin(azimuth_angle) + out1%dyds * cos(azimuth_angle)) * ps
-orbit%vec(5) = orbit%vec(5) * orb0%beta / orbit%beta
+orbit%vec(5) = orbit%vec(5) * orbit%beta / orb0%beta   ! The species change is at constant time.
 orbit%spin   = [0, 0, 1] * orbit%spin(3) * out1%rel_spin_z
 
 call offset_particle (ele, unset$, orbit)

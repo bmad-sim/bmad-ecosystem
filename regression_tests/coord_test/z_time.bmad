@@ -1,0 +1,108 @@
+! Elements where the velocity of a particle changes. Used to check that z, beta, and t stay consistent.
+
+no_digested
+parameter[geometry] = open
+parameter[particle] = proton
+beginning[p0c] = 137e6          ! 10 MeV kinetic energy.
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+particle_start[x]  = 0.01
+particle_start[px] = 0.001
+particle_start[y]  = 0.004
+particle_start[z]  = 0.1
+particle_start[pz] = 0.01
+
+! Electric multipoles
+
+qe:  quadrupole, l = 0.5, k1 = 0.3, b1_elec = 2e6, fringe_type = none
+qs:  quadrupole, l = 0.5, k1 = 0.3, b1_elec = 2e6, tracking_method = symp_lie_bmad, num_steps = 20
+sxe: sextupole, l = 0.5, k2 = 1, b2_elec = 2e7
+sle: solenoid, l = 0.5, ks = 0.1, b2_elec = 2e7
+sqe: sol_quad, l = 0.5, ks = 0.1, k1 = 0.2, b2_elec = 2e7
+be:  sbend, l = 0.5, g = 0.1, b1_elec = 2e6
+sep: elseparator, l = 0.5, hkick = 0.01
+
+electric: line = (qe, qs, sxe, sle, sqe, be, sep)
+
+! Synchrotron radiation
+
+rb:  sbend, l = 1, g = 1
+rw:  wiggler, l = 1, b_max = 0.1, n_period = 4, tracking_method = symp_lie_bmad, num_steps = 20
+rq:  quadrupole, l = 0.5, k1 = 1, tracking_method = symp_lie_bmad
+rsq: sol_quad, l = 0.5, k1 = 1, ks = 0.5, tracking_method = symp_lie_bmad
+
+radiation: line = (rb, rw, rq, rsq)
+radiation[particle] = electron
+radiation[p0c] = 2e6
+radiation[geometry] = open
+
+! Converter. The distribution is not realistic.
+
+cv: converter, l = 0.01, species_out = positron, p0c = 2e6, distribution = {
+  material = tungsten,
+  species_out = positron,
+  thickness = 0.01,
+  sub_distribution = {
+    pc_in = 9e8,
+    spin_in = [0, 0, 1],
+    prob_pc_r = {
+      r_values = [0.0, 1e-3, 2e-3],
+      row = {pc_out = 1e6, prob = [0.0, 1e-6, 1e-6]},
+      row = {pc_out = 2e6, prob = [0.0, 1e-6, 1e-6]},
+      row = {pc_out = 3e6, prob = [0.0, 1e-6, 1e-6]}},
+    spin_z_out = {
+      r_values = [1e-3, 2e-3],
+      row = {pc_out = 1e6, spin_z = [0.5, 0.5]},
+      row = {pc_out = 2e6, spin_z = [0.5, 0.5]},
+      row = {pc_out = 3e6, spin_z = [0.5, 0.5]}},
+    direction_out = {
+      c_x     = {fit_1d_r = {pc_out = 1e6, poly = [0.0]}, fit_1d_r = {pc_out = 3e6, poly = [0.0]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [0.0]}},
+      alpha_x = {fit_1d_r = {pc_out = 1e6, poly = [5.0]}, fit_1d_r = {pc_out = 3e6, poly = [5.0]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [5.0]}},
+      alpha_y = {fit_1d_r = {pc_out = 1e6, poly = [5.0]}, fit_1d_r = {pc_out = 3e6, poly = [5.0]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [5.0]}},
+      beta    = {fit_1d_r = {pc_out = 1e6, poly = [0.0]}, fit_1d_r = {pc_out = 3e6, poly = [0.0]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [0.0]}},
+      dxds_min = {fit_1d_r = {pc_out = 1e6, poly = [-0.1]}, fit_1d_r = {pc_out = 3e6, poly = [-0.1]},
+                 C = 0, fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [-0.1]}},
+      dxds_max = {fit_1d_r = {pc_out = 1e6, poly = [0.1]}, fit_1d_r = {pc_out = 3e6, poly = [0.1]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [0.1]}},
+      dyds_max = {fit_1d_r = {pc_out = 1e6, poly = [0.1]}, fit_1d_r = {pc_out = 3e6, poly = [0.1]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [0.1]}}}},
+  sub_distribution = {
+    pc_in = 1.1e9,
+    spin_in = [0, 0, 1],
+    prob_pc_r = {
+      r_values = [0.0, 1e-3, 2e-3],
+      row = {pc_out = 1e6, prob = [0.0, 1e-6, 1e-6]},
+      row = {pc_out = 2e6, prob = [0.0, 1e-6, 1e-6]},
+      row = {pc_out = 3e6, prob = [0.0, 1e-6, 1e-6]}},
+    spin_z_out = {
+      r_values = [1e-3, 2e-3],
+      row = {pc_out = 1e6, spin_z = [0.5, 0.5]},
+      row = {pc_out = 2e6, spin_z = [0.5, 0.5]},
+      row = {pc_out = 3e6, spin_z = [0.5, 0.5]}},
+    direction_out = {
+      c_x     = {fit_1d_r = {pc_out = 1e6, poly = [0.0]}, fit_1d_r = {pc_out = 3e6, poly = [0.0]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [0.0]}},
+      alpha_x = {fit_1d_r = {pc_out = 1e6, poly = [5.0]}, fit_1d_r = {pc_out = 3e6, poly = [5.0]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [5.0]}},
+      alpha_y = {fit_1d_r = {pc_out = 1e6, poly = [5.0]}, fit_1d_r = {pc_out = 3e6, poly = [5.0]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [5.0]}},
+      beta    = {fit_1d_r = {pc_out = 1e6, poly = [0.0]}, fit_1d_r = {pc_out = 3e6, poly = [0.0]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [0.0]}},
+      dxds_min = {fit_1d_r = {pc_out = 1e6, poly = [-0.1]}, fit_1d_r = {pc_out = 3e6, poly = [-0.1]},
+                 C = 0, fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [-0.1]}},
+      dxds_max = {fit_1d_r = {pc_out = 1e6, poly = [0.1]}, fit_1d_r = {pc_out = 3e6, poly = [0.1]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [0.1]}},
+      dyds_max = {fit_1d_r = {pc_out = 1e6, poly = [0.1]}, fit_1d_r = {pc_out = 3e6, poly = [0.1]},
+                 fit_2d_pc = {k = 0, poly = [1.0]}, fit_2d_r = {k = 0, poly = [0.1]}}}}}
+
+conv: line = (cv)
+conv[particle] = electron
+conv[p0c] = 1e9
+conv[geometry] = open
+
+use, electric, radiation, conv

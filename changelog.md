@@ -10,6 +10,15 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-02 Fixed: Cases where z, beta, and t of a particle were not consistent after a change in energy. Issues #2323,
+  #2324, #2325, and #2326.
+  + Converter: z was scaled by the inverse of the ratio of the velocities.
+  + `steady_state_3d` CSR: z was not changed along with beta.
+  + Radiation damping and fluctuations: beta was not updated. This includes `symp_lie_bmad` tracking.
+  + Elements with electric multipoles: The particle time at the exit end was calculated assuming a constant velocity.
+  + `symp_lie_bmad` tracking with electric multipoles or radiation: z and the transfer matrix were also calculated assuming
+    a constant momentum. This affects the matrix of a wiggler when radiation damping is on.
+
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.
