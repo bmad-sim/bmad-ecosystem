@@ -6,6 +6,11 @@
 ! E_ref is used in the computation instead of s_rel since s_rel is ambiguous if
 ! s_rel corresponds to a slice boundary.
 !
+! When s_rel must be used, s_rel can have round-off error since it is generally computed by subtracting two
+! s-positions. To prevent RF kicks from being missed, a point within bmad_com%significant_length of
+! the first kick is considered to be before the kick and a point within bmad_com%significant_length of
+! any other kick, or of the exit end, is considered to be after the kick.
+!
 ! Input:
 !   E_ref         -- real(rp): Reference energy of step. If negative, ignore and use s_rel.
 !   s_rel         -- real(rp): S-position relative to the beginning of the element
@@ -22,7 +27,7 @@ use bmad_routine_interface, dummy => ele_rf_step_index
 implicit none
 
 type (ele_struct) :: ele
-real(rp) E_ref, dE, dE_rel, s_rel, r_rel
+real(rp) E_ref, dE, s_rel, s_act, s_tol
 integer ix_step, n_step
 character(*), parameter :: r_name = 'ele_rf_step_index'
 
@@ -42,19 +47,19 @@ dE = ele%value(E_tot$) - ele%value(E_tot_start$)
 
 if (dE == 0 .or. E_ref < 0) then
   if (ele%rf%ds_step == 0) then   ! That is, L_active = 0
-    if (s_rel < ele%value(l$)) then
+    s_tol = min(bmad_com%significant_length, 0.1_rp * abs(ele%value(l$)))
+    if (s_rel < ele%value(l$) - s_tol) then
       ix_step = 0
     else
       ix_step = n_step + 1
     endif
   else
-    r_rel = (s_rel - 0.5_rp * (ele%value(l$) - ele%value(l_active$))) / ele%rf%ds_step
-    if (r_rel <= 0) then
+    s_tol = min(bmad_com%significant_length, 0.1_rp * ele%rf%ds_step)
+    s_act = s_rel - 0.5_rp * (ele%value(l$) - ele%value(l_active$))  ! Position relative to the first kick.
+    if (s_act <= s_tol) then
       ix_step = 0
-    elseif (r_rel > n_step) then
-      ix_step = n_step + 1
     else
-      ix_step = int(r_rel) + 1
+      ix_step = min(int((s_act + s_tol) / ele%rf%ds_step), n_step) + 1
     endif
   endif
 

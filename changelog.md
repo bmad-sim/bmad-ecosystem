@@ -10,6 +10,12 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-02 Fixed: RF kicks were missed in `bmad_standard` tracking through an `lcavity` with no reference energy change (for
+  example, `phi0 = 0.25` or zero voltage). Due to round-off error in the s-positions, all of the kicks (if `l_active` is
+  zero), or the last half kick (if `l_active` is equal to `l`), could be missed depending upon the position of the cavity
+  in the lattice. With a low velocity ion, this could also stop tracking with a "STARTING ORBIT NOT PROPERLY INITIALIZED"
+  error. Additionally, `p0c` is now exactly constant through an `lcavity` when the reference energy does not change.
+
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.

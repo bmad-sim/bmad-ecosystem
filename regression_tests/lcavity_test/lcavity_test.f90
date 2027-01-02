@@ -6,6 +6,8 @@
 !      This is done for normal and reversed elements and for forward and backward tracking.
 !   2) A reversed lcavity with zero voltage tracks like a drift.
 !   3) A particle that is decelerated below its rest mass is marked as lost.
+!   4) With no reference energy change, tracking is independent of the s-position of the lcavity.
+!   5) A low velocity ion can be tracked through zero voltage cavities.
 !-
 
 program lcavity_test
@@ -20,8 +22,8 @@ type (branch_struct), pointer :: branch
 type (coord_struct) orb0, orb1, orb_drift, orb_p, orb_m
 type (coord_struct), allocatable :: orbit(:)
 
-real(rp) mat(6,6), mat_fd(6,6), vec0(6), del
-integer i, j, ie, idir, track_state
+real(rp) mat(6,6), mat_fd(6,6), vec0(6), del, vec_first(6), diff
+integer i, j, ie, ib, idir, track_state
 logical err
 character(40) name, str
 
@@ -100,6 +102,40 @@ call mat_make_unit(mat)
 call track1_bmad (orb1, ele, branch%param, mat6 = mat, make_matrix = .true.)
 write (1, '(3a)')          '"Decel-Lost-Mat:State"  STR  "', trim(coord_state_name(orb1%state)), '"'
 write (1, '(a, l1, a)')    '"Decel-Lost-Mat:Has-NaN" STR  "', any(orb1%vec /= orb1%vec) .or. any(mat /= mat), '"'
+
+! Tracking must be independent of the s-position of the element.
+
+do ib = 2, 3
+  branch => lat%branch(ib)
+  do idir = 1, -1, -2
+    name = trim(branch%ele(1)%name) // '-Fwd'
+    if (idir == -1) name = trim(branch%ele(1)%name) // '-Bkwd'
+
+    diff = 0
+    do ie = 1, branch%n_ele_track
+      ele => branch%ele(ie)
+      if (ele%key /= lcavity$) cycle
+      call set_orbit(orb1, vec0, ele, idir)
+      call track1_bmad (orb1, ele, branch%param)
+      if (ie == 1) vec_first = orb1%vec
+      diff = max(diff, maxval(abs(orb1%vec - vec_first)))
+    enddo
+
+    write (1, '(3a, 6es20.12)') '"', trim(name), ':Orbit"         ABS 1e-12', vec_first
+    write (1, '(3a, es12.2)') '"', trim(name), ':S-Dependence"  ABS 1e-12', diff
+  enddo
+enddo
+
+! Low velocity ion.
+
+branch => lat%branch(4)
+call reallocate_coord (orbit, lat, branch%ix_branch)
+call init_coord (orbit(0), vec0, branch%ele(0), downstream_end$)
+call track_all (lat, orbit, branch%ix_branch, track_state)
+ie = branch%n_ele_track
+write (1, '(3a)')          '"Ion:State"     STR  "', trim(coord_state_name(orbit(ie)%state)), '"'
+write (1, '(a, 6es20.12)') '"Ion:Orbit"     ABS 1e-12', orbit(ie)%vec
+write (1, '(a, es12.2)')   '"Ion:dP0c"      ABS 1e-20', branch%ele(ie)%value(p0c$) - branch%ele(0)%value(p0c$)
 
 close (1)
 
