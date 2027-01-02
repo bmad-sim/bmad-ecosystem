@@ -10,6 +10,8 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-02 Fixed: Wild card and class names in the slave list of a `group` or `overlay` now match to super and multipass lords but not to the slaves of the lords. Previously, this was an error (#2342).
+- 2027-01-02 Fixed: A `group` with a slave attribute that cannot be controlled, and that is defined after `expand_lattice`, gives an error and no longer corrupts the lattice (#2342).
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.

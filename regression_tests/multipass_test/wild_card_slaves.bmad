@@ -1,0 +1,31 @@
+! Wild card and class names in the slave lists of controllers must match to the lords and not to the slaves of the lords.
+! Q1 and Q2 are multipass lords where Q1 has been split by a superimposed marker.
+! P1 is a super lord.
+
+no_digested
+parameter[geometry] = open
+parameter[particle] = electron
+beginning[p0c] = 1e9
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+q1: quadrupole, l = 0.1, k1 = 1
+q2: q1
+p1: q1
+p2: q1
+
+mq: marker, superimpose, ref = q1
+mp: marker, superimpose, ref = p1
+
+multi: line[multipass] = (q1, q2)
+lat: line = (multi, p1, p2, multi)
+use, lat
+
+g1: group = {q*[k1]: d}, var = {d}
+o1: overlay = {quadrupole::*[tilt]: d}, var = {d}
+o2: overlay = {p*[k1]: d, p*[x_offset]: 2*d}, var = {d}, gang = F
+
+expand_lattice
+
+g2: group = {quadrupole::*[y_offset]: d}, var = {d}
+o3: overlay = {q*[x_offset]: d}, var = {d}

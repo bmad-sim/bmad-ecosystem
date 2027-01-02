@@ -102,3 +102,21 @@
 "P-6MI" ABS 0    1.000000   -0.000000   -0.000000
 "P-7FR" ABS 0    1.020000    0.000000    2.999900
 "P-7FA" ABS 0    0.010000    0.000000    0.000000
+"Wild-G1-20-1" STR  "Q1 K1"
+"Wild-G1-20-2" STR  "Q2 K1"
+"Wild-O1-21-1" STR  "Q1 TILT"
+"Wild-O1-21-2" STR  "Q2 TILT"
+"Wild-O1-21-3" STR  "P1 TILT"
+"Wild-O1-21-4" STR  "P2 TILT"
+"Wild-O2-22-1" STR  "P1 K1"
+"Wild-O2-22-2" STR  "P1 X_OFFSET"
+"Wild-O2-23-1" STR  "P2 K1"
+"Wild-O2-23-2" STR  "P2 X_OFFSET"
+"Wild-G2-24-1" STR  "Q1 Y_OFFSET"
+"Wild-G2-24-2" STR  "Q2 Y_OFFSET"
+"Wild-G2-24-3" STR  "P1 Y_OFFSET"
+"Wild-G2-24-4" STR  "P2 Y_OFFSET"
+"Wild-O3-25-1" STR  "Q1 X_OFFSET"
+"Wild-O3-25-2" STR  "Q2 X_OFFSET"
+"Refused-group" STR  "T" "F"
+"Refused-group-n_lord" ABS 0  0

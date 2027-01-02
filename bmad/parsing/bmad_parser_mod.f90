@@ -4471,6 +4471,7 @@ main_loop: do n_in = 1, n_ele_max
     do ip = 1, size(pele%control)
       pc => pele%control(ip)
       call lat_ele_locator (pc%name, lat, m_eles(ip)%eles, m_eles(ip)%n_loc, err)
+      call remove_slaves_of_matched_lords (m_eles(ip)%eles, m_eles(ip)%n_loc)
       n_loc = m_eles(ip)%n_loc
       n_slave = n_slave + n_loc
 
@@ -4904,6 +4905,45 @@ lat%ele(ix_lord)%value(gang$) = lord%value(gang$)
 err_flag = .false.
 
 end subroutine make_this_overlay_group_lord
+
+!-------------------------------------------------------------------------
+! contains
+
+! If both a super or multipass lord and its slaves match the same name, remove the slaves from the list.
+! This happens when the name has wild card characters or is of the form "<class>::<name>".
+! The attributes of the slaves are controlled through the lord.
+
+subroutine remove_slaves_of_matched_lords (eles, n_loc)
+
+type (ele_pointer_struct), allocatable :: eles(:)
+type (ele_struct), pointer :: lord
+
+integer n_loc, n, i, j, k
+logical keep(n_loc)
+
+!
+
+do i = 1, n_loc
+  keep(i) = .true.
+  if (eles(i)%ele%slave_status /= super_slave$ .and. eles(i)%ele%slave_status /= multipass_slave$) cycle
+  do j = 1, eles(i)%ele%n_lord
+    lord => pointer_to_lord(eles(i)%ele, j)
+    if (lord%lord_status /= super_lord$ .and. lord%lord_status /= multipass_lord$) cycle
+    do k = 1, n_loc
+      if (associated(eles(k)%ele, lord)) keep(i) = .false.
+    enddo
+  enddo
+enddo
+
+n = 0
+do i = 1, n_loc
+  if (.not. keep(i)) cycle
+  n = n + 1
+  eles(n) = eles(i)
+enddo
+n_loc = n
+
+end subroutine remove_slaves_of_matched_lords
 
 end subroutine parser_add_lords
 

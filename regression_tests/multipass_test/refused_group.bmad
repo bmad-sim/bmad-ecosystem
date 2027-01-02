@@ -1,0 +1,20 @@
+! The group here is not valid since it controls a multipass slave. This should give an error and the lattice
+! must not be left with inconsistent bookkeeping.
+
+no_digested
+parameter[geometry] = open
+parameter[particle] = electron
+beginning[p0c] = 1e9
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+q1: quadrupole, l = 0.1, k1 = 1
+q2: q1
+
+multi: line[multipass] = (q1, q2)
+lat: line = (multi, multi)
+use, lat
+
+expand_lattice
+
+g: group = {q1[k1]: d, q2\1[k1]: d}, var = {d}

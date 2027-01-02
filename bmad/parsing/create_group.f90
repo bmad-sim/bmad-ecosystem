@@ -35,7 +35,6 @@ type (ele_struct), target :: lord
 type (lat_struct), pointer :: lat
 type (ele_struct), pointer :: slave
 type (control_struct)  contrl(:)
-type (branch_struct), pointer :: branch
 type (control_struct), pointer :: c
 
 integer i, j, n_control, n_con, is, iv, n, ix_attrib
@@ -49,6 +48,7 @@ character(40) attrib_name, check_name
 
 n_control = size(contrl)
 lat => lord%branch%lat
+err = .true.
 
 do i = 1, n_control
   ix_slave  = contrl(i)%slave%ix_ele
@@ -85,23 +85,14 @@ do iv = 1, size(lord%control%var)
   call upcase_string(lord%control%var(iv)%name)
 enddo
 
-! loop over all controlled attributes
+! First check that all the slave attributes can be controlled. This must be done before any of the
+! bookkeeping is modified so that the lattice is still valid if there is an error.
 
 do i = 1, n_control
 
-  ! For position control: We need to figure out the elements that
-  ! need to be controlled.
-  ! Find beginning and ending positions of element
-  ! if a super_lord then we must go to the slave elements to find the ends
-  ! else not a super lord so finding the ends is simple
-
-  ix_slave = contrl(i)%slave%ix_ele
-  ix_branch = contrl(i)%slave%ix_branch
+  ix_attrib = contrl(i)%ix_attrib
   attrib_name = contrl(i)%attribute
-  branch => lat%branch(ix_branch)
-
-  slave => branch%ele(ix_slave)
-  if (slave%slave_status == free$) slave%slave_status = minor_slave$
+  slave => pointer_to_ele(lat, contrl(i)%slave)
 
   ! If the slave attribute is a multipole component, make sure it exists.
 
@@ -125,11 +116,16 @@ do i = 1, n_control
   free = attribute_free (slave, check_name, .true., .false., .true.)
   if (.not. free) then
     call parser_error ('SLAVE ATTRIBUTE ' // quote(attrib_name) // ' NOT FREE TO VARY FOR GROUP LORD: ' // lord%name)
-    err = .true.
     return
   endif
+enddo
 
-  !
+! Loop over all controlled attributes
+
+do i = 1, n_control
+
+  slave => pointer_to_ele(lat, contrl(i)%slave)
+  if (slave%slave_status == free$) slave%slave_status = minor_slave$
 
   n_con = n_con + 1
   if (n_con > size(lat%control)) call reallocate_control (lat, n_con+100)
