@@ -337,6 +337,24 @@ call csr_kicks (lat_low, bunch_init, dkick)
 write (1, '(a, es16.8)') '"CSR-Low-Energy-Drift-dpz" ABS 1e-14', maxval(abs(dkick(6,:)))
 
 !-------------------------------------------------------------
+! The kicks must not depend upon the arrival time of the bunch.
+
+beam_init%sig_pz = 1e-3_rp
+call ran_seed_put(1)
+call init_bunch_distribution (lat_hh%branch(0)%ele(0), lat_hh%branch(0)%param, beam_init, 0, bunch_init)
+call csr_kicks (lat_hh, bunch_init, dkick)
+call shift_bunch_time (bunch_init, 1e-6_rp)
+call csr_kicks (lat_hh, bunch_init, dkick_split)
+write (1, '(a, es16.8)') '"CSR-Time-Offset-dpz" ABS 1e-6', rms_rel_diff(dkick_split(6,:), dkick(6,:))
+
+call ran_seed_put(1)
+call init_bunch_distribution (lat_low%branch(0)%ele(0), lat_low%branch(0)%param, beam_init, 0, bunch_init)
+call csr_kicks (lat_low, bunch_init, dkick, slice$)
+call shift_bunch_time (bunch_init, 1e-6_rp)
+call csr_kicks (lat_low, bunch_init, dkick_split, slice$)
+write (1, '(a, 3es16.8)') '"SC-Slice-Time-Offset-dpx,dpy,dpz" ABS 1e-6', (rms_rel_diff(dkick_split(i,:), dkick(i,:)), i = 2, 6, 2)
+
+!-------------------------------------------------------------
 contains
 
 ! Change in particle coordinates due to the 1D CSR kicks when tracking a bunch through a lattice branch.
@@ -383,6 +401,26 @@ do j = 1, size(bunch_on%particle)
 enddo
 
 end subroutine csr_kicks
+
+!-------------------------------------------------------------
+! Adds a constant time to all the particles in a bunch.
+
+subroutine shift_bunch_time (bunch, dt)
+
+type (bunch_struct), target :: bunch
+type (coord_struct), pointer :: p
+real(rp) dt
+integer i
+
+!
+
+do i = 1, size(bunch%particle)
+  p => bunch%particle(i)
+  p%t = p%t + dt
+  p%vec(5) = p%vec(5) - p%beta * c_light * dt
+enddo
+
+end subroutine shift_bunch_time
 
 !-------------------------------------------------------------
 ! RMS of (a - b) relative to the RMS of b.

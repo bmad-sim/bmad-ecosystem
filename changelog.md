@@ -10,6 +10,7 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-02 Fixed: 1D CSR (`csr_method = 1_dim`) and slice space charge (`space_charge_method = slice`): The kicks no longer depend upon the arrival time of the bunch. This matters when the particles have large time offsets (#2369).
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.
