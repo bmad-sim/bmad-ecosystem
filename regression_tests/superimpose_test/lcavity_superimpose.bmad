@@ -1,0 +1,30 @@
+! Elements superimposed on lcavities with bmad_standard tracking.
+! The reference energy at a super_slave boundary must not depend upon the number of RF steps.
+
+no_digested
+
+parameter[geometry] = open
+parameter[particle] = electron
+beginning[e_tot] = 100e6
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+
+! The active region of cav1 is shorter than the cavity and mk1 is at the start of the active region.
+! The cavities of the multipass line are seen with two different energies.
+
+l_act = 10 * c_light / (2 * 1000e6)
+
+dr: drift, l = 0.3
+cav1: lcavity, l = 3, rf_frequency = 1000e6, n_cell = 10, voltage = 30e6, phi0 = 0.02, ks = 0.1
+cav2: lcavity, l = 2, rf_frequency = 1300e6, voltage = -20e6, cavity_type = traveling_wave
+cav3: lcavity, l = 1, rf_frequency = 500e6, voltage = 10e6, phi0 = 0.01
+
+mk1: marker, superimpose, ref = cav1, ref_origin = beginning, offset = (3 - l_act) / 2
+mk2: marker, superimpose, ref = cav1, ref_origin = beginning, offset = 1.3
+mk3: marker, superimpose, ref = cav2, ref_origin = beginning, offset = 0.7
+mk4: marker, superimpose, ref = cav2, ref_origin = beginning, offset = 1.9
+mk5: marker, superimpose, ref = cav3, ref_origin = beginning, offset = 0.3
+
+mline: line[multipass] = (cav3, dr)
+lat: line = (dr, cav1, dr, cav2, dr, mline, mline)
+use, lat

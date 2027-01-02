@@ -69,7 +69,7 @@ track_spin = (bmad_com%spin_tracking_on .and. ele%spin_tracking_method == tracki
 make_mat = logic_option(.false., make_matrix)
 lord => pointer_to_super_lord(ele)
 mc2 = mass_of(orbit%species)
-n_steps = ubound(lord%rf%steps, 1) - 1
+n_steps = ubound(lord%rf%steps, 1) - 1          ! Can be different from ele%value(n_rf_steps$).
 
 s_dir = orbit%time_dir * orbit%direction        ! Longitudinal propagation direction 
 body_dir = orbit%direction * ele%orientation    ! Forward time direction of travel with respect to body coordinates
@@ -98,9 +98,23 @@ if (ele%value(l$) == 0) then
   return
 endif
 
-! Calculate tracking start and end steps
+! Calculate tracking start and end steps.
+! If not a slave then the start and end are at the ends of the element.
 
-if (s_dir == 1) then
+if (ele%slave_status /= super_slave$ .and. ele%slave_status /= slice_slave$) then
+  if (s_dir == 1) then
+    s_now = 0
+    s_end = ele%value(l$)
+    ix_step_start = 0
+    ix_step_end   = n_steps + 1
+  else
+    s_now = ele%value(l$)
+    s_end = 0
+    ix_step_start = n_steps + 1
+    ix_step_end   = 0
+  endif
+
+elseif (s_dir == 1) then
   s_now = ele%s_start - lord%s_start
   s_end = ele%s       - lord%s_start
   ix_step_start = ele_rf_step_index(ele%value(E_tot_start$), s_now, lord)
@@ -130,7 +144,7 @@ if (s_dir == 1) then
     if (orbit%state /= alive$) return
 
     ! Entrence fringe?
-    if (ix_step == 0 .and. s_now == step%s .and. fringe_here(lord, orbit, first_track_edge$)) then
+    if (ix_step == 0 .and. ix_step /= ix_step_end .and. s_now == step%s .and. fringe_here(lord, orbit, first_track_edge$)) then
       phase = this_rf_phase(orbit, ele, lord, lord%rf%steps(0))
       call rf_coupler_kick (ele, param, first_track_edge$, phase, orbit, mat6, make_mat)
       call fringe_kick(orbit, lord, +1, phase, body_dir, mc2, mat6, make_mat)
@@ -139,10 +153,10 @@ if (s_dir == 1) then
 
     ! Stair step kick
     if (ix_step /= ix_step_end) then
-      call this_pondermotive_transverse_kick(orbit, lord, step, upstream_end$, body_dir, mat6, make_mat)
+      call this_pondermotive_transverse_kick(orbit, lord, step%ix_step, upstream_end$, body_dir, mat6, make_mat)
       call this_energy_kick(orbit, lord, step, body_dir, mat6, make_mat)
       if (orbit%state /= alive$) return
-      call this_pondermotive_transverse_kick(orbit, lord, step, downstream_end$, body_dir, mat6, make_mat)
+      call this_pondermotive_transverse_kick(orbit, lord, step%ix_step, downstream_end$, body_dir, mat6, make_mat)
     endif
 
     ! Exit fringe?
@@ -173,7 +187,7 @@ if (s_dir == -1) then
     if (orbit%state /= alive$) return
 
     ! Entrence fringe?
-    if (ix_step == n_steps+1 .and. s_now == step%s0 .and. fringe_here(ele, orbit, first_track_edge$)) then
+    if (ix_step == n_steps+1 .and. ix_step /= ix_step_end .and. s_now == step%s0 .and. fringe_here(lord, orbit, first_track_edge$)) then
       phase = this_rf_phase(orbit, ele, lord, lord%rf%steps(n_steps))
       call rf_coupler_kick (ele, param, first_track_edge$, phase, orbit, mat6, make_mat)
       call fringe_kick(orbit, lord, +1, phase, body_dir, mc2, mat6, make_mat)
@@ -183,14 +197,14 @@ if (s_dir == -1) then
     ! Stair step kick
     if (ix_step /= ix_step_end) then
       step0 => lord%rf%steps(ix_step-1)
-      call this_pondermotive_transverse_kick(orbit, lord, step0, downstream_end$, body_dir, mat6, make_mat)
+      call this_pondermotive_transverse_kick(orbit, lord, step0%ix_step, downstream_end$, body_dir, mat6, make_mat)
       call this_energy_kick(orbit, lord, step0, body_dir, mat6, make_mat)
       if (orbit%state /= alive$) return
-      call this_pondermotive_transverse_kick(orbit, lord, step0, upstream_end$, body_dir, mat6, make_mat)
+      call this_pondermotive_transverse_kick(orbit, lord, step0%ix_step, upstream_end$, body_dir, mat6, make_mat)
     endif
 
     ! Exit fringe?
-    if (ix_step == 1 .and. s_now == step%s0 .and. fringe_here(ele, orbit, second_track_edge$)) then
+    if (ix_step == 1 .and. s_now == step%s0 .and. fringe_here(lord, orbit, second_track_edge$)) then
       phase = this_rf_phase(orbit, ele, lord, lord%rf%steps(0))
       call fringe_kick(orbit, lord, -1, phase, body_dir, mc2, mat6, make_mat)
       if (orbit%state /= alive$) return
@@ -426,16 +440,15 @@ end subroutine this_energy_kick
 !---------------------------------------------------------------------------------------
 ! contains
 
-subroutine this_pondermotive_transverse_kick(orbit, lord, step, this_end, body_dir, mat6, make_mat)
+subroutine this_pondermotive_transverse_kick(orbit, lord, ix_step, this_end, body_dir, mat6, make_mat)
 
 type (coord_struct) orbit
 type (ele_struct) lord
-type (rf_stair_step_struct) :: step
 
-real(rp) coef, kmat(6,6), rel_p, dz
+real(rp) coef, kmat(6,6), rel_p, dz, ds_drift
 real(rp), optional :: mat6(6,6)
 
-integer this_end, body_dir, n_step
+integer ix_step, ix_drift, this_end, body_dir
 logical make_mat
 
 ! The pondermotive force only occurs if there is a EM wave in the opposite direction from the direction of travel.
@@ -443,18 +456,23 @@ logical make_mat
 if (nint(lord%value(cavity_type$)) == traveling_wave$ .and. body_dir == 1) return
 if (lord%value(l_active$) == 0) return
 if (.not. ele%is_on) return
-!
 
-n_step = nint(lord%value(n_rf_steps$))
-if (body_dir == 1) then
-  if ((step%ix_step == 0 .and. this_end == upstream_end$) .or. (step%ix_step == n_step .and. this_end == downstream_end$)) return
+! The kick is from half of the drift on one side of the kick point.
+! There is no kick from the drifts outside of the active region.
+
+if ((body_dir == 1) .eqv. (this_end == upstream_end$)) then
+  ix_drift = ix_step
 else
-  if ((step%ix_step == 0 .and. this_end == downstream_end$) .or. (step%ix_step == n_step .and. this_end == upstream_end$)) return
+  ix_drift = ix_step + 1
 endif
+
+if (ix_drift == 0 .or. ix_drift == n_steps+1) return
+ds_drift = lord%rf%steps(ix_drift)%s - lord%rf%steps(ix_drift)%s0
+if (ds_drift == 0) return
 
 rel_p = 1.0_rp + orbit%vec(6)
 coef = (lord%value(field_autoscale$)*lord%value(voltage_tot$)/lord%value(l_active$))**2 * &
-                                      orbit%time_dir * lord%value(l_active$) / (16.0_rp * orbit%p0c**2 * rel_p * n_step)
+                                      orbit%time_dir * ds_drift / (16.0_rp * orbit%p0c**2 * rel_p)
 
 if (make_mat) then
   call mat_make_unit(kmat)

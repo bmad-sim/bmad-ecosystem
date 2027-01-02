@@ -36,7 +36,7 @@ integer status, i, j, nn
 
 ! Symetrize reference times
 
-nn = nint(lrf_ele_ptr%value(n_rf_steps$))
+nn = ubound(lrf_ele_ptr%rf%steps, 1) - 1
 lrf_ele_ptr%rf%steps(nn+1)%time = delta_ref_time
 lrf_ele_ptr%value(delta_ref_time$) = delta_ref_time
 lrf_ele_ptr%ref_time = lrf_ele_ptr%value(ref_time_start$) + delta_ref_time
@@ -73,7 +73,7 @@ integer i, nn, status
 ! Track through lcavity to compute the difference between "actual" energy gain and wanted (reference) energy gain.
 
 lrf_ele_ptr%value(field_autoscale$) = field_scale
-nn = nint(lrf_ele_ptr%value(n_rf_steps$))
+nn = ubound(lrf_ele_ptr%rf%steps, 1) - 1
 E_tot = lrf_ele_ptr%value(E_tot_start$)
 pc = lrf_ele_ptr%value(p0c_start$)
 t = 0
@@ -104,6 +104,18 @@ end module lcavity_rf_step_setup_priv
 ! Subroutine lcavity_rf_step_setup(ele)
 !
 ! Routine to construct the RF step parameters in ele%rf.
+!
+! If the element is a super_lord, the active region is divided into segments with the segment boundaries at the
+! boundaries between the super_slaves. The steps are laid out separately in each segment with half kicks at both ends of
+! a segment. At a super_slave boundary there is thus a half kick, a step of zero length, and another half kick. The
+! reference energy of the zero length step, which is the reference energy at the boundary, does not depend
+! upon the number of steps.
+!
+! The steps of a multipass_lord must be the same for all the multipass_slaves so the segment boundaries of a
+! multipass_lord are the super_slave boundaries of all the passes.
+!
+! No step is longer than L_active / n_rf_steps. If there is only one segment, the number of steps is n_rf_steps.
+! Otherwise the number of steps can be larger.
 !
 ! Input:
 !   ele                    -- ele_struct: Lcavity element.
@@ -150,16 +162,6 @@ nn = nint(ele%value(n_rf_steps$))
 if (nn < 1) return
 
 if (.not. associated(ele%rf)) allocate(ele%rf)
-if (allocated(ele%rf%steps)) then
-  if (ubound(ele%rf%steps, 1) /= nn+1) deallocate(ele%rf%steps)
-endif
-
-if (.not. allocated(ele%rf%steps)) then
-  allocate(ele%rf%steps(0:nn+1))
-  do i = 0, nn+1
-    ele%rf%steps(i)%ix_step = i
-  enddo
-endif
 
 if (ele%slave_status /= multipass_slave$) then
   ele%value(phi0_autoscale$) = 0
@@ -210,44 +212,94 @@ contains
 subroutine this_free_ele_rf_setup(ele)
 
 type (ele_struct), target :: ele
-type (branch_struct), pointer :: branch
+type (rf_stair_step_struct), pointer :: step
 
-real(rp) t, ds, beta, E_tot0, E_tot1, fac, scale, dE_ref, p0c, p1c, mass, phi, s0
-integer i, nn
+real(rp), allocatable :: s_seg(:)   ! Segment boundaries with respect to the start of the active region.
+real(rp), allocatable :: width(:)   ! Step lengths normalized by the length of the active region.
+real(rp) t, beta, dE_ref, s0, l_active
+integer i, j, k, n_rf, nn, n_seg
+integer, allocatable :: n_step(:)   ! Number of steps in a segment.
 
-! Set e_tot$ and p0c$
+! Divide the active region into segments.
 
-phi = twopi * ele%value(phi0$)
-if (.not. bmad_com%absolute_time_tracking) phi = phi + twopi * ele%value(phi0_multipass$)
+n_rf = nint(ele%value(n_rf_steps$))
+l_active = ele%value(l_active$)
+s0 = 0.5_rp * (ele%value(l$) - l_active)
+call get_rf_segments(ele, s_seg)
+n_seg = ubound(s_seg, 1)
 
-!
+allocate (n_step(n_seg))
+if (n_seg == 1) then
+  n_step(1) = n_rf
+else
+  do k = 1, n_seg     ! The 1e-6 is to avoid an extra step due to round-off.
+    n_step(k) = max(1, ceiling(n_rf * (s_seg(k) - s_seg(k-1)) / l_active - 1e-6_rp))
+  enddo
+endif
 
-nn = nint(ele%value(n_rf_steps$))
-scale = 1.0_rp / nn
-ds = ele%value(l_active$) * scale
-ele%rf%ds_step = ds
-mass = mass_of(ele%ref_species)
+nn = sum(n_step) + n_seg - 1    ! Includes the zero length steps in between segments.
 
-dE_ref = (ele%value(E_tot$) - ele%value(E_tot_start$)) * scale
-E_tot0 = ele%value(E_tot_start$)
-E_tot1 = E_tot0 + 0.5_rp * dE_ref
-p0c = ele%value(p0c_start$)
-s0 = 0.5_rp * (ele%value(l$) - ele%value(l_active$))
-beta = p0c / E_tot0
-t = s0 / (c_light * beta)
-call convert_total_energy_to(E_tot1, ele%ref_species, pc = p1c)
-ele%rf%steps(0) = rf_stair_step_struct(E_tot0, E_tot1, p0c, p1c, 0.5_rp * scale, t, 0.0_rp, s0, 0)
+if (allocated(ele%rf%steps)) then
+  if (ubound(ele%rf%steps, 1) /= nn+1) deallocate(ele%rf%steps)
+endif
+if (.not. allocated(ele%rf%steps)) allocate(ele%rf%steps(0:nn+1))
 
-fac = 1.0_rp
-do i = 1, nn
-  E_tot0 = E_tot1
-  if (i == nn) fac = 0.5_rp
-  E_tot1 = E_tot0 + fac * dE_ref
-  p0c = p1c
-  call convert_total_energy_to(E_tot1, ele%ref_species, pc = p1c)
-  beta = p0c / E_tot0
-  t = t + ds / (c_light * beta)
-  ele%rf%steps(i) = rf_stair_step_struct(E_tot0, E_tot1, p0c, p1c, fac*scale, t, (i-1)*ds+s0, i*ds+s0, i)
+! Step positions.
+! Step #0 is the drift before the active region and step #(nn+1) is the drift after the active region.
+
+allocate (width(0:nn+1))
+width = 0
+ele%rf%ds_step = l_active / n_rf
+ele%rf%steps(0)%s0 = 0
+ele%rf%steps(0)%s  = s0
+i = 0
+
+do k = 1, n_seg
+  if (k > 1) then       ! Zero length step
+    i = i + 1
+    ele%rf%steps(i)%s0 = ele%rf%steps(i-1)%s
+    ele%rf%steps(i)%s  = ele%rf%steps(i-1)%s
+  endif
+
+  do j = 1, n_step(k)
+    i = i + 1
+    width(i) = 1.0_rp / n_step(k)
+    if (n_seg > 1) width(i) = width(i) * (s_seg(k) - s_seg(k-1)) / l_active
+    ele%rf%steps(i)%s0 = ele%rf%steps(i-1)%s
+    if (j == n_step(k) .and. k < n_seg) then
+      ele%rf%steps(i)%s = s_seg(k) + s0
+    else
+      ele%rf%steps(i)%s = s_seg(k-1) + j * (l_active * width(i)) + s0
+    endif
+  enddo
+enddo
+
+! Reference energy and time.
+! The kick at the end of a step is half the sum of the widths of the step and the next step.
+
+dE_ref = ele%value(E_tot$) - ele%value(E_tot_start$)
+t = 0
+
+do i = 0, nn
+  step => ele%rf%steps(i)
+  step%ix_step = i
+  step%scale = 0.5_rp * (width(i) + width(i+1))
+
+  if (i == 0) then
+    step%E_tot0 = ele%value(E_tot_start$)
+    step%p0c = ele%value(p0c_start$)
+    beta = step%p0c / step%E_tot0
+    t = s0 / (c_light * beta)
+  else
+    step%E_tot0 = ele%rf%steps(i-1)%E_tot1
+    step%p0c = ele%rf%steps(i-1)%p1c
+    beta = step%p0c / step%E_tot0
+    t = t + l_active * width(i) / (c_light * beta)
+  endif
+
+  step%time = t
+  step%E_tot1 = step%E_tot0 + step%scale * dE_ref
+  call convert_total_energy_to(step%E_tot1, ele%ref_species, pc = step%p1c)
 enddo
 
 ele%rf%steps(nn)%E_tot1 = ele%value(E_tot$)
@@ -259,6 +311,91 @@ ele%ref_time = ele%value(ref_time_start$) + t
 ele%value(delta_ref_time$) = t
  
 end subroutine this_free_ele_rf_setup
+
+!----------------------------------------------------------------------------------------------------
+! contains
+
+! Routine to return the boundaries s_seg(0:n_seg) of the segments with respect to the start of the active region.
+! s_seg(0) is zero and s_seg(n_seg) is L_active.
+
+subroutine get_rf_segments(ele, s_seg)
+
+type (ele_struct), target :: ele
+type (ele_struct), pointer :: slave
+
+real(rp), allocatable :: s_seg(:)
+integer i
+
+!
+
+allocate (s_seg(0:1))
+s_seg(0) = 0
+s_seg(1) = ele%value(l_active$)
+
+if (ele%lord_status == super_lord$) then
+  call add_super_slave_boundaries (ele, ele, .false., s_seg)
+
+! With multipass the kick times are made to have mirror symmetry so the steps must have mirror symmetry as well.
+
+elseif (ele%lord_status == multipass_lord$) then
+  do i = 1, ele%n_slave
+    slave => pointer_to_slave(ele, i)
+    if (slave%lord_status == super_lord$) call add_super_slave_boundaries (ele, slave, .true., s_seg)
+  enddo
+endif
+
+end subroutine get_rf_segments
+
+!----------------------------------------------------------------------------------------------------
+! contains
+
+subroutine add_super_slave_boundaries (ele, super_lord, add_mirror, s_seg)
+
+type (ele_struct) ele
+type (ele_struct), target :: super_lord
+type (ele_struct), pointer :: slave
+
+real(rp), allocatable :: s_seg(:)
+real(rp) s
+integer i
+logical add_mirror
+
+!
+
+do i = 1, super_lord%n_slave - 1
+  slave => pointer_to_slave(super_lord, i)
+  s = slave%s - super_lord%s_start - 0.5_rp * (ele%value(l$) - ele%value(l_active$))
+  call add_boundary (s, s_seg)
+  if (add_mirror) call add_boundary (ele%value(l_active$) - s, s_seg)
+enddo
+
+end subroutine add_super_slave_boundaries
+
+!----------------------------------------------------------------------------------------------------
+! contains
+
+! Boundaries that are outside of the active region, or that are already in the list, are ignored.
+
+subroutine add_boundary (s, s_seg)
+
+real(rp) s
+real(rp), allocatable :: s_seg(:), temp(:)
+integer n, ix
+
+!
+
+n = ubound(s_seg, 1)
+if (s < s_seg(0) .or. s > s_seg(n)) return
+if (any(abs(s - s_seg) < bmad_com%significant_length)) return
+
+ix = count(s_seg < s)     ! s_seg(0:ix-1) are before s.
+allocate (temp(0:n+1))
+temp(0:ix-1) = s_seg(0:ix-1)
+temp(ix) = s
+temp(ix+1:n+1) = s_seg(ix:n)
+call move_alloc (temp, s_seg)
+
+end subroutine add_boundary
 
 !----------------------------------------------------------------------------------------------------
 ! contains
@@ -283,7 +420,7 @@ if (.not. associated(lord%rf)) call lcavity_rf_step_setup(lord)
 
 ele%rf = lord%rf
 steps => ele%rf%steps
-nn = nint(lord%value(n_rf_steps$))
+nn = ubound(steps, 1) - 1
 
 step => steps(0)
 step%E_tot0 = ele%value(E_tot_start$)
