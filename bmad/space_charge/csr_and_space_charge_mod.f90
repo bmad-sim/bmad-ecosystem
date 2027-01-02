@@ -172,7 +172,7 @@ subroutine track1_bunch_csr (bunch, ele, centroid, err, s_start, s_end, bunch_tr
 implicit none
 
 type (bunch_struct), target :: bunch
-type (coord_struct), pointer :: pt, c0
+type (coord_struct), pointer :: pt
 type (ele_struct), target :: ele
 type (bunch_track_struct), optional :: bunch_track
 type (branch_struct), pointer :: branch
@@ -183,7 +183,7 @@ type (csr_ele_info_struct), pointer :: eleinfo
 type (coord_struct), target :: centroid(0:)
 
 real(rp), optional :: s_start, s_end
-real(rp) s0_step, ds_step
+real(rp) s0_step, ds_step, pc_ave
 
 integer i, j, n, ie, ns, nb, n_step, n_live, i_step
 integer :: iu_wake
@@ -197,11 +197,7 @@ err = .true.
 csr%kick_ele => ele    ! Element where the kick pt is == ele tracked through.
 branch => pointer_to_branch(ele)
 
-if (ele%space_charge_method == fft_3d$) then
-  c0 => centroid(ele%ix_ele)
-  call convert_pc_to((1+c0%vec(6)) * c0%p0c, c0%species, gamma = csr%mesh3d%gamma)
-  csr%mesh3d%nhi = space_charge_com%space_charge_mesh_size
-endif
+if (ele%space_charge_method == fft_3d$) csr%mesh3d%nhi = space_charge_com%space_charge_mesh_size
 
 if (centroid(ele%ix_ele)%state /= alive$) then
   call out_io (s_error$, r_name, &
@@ -320,6 +316,13 @@ do i_step = 0, n_step
   ! The energy at the kick point and the position of the kick point on the centroid orbit.
 
   call csr_kick_point_calc (ele, s0_step, csr)
+
+  ! The mesh calculation is done in the rest frame of the bunch at the kick point.
+
+  if (ele%space_charge_method == fft_3d$) then
+    pc_ave = sum((1 + bunch%particle%vec(6)) * bunch%particle%p0c, bunch%particle%state == alive$) / n_live
+    call convert_pc_to (pc_ave, csr%species, gamma = csr%mesh3d%gamma)
+  endif
 
   ! ns = 0 is the unshielded kick.
 

@@ -3,21 +3,21 @@ program cathode_sc_test
 use bmad
 use space_charge_mod
 use beam_utils, only: init_beam_distribution
-use beam_mod, only: track1_bunch
+use beam_mod, only: track1_bunch, track_beam
 use open_spacecharge_mod, only: osc_freespace_solver2, osc_get_cgrn_freespace
 
 implicit none
 
 type (lat_struct) :: lat
 type (ele_struct), pointer :: ele
-type (beam_struct), target :: beam
+type (beam_struct), target :: beam, beam0
 type (bunch_struct), pointer :: bunch
 type (coord_struct), pointer :: p
 type (coord_struct) :: p0, delp
 type (beam_init_struct) beam_init
 type (coord_struct), allocatable :: centroid(:)
 
-real(rp) sigma(2), nk(2), dnk(2,2)
+real(rp) sigma(2), nk(2), dnk(2,2), sig_x(2)
 logical err
 integer i
 
@@ -138,6 +138,35 @@ write (1, '(a, es20.10)') '"grid:vec(5)" ABS  3e-12', delp%vec(5)
 write (1, '(a, es20.10)') '"grid:vec(6)" ABS  3e-12', delp%vec(6)
 write (1, '(a, es20.10)') '"grid:s"      ABS  1e-10', p%s
 write (1, '(a, es20.10)') '"grid:t"      ABS  1e-17', p%t
+
+! Space charge in a cavity with a large energy gain must not depend on how the cavity is cut into super slaves.
+
+beam_init = beam_init_struct()
+beam_init%n_particle = 1000
+beam_init%random_engine = 'quasi'
+beam_init%a_norm_emit = 1e-6_rp
+beam_init%b_norm_emit = 1e-6_rp
+beam_init%sig_z = 1e-3_rp
+beam_init%sig_pz = 1e-3_rp
+beam_init%bunch_charge = 100e-12_rp
+
+do i = 1, 2
+  if (i == 1) call bmad_parser('cavity.bmad', lat)
+  if (i == 2) call bmad_parser('cavity_cut.bmad', lat)
+  call reallocate_coord(centroid, lat)
+  call init_coord(centroid(0), lat%particle_start, lat%ele(0), downstream_end$)
+  call track_all(lat, centroid)
+  if (i == 1) then
+    call init_beam_distribution(lat%ele(0), lat%param, beam_init, beam)
+    beam0 = beam
+  endif
+  beam = beam0   ! Same particles in both cases.
+  call track_beam(lat, beam, err = err, centroid = centroid)
+  bunch => beam%bunch(1)
+  sig_x(i) = sqrt(sum(bunch%particle%vec(1)**2) / size(bunch%particle))
+enddo
+
+write (1, '(a, es12.2)') '"cavity:cut-vs-whole" ABS  1e-6', sig_x(2) / sig_x(1) - 1
 
 ! The FFT convolution of the free space solver against the direct sum over the mesh with the same Green function.
 ! Normalize each component's error by its peak direct-sum field. The offset case models the image charge.

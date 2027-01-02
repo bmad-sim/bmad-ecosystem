@@ -1,0 +1,15 @@
+no_digested
+parameter[geometry] = open
+parameter[particle] = electron
+parameter[p0c] = 1e6
+beginning[beta_a] = 1
+beginning[beta_b] = 1
+
+bmad_com[csr_and_space_charge_on] = T
+space_charge_com[ds_track_step] = 0.05
+space_charge_com[n_bin] = 40
+
+cav: lcavity, l = 1, rf_frequency = 1.3e9, voltage = 10e6, tracking_method = runge_kutta, space_charge_method = fft_3d
+
+lat: line = (cav)
+use, lat
