@@ -23,13 +23,30 @@
 "Slave-Set-QM" ABS 1E-12   0.5000  0.4000
 "Slave-Set-QM\1" ABS 1E-12   0.5000  0.4000
 "Slave-Set-QM\2" ABS 1E-12   0.5000  0.4000
+"Slave-Method-B" STR "1_Dim  Off"
+"Slave-Method-B#1" STR "1_Dim  Off"
+"Slave-Method-B#2" STR "1_Dim  Off"
+"Slave-Method-S" STR "Off  Slice"
+"Slave-Method-S#1" STR "Off  Slice"
+"Slave-Method-S#2" STR "Off  Slice"
+"Slave-Method-QM" STR "Off  Off"
+"Slave-Method-QM\1" STR "1_Dim  Off"
+"Slave-Method-QM\1#1" STR "1_Dim  Off"
+"Slave-Method-QM\2" STR "Off  Off"
+"Slave-Method-QM\2#1" STR "Off  Off"
+"Slave-Method-P" STR "1_Dim  Slice"
+"Slave-Method-P#1" STR "1_Dim  Slice"
+"Slave-Method-Q" STR "Off  Slice"
+"Slave-Method-P\Q" STR "Off  Slice"
 "Slave-Set-Err1" STR "T   0.1000"
 "Slave-Set-Err2" STR "T   0.1000"
 "Slave-Set-Err3" STR "T   0.1000"
-"Slave-Set-Err4" STR "F   0.1000"
+"Slave-Set-Err4" STR "T   0.1000"
 "Slave-Set-Err5" STR "F   0.1000"
 "Slave-Set-Err6" STR "F   0.1000"
 "Slave-Set-Err7" STR "F   0.3000"
+"Slave-Set-Err8" STR "T   0.3000"
+"Slave-Set-Err9" STR "F   0.3000"
 "Control-K1-Q1"   ABS 0  1.20000000
 "Control-TILT-Q1" ABS 0  3.20000000
 "Control-K1-Q2"   ABS 0  2.20000000
