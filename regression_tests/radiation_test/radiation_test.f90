@@ -69,6 +69,26 @@ write (1, *)
 write (1, '(a, 3es14.6)') '"cf_ring-6d-emit" REL 1e-5', mode%a%emittance, mode%b%emittance
 write (1, '(a, 3es14.6)') '"cf_ring-6d-j_damp" REL 1e-5', mode%a%j_damp, mode%b%j_damp
 
+! Horizontal and vertical wigglers with coupling where the reference orbit in the wigglers is a straight line.
+! The emittances from emit_6d and radiation_integrals should be nearly the same.
+
+call bmad_parser('wig_zero_ref.bmad', lat)
+call set_on_off(rfcavity$, lat, off$)
+call reallocate_coord(orbit, lat)
+orbit(0)%vec = 0
+call closed_orbit_calc(lat, orbit, 4)
+call lat_make_mat6(lat, -1, orbit)
+call twiss_at_start(lat)
+call twiss_propagate_all(lat)
+
+call emit_6d(lat%ele(0), .false., mode, sigma_mat, orbit)
+write (1, *)
+write (1, '(a, 2es14.6)') '"wig-emit-6d"       REL 1e-5', mode%a%emittance_no_vert, mode%b%emittance_no_vert
+call radiation_integrals (lat, orbit, mode, -2)
+write (1, '(a, 2es14.6)') '"wig-emit-no_cache" REL 1e-5', mode%a%emittance_no_vert, mode%b%emittance_no_vert
+call radiation_integrals (lat, orbit, mode)
+write (1, '(a, 2es14.6)') '"wig-emit-cache"    REL 1e-5', mode%a%emittance_no_vert, mode%b%emittance_no_vert
+
 !
 
 call bmad_parser('radiation_test.bmad', lat)
@@ -103,8 +123,8 @@ do i = 1, branch%n_ele_max
   write (1, '(a, 4es14.6)') '"i3-' // int_str(i) // '" REL 1E-6', rie1(i)%i3, rie2(i)%i3, rie3(i)%i3, rie4(i)%i3
   write (1, '(a, 4es14.6)') '"i4a-' // int_str(i) // '" REL 1E-6', rie1(i)%i4a, rie2(i)%i4a, rie3(i)%i4a, rie4(i)%i4a
   write (1, '(a, 4es14.6)') '"i4b-' // int_str(i) // '" REL 1E-6', rie1(i)%i4b, rie2(i)%i4b, rie3(i)%i4b, rie4(i)%i4b
-  write (1, '(a, 4es14.6)') '"i5a-' // int_str(i) // '" REL 1E-6', rie1(i)%i5a, rie2(i)%i5a, rie3(i)%i5a, rie4(i)%i5a
-  write (1, '(a, 4es14.6)') '"i5b-' // int_str(i) // '" REL 1E-6', rie1(i)%i5b, rie2(i)%i5b, rie3(i)%i5b, rie4(i)%i5b
+  write (1, '(a, 4es14.6)') '"i5a-' // int_str(i) // '" REL 1E-6', no_tiny([rie1(i)%i5a, rie2(i)%i5a, rie3(i)%i5a, rie4(i)%i5a])
+  write (1, '(a, 4es14.6)') '"i5b-' // int_str(i) // '" REL 1E-6', no_tiny([rie1(i)%i5b, rie2(i)%i5b, rie3(i)%i5b, rie4(i)%i5b])
   write (1, *)
 enddo
 
@@ -129,6 +149,21 @@ close(1)
 
 !---------------------------
 contains
+
+! Values that are only non-zero due to a near cancellation of terms are set to zero since they are sensitive to round-off.
+
+elemental function no_tiny(val) result (val_out)
+
+real(rp), intent(in) :: val
+real(rp) val_out
+
+val_out = val
+if (abs(val) < 1e-25_rp) val_out = 0
+
+end function no_tiny
+
+!---------------------------
+! contains
 
 ! All elements are started with the same orbit.
 ! With zero tolerances the accuracy of the integrations is set by the internal relative tolerance.

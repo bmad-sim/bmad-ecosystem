@@ -119,7 +119,7 @@ ele%x%deta_ds = ele%x%etap / rel_p - orb0(2) / rel_p**2
 
 ele%y%eta     = eta_vec(3)
 ele%y%etap    = eta_vec(4)
-ele%y%deta_ds = eta_vec(4) / rel_p - orb0(4) / rel_p*2
+ele%y%deta_ds = eta_vec(4) / rel_p - orb0(4) / rel_p**2
 
 ele%z%eta     = 0
 ele%z%etap    = 1
@@ -136,6 +136,6 @@ ele%a%deta_ds = ele%a%etap / rel_p - vec(2) / rel_p**2
 
 ele%b%eta     = eta_vec(3)
 ele%b%etap    = eta_vec(4)
-ele%b%deta_ds = eta_vec(4) / rel_p - vec(4) / rel_p*2
+ele%b%deta_ds = eta_vec(4) / rel_p - vec(4) / rel_p**2
 
 end subroutine

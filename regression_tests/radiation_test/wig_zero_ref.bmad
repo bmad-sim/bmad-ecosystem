@@ -1,0 +1,20 @@
+! Cell with a horizontal and a vertical wiggler plus a skew quadrupole. The wiggler poles are bends with zero reference angle so
+! the angle of the orbit in the wigglers is in px and py. Almost all of the emittance comes from this angle.
+
+no_digested
+parameter[e_tot] = 3e9
+parameter[particle] = electron
+parameter[geometry] = closed
+
+qf: quadrupole, l = 0.2, k1 = 1.2
+qd: quadrupole, l = 0.2, k1 = -1.2
+sq: quadrupole, l = 0.1, k1 = 0.5, tilt = pi/4
+d: drift, l = 0.5
+
+hp: sbend, l = 0.1, angle = 0, dg = 0.2
+hm: sbend, l = 0.2, angle = 0, dg = -0.2
+vp: sbend, l = 0.1, angle = 0, dg = 0.2, ref_tilt = pi/2
+vm: sbend, l = 0.2, angle = 0, dg = -0.2, ref_tilt = pi/2
+
+cell: line = (qf, d, hp, hm, hp, sq, d, qd, d, vp, vm, vp, d)
+use, cell
