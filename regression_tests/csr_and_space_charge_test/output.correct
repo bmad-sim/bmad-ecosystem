@@ -24,3 +24,5 @@
 "CSR-Shielded-Weak-Vertical-Bend-dpz" ABS 1e-5  3.46077041E-04
 "CSR-Shielded-Split-Vertical-vs-Horizontal-dpz" ABS 1e-7  4.90465665E-13
 "CSR-Low-Energy-Drift-dpz" ABS 1e-14  0.00000000E+00
+"CSR-Time-Offset-dpz" ABS 1e-6  0.00000000E+00
+"SC-Slice-Time-Offset-dpx,dpy,dpz" ABS 1e-6  0.00000000E+00  0.00000000E+00  0.00000000E+00

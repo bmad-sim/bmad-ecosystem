@@ -118,6 +118,7 @@ type csr_struct           ! Structurture for binning particle averages
   real(rp) :: step_factor = 1   ! Trapezoidal weight of the step: 1/2 at the first and last steps of an element, 1 otherwise.
   real(rp) actual_track_step    ! ds_track_step scaled by Length_centroid_orbit / Length_element ratio
   real(rp) x0_bunch, y0_bunch   ! Bunch centroid
+  real(rp) :: dct_ave = 0       ! Average of z/beta = c * (time_ref - time) of the live particles. See csr_bin_particles.
   type(floor_position_struct) floor_k   ! Floor coords at kick point
   integer species                       ! Particle type
   integer ix_ele_kick                   ! Same as element being tracked through.
@@ -370,7 +371,7 @@ do i_step = 0, n_step
       ds_step = csr%step_factor * csr%actual_track_step
       do j = 1, space_charge_com%n_bin
         ele0 => branch%ele(csr%kick1(j)%ix_ele_source)
-        write (iu_wake, '(f14.10, 4es14.6)') csr%slice(j)%z_center, &
+        write (iu_wake, '(f14.10, 4es14.6)') csr%slice(j)%z_center + csr%dct_ave * csr%beta, &
                     csr%slice(j)%charge/csr%dz_slice, csr%slice(j)%kick_csr/ds_step, &
                     csr%kick1(j)%I_csr/ds_step, ele0%s_start + csr%kick1(j)%s_chord_source
       enddo
@@ -980,6 +981,9 @@ end function csr_perp_len
 !   space_charge_com%particle_bin_span * csr%dz_slice.
 ! That is, particles will, in general, overlap multiple bins. 
 !
+! Binning is done using z with respect to the average time of the particles: z - beta * csr%dct_ave.
+! Since beta varies from particle to particle, without this the calculation would depend upon the arrival time of the bunch.
+!
 ! Input:
 !   ele                  -- ele_struct: Element being tracked through.
 !   particle(:)          -- coord_struct: Array of particles
@@ -992,7 +996,8 @@ end function csr_perp_len
 ! Output:
 !   csr                  -- csr_struct: The bin structure.
 !     %dz_slice             -- Bin longitudinal length
-!     %slice(1:)            -- Array of bins.
+!     %slice(1:)            -- Array of bins. Longitudinal positions are with respect to the average time of the particles.
+!     %dct_ave              -- Average z/beta of the live particles.
 !-
 
 subroutine csr_bin_particles (ele, particle, csr, err_flag)
@@ -1034,8 +1039,10 @@ if (n_bin_eff < 1) then
   return
 endif
 
-z_maxval = maxval(particle(:)%vec(5), mask = (particle(:)%state == alive$))
-z_minval = minval(particle(:)%vec(5), mask = (particle(:)%state == alive$))
+csr%dct_ave = sum(particle%vec(5)/particle%beta, particle%state == alive$) / max(1, count(particle%state == alive$))
+
+z_maxval = maxval(particle%vec(5) - csr%dct_ave * particle%beta, mask = (particle%state == alive$))
+z_minval = minval(particle%vec(5) - csr%dct_ave * particle%beta, mask = (particle%state == alive$))
 call csr_slice_grid_calc (z_minval, z_maxval, csr, err_flag)
 if (err_flag) return
 
@@ -1058,7 +1065,7 @@ bin_n_particle = 0; bin_charge = 0; bin_x0 = 0; bin_y0 = 0
 !$OMP do
 do i = 1, size(particle)
   if (particle(i)%state /= alive$) cycle
-  zp_center = particle(i)%vec(5)
+  zp_center = particle(i)%vec(5) - csr%dct_ave * particle(i)%beta
   zp0 = zp_center - dz_particle / 2
   zp1 = zp_center + dz_particle / 2
   p_charge = particle(i)%charge
@@ -1123,7 +1130,7 @@ bin_sig_x = 0; bin_sig_y = 0
 !$OMP do
 do i = 1, size(particle)
   if (particle(i)%state /= alive$) cycle
-  zp_center = particle(i)%vec(5)
+  zp_center = particle(i)%vec(5) - csr%dct_ave * particle(i)%beta
   zp0 = zp_center - dz_particle / 2
   zp1 = zp_center + dz_particle / 2
   p_charge = particle(i)%charge
@@ -2512,7 +2519,7 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
     !$OMP parallel do default(none) shared(particle, csr, space_charge_com, global_com) private(ip, zp, i0, r1, r0, pz_old)
     do ip = 1, size(particle)
       if (particle(ip)%state /= alive$) cycle
-      zp = particle(ip)%vec(5)
+      zp = particle(ip)%vec(5) - csr%dct_ave * particle(ip)%beta
       i0 = int((zp - csr%slice(1)%z_center) / csr%dz_slice) + 1
       r1 = (zp - csr%slice(i0)%z_center) / csr%dz_slice
       r0 = 1 - r1
@@ -2535,7 +2542,7 @@ if (ele%csr_method == one_dim$ .or. ele%space_charge_method == slice$) then
   do ip = 1, size(particle)
     p => particle(ip)
     if (p%state /= alive$) cycle
-    zp = p%vec(5)
+    zp = p%vec(5) - csr%dct_ave * p%beta
     i0 = int((zp - csr%slice(1)%z_center) / csr%dz_slice) + 1
     r1 = (zp - csr%slice(i0)%z_center) / csr%dz_slice
     r0 = 1 - r1
