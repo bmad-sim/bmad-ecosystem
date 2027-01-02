@@ -228,7 +228,10 @@ if (ele2%field_calc == fieldmap$ .and. ele2%tracking_method /= bmad_standard$ .a
 ! An electric multipole field over zero length gives no kick (same as Bmad) so it is ignored.
 ! A PTC wiggler cannot be translated to an sbend so electric multipoles are ignored.
 
-has_elec = (key /= multipole$ .and. (associated(ele%a_pole_elec) .or. key == elseparator$))
+! Note: The electric multipoles of a super_slave, multipass_slave, or slice_slave are stored in the lord.
+
+call multipole_ele_to_ab(ele, .false., ix_pole_max, a_pole, b_pole, electric$)
+has_elec = (key /= multipole$ .and. (associated(ele%a_pole_elec) .or. ix_pole_max > -1 .or. key == elseparator$))
 if (has_elec .and. key /= elseparator$ .and. leng == 0) has_elec = .false.
 if (has_elec .and. (key == wiggler$ .or. key == undulator$)) then
   call out_io (s_warn$, r_name, 'ELECTRIC MULTIPOLES OF A WIGGLER OR UNDULATOR ARE IGNORED BY PTC. FOR: ' // ele%name)

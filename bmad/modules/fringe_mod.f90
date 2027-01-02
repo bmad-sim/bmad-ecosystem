@@ -520,9 +520,10 @@ type (lat_param_struct) param
 
 real(rp), optional :: mat6(6,6)
 real(rp) g, px, y, y2, rel_p, p_zy, yg, kmat(6,6), c_dir, t0, ppx2, td
+real(rp) a_pole(0:n_pole_maxx), b_pole(0:n_pole_maxx)
 
 integer fringe_type, particle_at
-integer i, i_max, element_end
+integer i, i_max, element_end, ix_pole_max
 
 logical, optional :: make_matrix
 
@@ -539,8 +540,11 @@ if (ele%key == sbend$) then
   g = ele%value(g$) + ele%value(dg$)
   t0 = 0
 else  ! sad_mult
-  if (.not. associated(ele%a_pole)) return
-  call multipole1_ab_to_kt(ele%a_pole(0), ele%b_pole(0), 0, g, t0)
+  ! Note: The multipoles of a multipass_slave are stored in the lord.
+  if (.not. associated(ele%a_pole) .and. ele%slave_status /= multipass_slave$) return
+  call multipole_ele_to_ab (ele, .false., ix_pole_max, a_pole, b_pole)
+  if (ix_pole_max < 0) return
+  call multipole1_ab_to_kt(a_pole(0), b_pole(0), 0, g, t0)
   g = g / ele%value(l$)
 endif
 
@@ -766,6 +770,7 @@ real(rp), optional :: mat6(6,6)
 real(rp) rel_p, cn, x, y, px, py, denom, ddenom_dx, ddenom_dy, ddenom_dpz, kmat(6,6), ap, bp, charge_dir
 real(rp) fx, dfx_dx, dfx_dy, d2fx_dxx, d2fx_dxy, d2fx_dyy
 real(rp) fy, dfy_dx, dfy_dy, d2fy_dxx, d2fy_dxy, d2fy_dyy
+real(rp) a_pole(0:n_pole_maxx), b_pole(0:n_pole_maxx)
 
 complex(rp) poly, poly_n1, poly_n2, dpoly_dx, dpoly_dy, d2poly_dxx, d2poly_dxy, d2poly_dyy
 complex(rp) xy, xny, dxny_dx, dxny_dy, cab
@@ -795,11 +800,9 @@ if (associated(ele%branch)) charge_dir = charge_dir * rel_tracking_charge_to_mas
 
 select case (ele%key)
 case (sad_mult$)
-  if (.not. associated(ele%a_pole)) return
-  do n = ubound(ele%a_pole, 1), 0, -1
-    if (ele%a_pole(n) /= 0 .or. ele%b_pole(n) /= 0) exit
-  enddo
-  n_max = n
+  ! Note: The multipoles of a multipass_slave are stored in the lord.
+  if (.not. associated(ele%a_pole) .and. ele%slave_status /= multipass_slave$) return
+  call multipole_ele_to_ab (ele, .false., n_max, a_pole, b_pole)
 case (quadrupole$, sbend$)
   n_max = 1
 case (sextupole$)
@@ -841,9 +844,9 @@ do n = 1, n_max
 
   select case (ele%key)
   case (sad_mult$)
-    if (ele%a_pole(n) == 0 .and. ele%b_pole(n) == 0) cycle
-    ap = ele%a_pole(n) / ele%value(l$)
-    bp = ele%b_pole(n) / ele%value(l$)
+    if (a_pole(n) == 0 .and. b_pole(n) == 0) cycle
+    ap = a_pole(n) / ele%value(l$)
+    bp = b_pole(n) / ele%value(l$)
   case (quadrupole$, sbend$)
     ap = 0
     bp = ele%value(k1$)

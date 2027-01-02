@@ -1,0 +1,33 @@
+! Multipoles of multipass elements.
+! Elements ending in "_s" are not multipass and are otherwise the same as the "_l" multipass elements.
+
+no_digested
+
+parameter[geometry] = open
+parameter[particle] = electron
+beginning[p0c] = 1e9
+beginning[beta_a] = 10
+beginning[beta_b] = 10
+particle_start[x] = 1e-2
+particle_start[y] = 3e-3
+
+q_s: quadrupole, l = 1, k1 = 0.1, b2 = 1, b2_elec = 1e8
+q_l: q_s
+f_s: quadrupole, l = 1, b1_gradient = 0.3, b2 = 1, field_master = T
+f_l: f_s
+t_s: thick_multipole, l = 1, b2 = 1
+t_l: t_s
+ab_s: ab_multipole, b2 = 1
+ab_l: ab_s
+m_s: multipole, k2l = 1, t2 = 0.1
+m_l: m_s
+mf_s: multipole, k2l = 3, field_master = T
+mf_l: mf_s
+sm_s: sad_mult, l = 1, b0 = 0.01, b2 = 10, fringe_type = full, fringe_at = both_ends
+sm_l: sm_s
+
+cav: lcavity, l = 1, rf_frequency = 1.3e9, voltage = 5e8
+
+multi: line[multipass] = (q_l, f_l, t_l, ab_l, m_l, mf_l, sm_l)
+lat: line = (q_s, f_s, t_s, ab_s, m_s, mf_s, sm_s, multi, cav, multi)
+use, lat

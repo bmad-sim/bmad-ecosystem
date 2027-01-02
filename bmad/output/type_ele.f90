@@ -57,7 +57,7 @@ use expression_mod
 implicit none
 
 type (ele_struct), target :: ele
-type (ele_struct), pointer :: lord, slave, ele0, lord2, ele2, field_lord, field_slave
+type (ele_struct), pointer :: lord, slave, ele0, lord2, ele2, field_lord, field_slave, pole_ele
 type (lat_struct), pointer :: lat
 type (branch_struct), pointer :: branch
 type (floor_position_struct) :: floor, f0, floor2
@@ -278,8 +278,12 @@ if (ele%slave_status /= super_slave$) then
 endif
 
 ! Multipoles
+! Note: The multipoles of a multipass_slave are stored in the lord.
 
-if (associated(ele%a_pole) .or. associated(ele%a_pole_elec)) then
+pole_ele => ele
+if (ele%slave_status == multipass_slave$) pole_ele => pointer_to_multipass_lord(ele)
+
+if (associated(pole_ele%a_pole) .or. associated(pole_ele%a_pole_elec)) then
   nl=nl+1; write (li(nl), '(5x, a, l1)') 'MULTIPOLES_ON    = ', ele%multipoles_on
   if (has_attribute(ele, 'SCALE_MULTIPOLES')) then
     nl=nl+1; write (li(nl), '(5x, a, l1, 2x, a)') 'SCALE_MULTIPOLES = ', ele%scale_multipoles, &
@@ -305,7 +309,7 @@ do im = 0, ix_pole_max
     if (a(im) == 0 .and. b(im) == 0 .and. tn(im) == 0) cycle
 
     nl=nl+1; write (li(nl), '(2x, 3(3x, a, i0, a, es11.3))') &
-            'K', im, 'L       =', ele%a_pole(im), 'KS', im, '       =', ele%a_pole_elec(im), 'T', im, '        =', ele%b_pole(im)
+            'K', im, 'L       =', pole_ele%a_pole(im), 'KS', im, '       =', pole_ele%a_pole_elec(im), 'T', im, '        =', pole_ele%b_pole(im)
     nl=nl+1; write (li(nl), '(2x, 3(3x, a, i0, a, es11.3))') &
             'B', im, '(equiv) =', b(im),          'A', im,  '(equiv) =', a(im),              'T', im, '(equiv) =', tn(im)
 
@@ -313,9 +317,9 @@ do im = 0, ix_pole_max
     if (a(im) == 0 .and. b(im) == 0) cycle
 
     nl=nl+1; write (li(nl), '(2x, 3(3x, a, i0, a, es11.3))') &
-               'A', im, ' =', ele%a_pole(im), 'A', im, '(w/Tilt) =', a2(im), 'K', im, 'L(equiv) =', knl(im)
+               'A', im, ' =', pole_ele%a_pole(im), 'A', im, '(w/Tilt) =', a2(im), 'K', im, 'L(equiv) =', knl(im)
     nl=nl+1; write (li(nl), '(2x, 3(3x, a, i0, a, es11.3))') &
-               'B', im, ' =', ele%b_pole(im), 'B', im, '(w/Tilt) =', b2(im), 'T', im, '(equiv)  =', tn(im)
+               'B', im, ' =', pole_ele%b_pole(im), 'B', im, '(w/Tilt) =', b2(im), 'T', im, '(equiv)  =', tn(im)
 
   else
     if (a_orig(im) == 0 .and. b_orig(im) == 0 .and. a(im) == 0 .and. b(im) == 0) cycle
@@ -332,7 +336,7 @@ enddo
 call multipole_ele_to_ab (ele, .false., ix_pole_max, a, b, electric$)
 call multipole_ele_to_ab (ele, .false., ix_pole_max, a_orig, b_orig, electric$, original = .true.)
 
-if (associated(ele%a_pole_elec)) then
+if (associated(pole_ele%a_pole_elec)) then
   do im = 0, ix_pole_max
     if (a(im) == 0 .and. b(im) == 0) cycle
     nl=nl+1; write (li(nl), '(2x, 4(3x, a, i0, a, es11.3))') 'A', im, '_elec =', a_orig(im), 'A', im, '_elec(Scaled) =', a(im)
