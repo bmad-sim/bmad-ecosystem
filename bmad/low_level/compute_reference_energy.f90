@@ -643,6 +643,9 @@ case (lcavity$, nonconst_ref_energy$)
       param%unstable_factor = ele%ix_ele - e_tot / mass_of(param%particle)
       return
     endif
+    ! With no energy change, avoid the round-off error of the p0c -> E_tot -> p0c conversion which, relative to p0c,
+    ! scales as 1/beta^2 and so is significant for a low velocity particle.
+    if (e_tot == ele%value(e_tot_start$)) ele%value(p0c$) = ele%value(p0c_start$)
     ele%value(e_tot$) = e_tot
   endif
 

@@ -34,4 +34,23 @@ pt: patch, x_pitch = pi
 ln: line = (sw, tw, sol, cp, mp, v0, d0, pt, --sw, --tw, --sol, --cp, --mp, --v0, --d0)
 decel_line: line = (decel)
 
-use, ln, decel_line
+! Cavities with no reference energy change at various s-positions. The tracking must not be affected by round-off
+! error in the s-positions. The active length is zero for rz and is equal to the element length for rf.
+
+rz: lcavity, l = 0.2, rf_frequency = 1e9, voltage = 1e6, phi0 = 0.25, n_cell = 0
+rf: lcavity, l = 0.5 * c_light / 1e9, rf_frequency = 1e9, voltage = 1e6, phi0 = 0.25, n_cell = 1
+dr: drift, l = 0.1
+
+rz_line: line = (rz, 20*(dr, rz))
+rf_line: line = (rf, 20*(dr, rf))
+
+! Low velocity ion (beta = 0.027) with zero voltage cavities. The 0.5 m drift gives round-off error in the length of
+! the first cavity when calculated from the s-positions.
+
+ion0: lcavity, l = 0.2, rf_frequency = 1e9, voltage = 0, n_cell = 0
+dr5: drift, l = 0.5
+ion_line: line = (dr5, ion0, dr, ion0, dr)
+ion_line[particle] = #12C+1
+ion_line[p0c] = 300e6
+
+use, ln, decel_line, rz_line, rf_line, ion_line
