@@ -597,6 +597,14 @@ case (mirror$, multilayer_mirror$)
     return
   endif
 
+! Foil
+! The reference species, and hence the reference energy, depends upon the final charge.
+
+case (foil$)
+  if (associated(a_ptr, ele%value(final_charge$))) then
+    call set_ele_status_stale (ele, ref_energy_group$)
+  endif
+
 ! fork, photon_fork
 
 case (fork$, photon_fork$)

@@ -74,7 +74,7 @@ subroutine bjmt1(ele, coulomb_log, rates, lambda)
   integer(fgsl_int) :: fgsl_status
 
   energy = ele%value(E_TOT$)
-  call convert_total_energy_to(energy, ele%branch%param%particle, gamma, KE, rbeta)
+  call convert_total_energy_to(energy, ele%ref_species, gamma, KE, rbeta)
 
   sigma_p = ele%z%sigma_p
   emit_a = ele%a%emit
@@ -250,7 +250,7 @@ subroutine bane1(ele, coulomb_log, rates, lambda)
   integer(fgsl_int) :: fgsl_status
 
   energy = ele%value(E_TOT$)
-  call convert_total_energy_to(energy, ele%branch%param%particle, gamma, KE, rbeta)
+  call convert_total_energy_to(energy, ele%ref_species, gamma, KE, rbeta)
 
   sigma_p = ele%z%sigma_p
   emit_a = ele%a%emit
@@ -361,7 +361,7 @@ subroutine mpxx1(ele, coulomb_log, rates, lambda)
   integer(fgsl_int) :: fgsl_status
 
   energy = ele%value(E_TOT$)
-  call convert_total_energy_to(energy, ele%branch%param%particle, gamma, KE, rbeta)
+  call convert_total_energy_to(energy, ele%ref_species, gamma, KE, rbeta)
 
   sigma_p = ele%z%sigma_p
   emit_a = ele%a%emit
@@ -498,7 +498,7 @@ subroutine mpzt1(ele, coulomb_log, rates, lambda)
   integer(fgsl_int) :: fgsl_status
 
   energy = ele%value(E_TOT$)
-  call convert_total_energy_to(energy, ele%branch%param%particle, gamma, KE, rbeta)
+  call convert_total_energy_to(energy, ele%ref_species, gamma, KE, rbeta)
 
   sigma_p = ele%z%sigma_p
   emit_a = ele%a%emit
@@ -655,7 +655,7 @@ subroutine cimp1(ele, coulomb_log, rates, lambda)
 
   energy = ele%value(E_TOT$)
 
-  call convert_total_energy_to(energy, ele%branch%param%particle, gamma, KE, rbeta)
+  call convert_total_energy_to(energy, ele%ref_species, gamma, KE, rbeta)
 
   sigma_p = ele%z%sigma_p
   emit_a = ele%a%emit

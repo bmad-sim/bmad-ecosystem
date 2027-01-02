@@ -722,7 +722,7 @@ branch => pointer_to_branch(ele)
 
 f1 = s0_step / ele%value(l$)
 e_tot = (1 - f1) * branch%ele(ele%ix_ele-1)%value(e_tot$) + f1 * ele%value(e_tot$)
-call convert_total_energy_to (e_tot, branch%param%particle, csr%gamma, beta = csr%beta)
+call convert_total_energy_to (e_tot, ele%ref_species, csr%gamma, beta = csr%beta)
 csr%gamma2 = csr%gamma**2
 
 csr%s_kick = s0_step
@@ -3079,7 +3079,7 @@ do i_step = 0, n_step
   if (present(s_start)) s0_step = s0_step + s_start
 
   e_tot = ele%value(e_tot$)
-  call convert_total_energy_to (e_tot, branch%param%particle, csr%gamma, beta = csr%beta)
+  call convert_total_energy_to (e_tot, ele%ref_species, csr%gamma, beta = csr%beta)
   csr%gamma2 = csr%gamma**2
 
   ! Bin particles

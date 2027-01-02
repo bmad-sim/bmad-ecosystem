@@ -10,6 +10,17 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-01 Fixed: Tracking through a `foil`. Issue #2322. Regression test `pytao/kicks/test_foil.py`.
+  + `z` was not changed when the energy loss changed the particle velocity, so `z` was not consistent with the time. This
+    also affects the transfer matrix.
+  + The velocity of an ion was not updated for the change in mass when electrons are stripped.
+  + A particle that loses all of its kinetic energy is now marked as lost. Before, the program stopped or the particle
+    continued with the wrong energy.
+  + The reference energy `E_tot` after a foil that changes the charge state is now calculated using the mass of the stripped
+    ion. The reference momentum `p0c` is not changed by the foil. Before, `E_tot` and `p0c` were not consistent, and the
+    reference momentum after a following `lcavity`, or `patch` that changes the energy, was slightly off.
+  + Changing `final_charge` in a program like Tao now updates the reference species and energy.
+
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.

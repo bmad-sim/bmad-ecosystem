@@ -486,7 +486,7 @@ SUBROUTINE touschek_rate1(mode, rate, lat, ix, s)
     sigma_p2 = ele%z%sigma_p**2
     sigma_z = ele%z%sigma
     E_tot = ele%value(E_TOT$)
-    CALL convert_total_energy_to(E_tot, lat%param%particle, gamma, KE, beta)
+    CALL convert_total_energy_to(E_tot, ele%ref_species, gamma, KE, beta)
     g2 = gamma**2
     beta2 = beta**2
     !Emittance is assumes to be UNNORMALIZED here

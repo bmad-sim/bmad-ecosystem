@@ -559,8 +559,8 @@ do i=1,lat%n_ele_track
 
     call ibs1(lat, ibs_sim_params, rates1ele, i=i)
 
-    call convert_total_energy_to(lat%ele(i)%value(E_TOT$), lat%param%particle, gamma1)
-    call convert_total_energy_to(lat%ele(i+1)%value(E_TOT$), lat%param%particle, gamma2)
+    call convert_total_energy_to(lat%ele(i)%value(E_TOT$), lat%ele(i)%ref_species, gamma1)
+    call convert_total_energy_to(lat%ele(i+1)%value(E_TOT$), lat%ele(i+1)%ref_species, gamma2)
     gg = gamma1/gamma2
     pp = lat%ele(i)%value(p0c$)/lat%ele(i+1)%value(p0c$)
     lat%ele(i+1)%a%emit = lat%ele(i)%a%emit * (1 + 2.0*delta_t*rates1ele%inv_Ta) * gg
@@ -735,7 +735,7 @@ real(fgsl_double) :: integration_result
 real(fgsl_double) :: abserr
 
 energy = ele%value(E_TOT$)
-call convert_total_energy_to(energy, ele%branch%lat%param%particle, gamma=gamma)
+call convert_total_energy_to(energy, ele%ref_species, gamma=gamma)
 
 sigma_p = ele%z%sigma_p
 emit_a = ele%a%emit

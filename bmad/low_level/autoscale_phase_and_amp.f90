@@ -682,7 +682,7 @@ real(rp) pz, e_tot, de
 if (pz < -1) then
   e_tot = -1  ! If particle has been lost.
 else
-  call convert_pc_to ((1 + pz) * ele%value(p0c$), param%particle, e_tot = e_tot)
+  call convert_pc_to ((1 + pz) * ele%value(p0c$), ele%ref_species, e_tot = e_tot)
 endif
 
 de = e_tot - e_tot_start
