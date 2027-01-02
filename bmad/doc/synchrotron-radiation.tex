@@ -309,7 +309,18 @@ where $\gamma_0$ is that usual relativistic factor and $\calH_a$ is
     \calH_a = \gamma_a \, \eta_a^2 + 2 \, \alpha_a \, \eta_a \, \eta_a' + 
       \beta_a \eta_a'^2 
   \end{equation}
-with a similar equation for $\calH_b$. Here $\bfeta\two_a =
+with a similar equation for $\calH_b$. The $(\eta_a, \eta'_a, \eta_b, \eta'_b)$ vector here is obtained by
+using \Eq{avx} to transform the vector
+  \begin{equation}
+    \left( \eta_x, \, \eta_{px} - \frac{p_x}{1+p_z}, \, \eta_y, \, \eta_{py} - \frac{p_y}{1+p_z} \right) =
+    \left( \eta_x, \, (1+p_z) \frac{d\eta_x}{ds}, \, \eta_y, \, (1+p_z) \frac{d\eta_y}{ds} \right)
+  \end{equation}
+to normal mode coordinates. The dispersion derivative $d\eta/ds$ (\Eq{dexds}) is involved here, and not the momentum
+dispersion $\eta_p$, since a particle that emits a photon does not change its direction of motion $p_{x,y}/(1+p_z)$. The
+difference between the two is important when the closed orbit has an angle with respect to the reference orbit. For
+example, in a wiggler where the reference orbit is a straight line.
+
+In the above equations, $\bfeta\two_a =
 (\eta_{ax}, \eta_{ay})$, and $\bfeta\two_b = (\eta_{bx}, \eta_{by})$
 are the dispersion vectors for the $a$ and $b$ modes respectively in
 $x$--$y$ space (these 2--vectors are not to be confused with the

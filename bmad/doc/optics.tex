@@ -394,8 +394,7 @@ The associated momentum dispersion is:
   \text{etap_x} = \eta_{px} \equiv \left. \frac{dp_x}{dp_z} \right|_s \comma \qquad 
   \text{etap_y} = \eta_{py} \equiv \left. \frac{dp_y}{dp_z} \right|_s \comma \qquad 
 \end{equation}
-The momentum dispersion is useful when constructing particle bunch distributions and for
-various calculations like for calculating radiation integrals.
+The momentum dispersion is useful when constructing particle bunch distributions.
 
 To calulate the normal mode dispersions, \Eq{avx} is used to transform from laboratory to normal mode
 coordinates.
@@ -415,6 +414,8 @@ $d\eta/ds$ to zero. The dispersion derivative is related to the momentum dispers
     = \frac{1}{1 + p_z} \, \eta_{py} - \frac{p_y}{(1 + p_z)^2}
   \label{dexds}
 \end{align}
+The dispersion derivative, and not the momentum dispersion, is what is used in the calculation of the
+$I_5$ radiation integrals (\sref{s:synch.ints}).
 
 For a lattice branch with an open (non-circular) geometry, the dispersion of the $z$ phase space
 coordinate, $\eta_z$ can be defined similar to the dispersion of the other coordinates. In this

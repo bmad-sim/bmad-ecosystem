@@ -10,6 +10,8 @@ Types of entries:
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities.
 
+- 2027-01-02 Fixed: Radiation integrals I5a and I5b: The momentum dispersion was used instead of the dispersion derivative. The emittance was much too small in wigglers made of `sbend` elements with `angle = 0` and finite `dg` (#2360).
+- 2027-01-02 Fixed: `twiss_from_mat6`: Wrong `deta_ds` for the y-axis and the b-mode with an off-energy orbit.
 - 2027-01-01 Fixed: Radiation damping and excitation in `sad_mult`, `sol_quad`, and `solenoid` elements. Issue #2364. The
   canonical momentum was used for the direction of motion in place of the kinetic momentum. This affected `emit_6d`,
   tracking with radiation, and the integrals used for the spin polarization calculation in Tao.

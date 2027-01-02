@@ -47,6 +47,7 @@ type rad_int_info_struct
   type (twiss_struct)  a, b
   type (rad_int_cache1_struct), pointer :: cache_ele ! pointer to cache in use
   real(rp) eta_a(4), eta_b(4)
+  real(rp) dorb(4)        ! Normal mode shift from the closed orbit, per unit energy loss, due to photon emission.
   real(rp) g, g2          ! bending strength (1/bending_radius)
   real(rp) g_x, g_y       ! components in x-y plane
   real(rp) dg2_x, dg2_y
@@ -175,10 +176,10 @@ do j = 1, j_max
                                    info%dg2_x * info%eta_a(1) + info%dg2_y * info%eta_a(3)
     i_sum(5) = i_sum(5) + info%g2 * (info%g_x * info%eta_b(1) + info%g_y * info%eta_b(3)) + &
                                    info%dg2_x * info%eta_b(1) + info%dg2_y * info%eta_b(3)
-    i_sum(6) = i_sum(6) + info%g2 * info%g * (info%a%gamma * info%a%eta**2 + &
-                      2 * info%a%alpha * info%a%eta * info%a%etap + info%a%beta * info%a%etap**2)
-    i_sum(7) = i_sum(7) + info%g2 * info%g * (info%b%gamma * info%b%eta**2 + &
-                      2 * info%b%alpha * info%b%eta * info%b%etap + info%b%beta * info%b%etap**2)
+    i_sum(6) = i_sum(6) + info%g2 * info%g * (info%a%gamma * info%dorb(1)**2 + &
+                      2 * info%a%alpha * info%dorb(1) * info%dorb(2) + info%a%beta * info%dorb(2)**2)
+    i_sum(7) = i_sum(7) + info%g2 * info%g * (info%b%gamma * info%dorb(3)**2 + &
+                      2 * info%b%alpha * info%dorb(3) * info%dorb(4) + info%b%beta * info%dorb(4)**2)
     i_sum(8) = i_sum(8) + gamma * info%g
     i_sum(9) = i_sum(9) + info%g2 * info%g * info%b%beta
   enddo
@@ -272,7 +273,7 @@ real(rp) z_here, v(4,4), v_inv(4,4), s1, s2, error
 real(rp) f0, f1, del_z, c, s, x, y
 real(rp) dz, z1
 real(rp) a_pole(0:n_pole_maxx), b_pole(0:n_pole_maxx), dk(2,2), kx, ky
-real(rp) eta_a0(4), eta_a1(4), eta_b0(4), eta_b1(4)
+real(rp) eta_a0(4), eta_a1(4), eta_b0(4), eta_b1(4), dorb0(4), dorb1(4)
 
 integer i0, i1, tm_saved, m6cm_saved
 integer i, ix, ip, j_loop, n_pt, n, n1, n2, ix_pole_max
@@ -354,6 +355,7 @@ if (associated(info%cache_ele)) then
   call make_v_mats (runt, v, v_inv)
   eta_a0 = matmul(v, [runt%a%eta, runt%a%etap, 0.0_rp,   0.0_rp    ])
   eta_b0 = matmul(v, [0.0_rp,   0.0_rp,    runt%b%eta, runt%b%etap ])
+  dorb0 = photon_emission_orbit_shift(runt, v_inv, orb0%vec)
 
   !
 
@@ -368,6 +370,7 @@ if (associated(info%cache_ele)) then
   call make_v_mats (runt, v, v_inv)
   eta_a1 = matmul(v, [runt%a%eta, runt%a%etap, 0.0_rp,   0.0_rp    ])
   eta_b1 = matmul(v, [0.0_rp,   0.0_rp,    runt%b%eta, runt%b%etap ])
+  dorb1 = photon_emission_orbit_shift(runt, v_inv, orb1%vec)
 
   !
 
@@ -385,6 +388,7 @@ if (associated(info%cache_ele)) then
 
   info%eta_a = eta_a0 * f0 + eta_a1 * f1
   info%eta_b = eta_b0 * f0 + eta_b1 * f1
+  info%dorb  = dorb0  * f0 + dorb1  * f1
 
   return
 endif
@@ -431,6 +435,7 @@ call make_v_mats (ele_end, v, v_inv)
 
 info%eta_a = matmul(v, [info%a%eta, info%a%etap, 0.0_rp,   0.0_rp ])
 info%eta_b = matmul(v, [0.0_rp,   0.0_rp,    info%b%eta, info%b%etap ])
+info%dorb  = photon_emission_orbit_shift(ele_end, v_inv, orb_end%vec)
 
 is_special_wiggler = ((ele%key == wiggler$ .or. ele%key == undulator$) .and. ele%tracking_method /= custom$)
 
@@ -465,6 +470,28 @@ if (.not. is_special_wiggler) then
     info%dg2_y = info%dg2_y - 2 * (info%g_x * dk(1,2) + info%g_y * dk(2,2)) / ele%value(l$)
   enddo
 endif
+
+!--------------------------------------
+contains
+
+! Function to return the change, in normal mode coordinates, of a particle's (x, px, y, py) with respect to the
+! closed orbit when the particle emits a photon. This is normalized by the energy loss.
+!
+! When a photon is emitted, the closed orbit shifts by the dispersion (eta, etap). The particle position x and the
+! particle slope x' = px/(1+pz) do not change. Since pz does change, px does change by x' * dpz.
+! That is, the dispersion derivative deta/ds is involved here and not the momentum dispersion etap.
+
+function photon_emission_orbit_shift (ele, v_inv, vec) result (dorb)
+
+type (ele_struct) ele
+real(rp) v_inv(4,4), vec(6), dorb(4), rel_p
+
+!
+
+rel_p = 1 + vec(6)
+dorb = matmul(v_inv, [ele%x%eta, ele%x%etap - vec(2)/rel_p, ele%y%eta, ele%y%etap - vec(4)/rel_p])
+
+end function photon_emission_orbit_shift
 
 end subroutine propagate_part_way
 
